@@ -1,0 +1,8 @@
+{
+  "max_open_trades": 1, "stake_currency": "USDT", "stake_amount": 100,
+  "tradable_balance_ratio": 0.99, "dry_run": true, "dry_run_wallet": 1000,
+  "trading_mode": "spot", "dataformat_ohlcv": "json", "fee": 0.001,
+  "exchange": {"name": "binance", "key": "", "secret": "", "pair_whitelist": ["BTC/USDT"], "pair_blacklist": []},
+  "pairlists": [{"method": "StaticPairList"}],
+  "entry_pricing": {"price_side": "same", "use_order_book": false}, "exit_pricing": {"price_side": "same", "use_order_book": false}
+}
