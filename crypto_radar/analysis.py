@@ -1,9 +1,12 @@
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from math import isfinite
 from statistics import mean
 
 from .market import utc_text
 from .structure import price_pivots
+
+SWING_WEIGHTS = {"estrutura": 25, "relativa_longa": 20, "relativa_curta": 10, "cvd_spot": 15,
+                 "espaco_tecnico": 15, "risco_retorno": 10, "liquidez": 5}
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,12 @@ class Settings:
     rsi_confirmacao: float = 55
     volume_confirmacao: float = 1.2
     modo_niveis: str = "fixo"
+    swing_objetivo_pct: float = 10
+    swing_atr_stop: float = 1
+    swing_atr_extensao: float = 2
+    swing_pesos: dict = field(default_factory=SWING_WEIGHTS.copy)
+    swing_cenarios_pct: list = field(default_factory=lambda: [5, 10, 20, 30, 40, -10, -20])
+    swing_cenarios_preco_btc: list = field(default_factory=list)
 
     def __post_init__(self):
         for field in fields(self):
@@ -29,6 +38,17 @@ class Settings:
             if field.type is str:
                 if value not in ("fixo", "dinamico"):
                     raise ValueError("modo_niveis deve ser 'fixo' ou 'dinamico'")
+            elif field.type is dict:
+                if (not isinstance(value, dict) or set(value) != set(SWING_WEIGHTS)
+                        or any(type(weight) not in (int, float) or not isfinite(weight) or weight < 0
+                               for weight in value.values()) or not isfinite(sum(value.values())) or sum(value.values()) <= 0):
+                    raise ValueError("swing_pesos deve conter os sete critérios com pesos finitos não negativos")
+            elif field.type is list:
+                lower = -100 if field.name == "swing_cenarios_pct" else 0
+                if (not isinstance(value, (list, tuple)) or len(value) > 25
+                        or any(type(item) not in (float, int) or not isfinite(item) or item <= lower for item in value)):
+                    raise ValueError(f"Cenários inválidos em {field.name}")
+                object.__setattr__(self, field.name, list(value))
             elif field.type is int:
                 if type(value) is not int or value < 1:
                     raise ValueError(f"{field.name} deve ser um inteiro positivo")

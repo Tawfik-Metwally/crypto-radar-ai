@@ -4,7 +4,7 @@ import math
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -35,6 +35,13 @@ def utc_text(timestamp):
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def timestamp(text):
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0 or parsed.microsecond:
+        raise ValueError("A série precisa usar timestamps UTC de segundos inteiros.")
+    return int(parsed.timestamp())
+
+
 def floor_period(timestamp, seconds):
     anchor = -3 * DAY if seconds == PERIODS["1w"] else 0  # Segunda-feira UTC.
     return timestamp - (timestamp - anchor) % seconds
@@ -62,6 +69,13 @@ class Candle:
             raise ValueError("Extremos inconsistentes no OHLCV")
         if not math.isfinite(self.volume) or self.volume < 0:
             raise ValueError("Volume inválido no OHLCV")
+
+
+class CandleSource(Protocol):
+    """Entrega OHLCV normalizado por mercado, com fim exclusivo em segundos UTC."""
+
+    def candles(self, market: str, period: str, history: int, as_of: int, include_open: bool = True) -> list[Candle]:
+        ...
 
 
 def get_json(url, params):

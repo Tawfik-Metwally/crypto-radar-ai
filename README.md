@@ -2,6 +2,8 @@
 
 Radar técnico em Python para acompanhar o BTC de referência e medir a força relativa de ETH, PENDLE e FET. Os cálculos são determinísticos. O radar consulta APIs públicas de mercado e gera relatórios em português para leitura humana ou análise posterior no ChatGPT. A execução usa apenas a biblioteca padrão do Python.
 
+A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão Open Source First](docs/architecture/open_source_assessment.md) documenta as fontes, as provas de conceito e o que foi escolhido para pesquisa ou produção.
+
 ## Executar
 
 Use Python 3.11 ou superior e execute os comandos na raiz do repositório.
@@ -20,6 +22,7 @@ python -m crypto_radar relatorio --derivativos kraken
 - `--derivativos` acrescenta funding, OI e CVD dos perpétuos Binance USDⓈ-M. `--derivativos kraken` usa o feed público da Kraken para os perpétuos de BTC, ETH, PENDLE e FET e acrescenta funding previsto e volume de liquidações. O CVD Binance Spot já está na coleta padrão.
 - `relatorios/historico.sqlite3` viabiliza a comparação com a coleta local anterior. Use `--historico` para manter a mesma base ao variar a pasta de saída.
 - `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
+- `swing_trade`, `rotacao_mercado` e `cenarios_btc` trazem a leitura adicional de swing. `schemas/radar.schema.json` valida o novo contrato, incluindo relatórios anteriores da versão de arquivo 1.
 
 ## Mercados e metodologia
 
@@ -91,7 +94,7 @@ Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` e `$env:RUN_LIVE_FUTURES = '1'
 
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
 - Para testar Futures no executor do GitHub, marque **Incluir funding, open interest e CVD Futures** ao clicar em **Run workflow** e selecione a fonte. A Kraken é a opção padrão. A Binance Futures retornou HTTP 451 no runner hospedado testado. Com a Kraken, o artefato do repositório público informa a cobertura da fonte. Para obter os valores completos para uso pessoal, execute `python -m crypto_radar relatorio --derivativos kraken` ou use um executor com saída de acesso restrito. [Avisos de uso da API Kraken](https://docs-legacy.kraken.com/api/docs/guides/global-intro/#notices).
-- O SQLite da coleta local não acompanha os executores temporários do GitHub.
+- O GitHub restaura o SQLite compacto de uma execução recente e publica o histórico de comparação com retenção de sete dias. A coleta local mantém sua própria base.
 - A coleta recorrente está prevista para o minuto 01 de cada hora UTC, após o fechamento do candle de 1h. O job agendado depende de `RADAR_SCHEDULE_ENABLED=true`. `RADAR_DERIVATIVOS_ENABLED=false` desativa a consulta de perpétuos agendada. `RADAR_DERIVATIVOS_SOURCE` seleciona a fonte do agendamento, com `kraken` como padrão. A tarefa de análise deve conferir que o candle de 1h encerrou na hora esperada. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 

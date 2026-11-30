@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1 · Swing spot
+
+- Revisão de reuso e testes isolados de histórico, CCXT e Freqtrade.
+- Camada independente para regime, setup, timing e classificação de BTC, ETH, PENDLE e FET.
+- Ranking explicável, alvos técnicos e matemáticos, pares relativos, beta condicional e cenários.
+- Schema aditivo e comparação de swing com retomada recente no runner do GitHub.
+
 ## Kraken Futures
 
 - Integração sem credenciais para funding liquidado e previsto, open interest, CVD e liquidações em BTC, ETH, PENDLE e FET.

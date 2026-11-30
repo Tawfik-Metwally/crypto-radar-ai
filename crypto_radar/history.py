@@ -4,6 +4,8 @@ import sqlite3
 import zlib
 from contextlib import closing
 
+from .market import DAY, timestamp, utc_text
+
 
 def comparable_snapshot(report):
     markets = {}
@@ -45,21 +47,65 @@ def compare_snapshots(previous, current, previous_ref):
             "candles_repetidos": repeated, "mudancas": changes, "eventos": events}
 
 
-def record_report(path, report):
-    """Registra um snapshot por referência e configuração em uma transação serializada."""
+def store_snapshot(db, key, reference, snapshot):
+    signature = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+    previous = db.execute("SELECT referencia, dados FROM snapshots WHERE assinatura = ? AND referencia < ? "
+                          "ORDER BY referencia DESC LIMIT 1", (signature, reference)).fetchone()
+    db.execute("INSERT OR IGNORE INTO snapshots VALUES (?, ?, ?)",
+               (signature, reference, zlib.compress(json.dumps(snapshot, allow_nan=False).encode())))
+    return (previous[0], json.loads(zlib.decompress(previous[1]))) if previous else (None, None)
+
+
+def swing_snapshot(report):
+    swing = report["swing_trade"]
+    return {"classificacoes": {name: {"estado": row["estado"], "macro": row["regime_macro"],
+                                      "fim_utc": row["niveis"]["fim_utc"]} for name, row in swing["ativos"].items()},
+            "ranking": [row["ativo"] for row in swing["ranking"]["qualidade_setup"] if row["score"] is not None],
+            "candidato": swing["ranking"]["melhor_candidato"]}
+
+
+def compare_swing(previous, current, reference):
+    if previous is None:
+        return {"estado": "DADOS INSUFICIENTES", "explicacao": "Primeira execução compatível de swing."}
+    return {"estado": "CONFIRMADO", "referencia_anterior_utc": reference,
+            "ranking_anterior": previous["ranking"], "ranking_atual": current["ranking"],
+            "candidato_anterior": previous["candidato"], "candidato_atual": current["candidato"],
+            "mudancas": [{"ativo": name, "anterior": previous["classificacoes"].get(name), "atual": row}
+                         for name, row in current["classificacoes"].items()
+                         if (row["estado"], row["macro"]) != (previous["classificacoes"].get(name, {}).get("estado"),
+                                                              previous["classificacoes"].get(name, {}).get("macro"))]}
+
+
+def record_report(path, report, retention_days=None):
+    """Grava análises distintas na mesma transação e preserva as chaves técnicas anteriores."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    config = json.dumps([report["versao"], report["versao_algoritmo"], report["configuracao"]], sort_keys=True)
-    signature = hashlib.sha256(config.encode()).hexdigest()
+    config = report["configuracao"]
+    methods = report.get("versoes_metodologia", {})
+    technical_config = {key: value for key, value in config.items() if not key.startswith("swing_")}
+    technical_key = [report["versao"], methods.get("tecnico", report["versao_algoritmo"]), technical_config]
     reference = report["referencia_utc"]
     snapshot = comparable_snapshot(report)
+    swing_comparison = None
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS snapshots (assinatura TEXT, referencia TEXT, dados BLOB NOT NULL, "
                    "PRIMARY KEY (assinatura, referencia))")
         db.execute("BEGIN IMMEDIATE")
-        previous = db.execute("SELECT referencia, dados FROM snapshots WHERE assinatura = ? AND referencia < ? "
-                              "ORDER BY referencia DESC LIMIT 1", (signature, reference)).fetchone()
-        db.execute("INSERT OR IGNORE INTO snapshots VALUES (?, ?, ?)",
-                   (signature, reference, zlib.compress(json.dumps(snapshot, allow_nan=False).encode())))
+        previous_ref, previous = store_snapshot(db, technical_key, reference, snapshot)
+        if "swing_trade" in report:
+            relevant = {key: value for key, value in config.items() if key.startswith("swing_") or key in
+                        ("historico", "minimo_rsi", "janela_volume", "janela_pivos", "lados_pivo")}
+            sources = {market: item["fonte_ohlcv"] for market, item in report["mercados"].items()}
+            swing_key = ["swing_trade", methods.get("swing_trade"), methods.get("tecnico"), sources, relevant]
+            current_swing = swing_snapshot(report)
+            swing_ref, previous_swing = store_snapshot(db, swing_key, reference, current_swing)
+            swing_comparison = compare_swing(previous_swing, current_swing, swing_ref)
+        if retention_days is not None:
+            cutoff = utc_text(timestamp(reference) - retention_days * DAY)
+            db.execute("DELETE FROM snapshots WHERE referencia < ?", (cutoff,))
     if previous is None:
-        return {"estado": "DADOS INSUFICIENTES", "explicacao": "Sem execução anterior com a mesma configuração e algoritmo."}
-    return compare_snapshots(json.loads(zlib.decompress(previous[1])), snapshot, previous[0])
+        comparison = {"estado": "DADOS INSUFICIENTES", "explicacao": "Sem execução técnica anterior compatível."}
+    else:
+        comparison = compare_snapshots(previous, snapshot, previous_ref)
+    if swing_comparison is not None:
+        comparison["swing_trade"] = swing_comparison
+    return comparison

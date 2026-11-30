@@ -11,10 +11,12 @@ from .divergence import find_divergences
 from .flow import candle_delta, flow_report
 from .indicators import atr_wilder, macd
 from .market import (BENCHMARK, BITSTAMP, BITSTAMP_OHLC, INTRADAY_PERIODS, MARKETS, PERIODS,
-                     PRIMARY_PERIODS, SPOT_KLINES, MarketError, floor_period, utc_text)
+                     PRIMARY_PERIODS, SPOT_KLINES, CandleSource, MarketError, floor_period, utc_text)
 from .price_volume import price_volume
+from .rotation import analyze_rotation, scenarios
 from .structure import price_pivots, swing_structure
 from .strength import daily_relationship, windows_against
+from .swing import analyze_swing
 
 LOG = logging.getLogger(__name__)
 RADAR_PERIOD = "1h"
@@ -139,7 +141,7 @@ def collect_market(client, market, history, as_of):
     return market, result
 
 
-def build_report(client, as_of, settings, include_history=False):
+def build_report(client: CandleSource, as_of, settings, include_history=False, positions=None):
     instruments = {}
     benchmark = {}
     all_series = {}
@@ -198,7 +200,10 @@ def build_report(client, as_of, settings, include_history=False):
             ranking.append({"mercado": market, "variacao_relativa_pct": day["variacao_pct"],
                             "retorno_absoluto_pct": day["retorno_ativo_pct"], "fim_utc": day["fim_candle_utc"]})
     ranking.sort(key=lambda item: item["variacao_relativa_pct"], reverse=True)
-    report = {"versao": 1, "versao_algoritmo": "2.0", "referencia_utc": timestamp,
+    report = {"versao": 1, "versao_algoritmo": "2.1", "referencia_utc": timestamp,
+            "versoes_metodologia": {"tecnico": "2.0", "ohlcv": "1.0", "rsi14": "1.0", "macd": "1.0", "atr14": "1.0",
+                                     "estrutura": "1.0", "cvd_spot": "1.0", "swing_trade": "1.0",
+                                     "rotacao_mercado": "1.0", "cenarios_btc": "1.0"},
             "cobertura": {"atualizados": sum(updated.values()), "esperados": len(MARKETS) * len(PERIODS)},
             "cobertura_modulos": modules,
             "radar_btc": {"mercado": BITSTAMP, "periodo_base": RADAR_PERIOD,
@@ -209,8 +214,34 @@ def build_report(client, as_of, settings, include_history=False):
             "derivativos": {"estado": "INCONCLUSIVO", "explicacao": "Consulta opcional nesta execução. Use --derivativos."},
             "contexto_institucional": {"estado": "NÃO IMPLEMENTADO", "explicacao": "Sem conector institucional validado."},
             "configuracao": asdict(settings), "mercados": instruments}
+    report["swing_trade"] = analyze_swing(report, all_series, settings, as_of, positions)
+    report["rotacao_mercado"] = analyze_rotation(all_series, settings, as_of)
+    report["cenarios_btc"] = scenarios(report["swing_trade"], report["rotacao_mercado"], settings, timestamp)
+    report["qualidade"] = module_quality(report)
     report["sintese"] = consolidate(report)
     return report
+
+
+def module_quality(report):
+    rows = [row for market in report["mercados"].values() for row in market["periodos"].values()]
+    flows = [market["fluxo_cvd"]["janelas"]["4h"] for market in report["mercados"].values() if "fluxo_cvd" in market]
+    count = len(rows)
+    derivatives = report["derivativos"]
+    comparison = report.get("comparacao", {})
+    return {"referencia_utc": report["referencia_utc"], "ohlcv": report["cobertura"],
+            "rsi14": {"disponiveis": sum(row["rsi14"] is not None for row in rows), "esperados": count},
+            "estrutura": {"disponiveis": sum(row["estrutura"] is not None for row in rows), "esperados": count},
+            "divergencia_rsi14": {"pares_avaliados": sum(row["divergencias"]["rsi14"].get("pares_avaliados", 0) for row in rows),
+                                  "periodos_avaliados": sum(row["divergencias"]["rsi14"].get("pares_avaliados", 0) > 0 for row in rows),
+                                  "esperados": count},
+            "cvd_spot_4h": {"disponiveis": sum(row["estado"] == "CONFIRMADO" for row in flows), "esperados": len(flows)},
+            "forca_relativa": {"pares": len(report["rotacao_mercado"]["pares_relativos"]), "fonte": "Binance Spot"},
+            "derivativos": {"estado_coleta": derivatives["estado"], "modo": derivatives.get("modo"),
+                            "mercados_com_metricas_publicadas": sum("fontes" in row for row in derivatives.get("mercados", {}).values())},
+            "comparacao": comparison.get("estado", "NÃO VERIFICADO"),
+            "dominancia": report["rotacao_mercado"]["dominancia"]["estado"],
+            "etfs_macro_noticias": report["contexto_institucional"]["estado"],
+            "backtest_de_swing": "NÃO VERIFICADO FORA DA AMOSTRA"}
 
 
 def consolidate(report):
@@ -271,6 +302,51 @@ def decimal(value, digits=2):
     return f"{value:,.{digits}f}".translate(str.maketrans(",.", ".,"))
 
 
+def swing_markdown(report):
+    swing = report["swing_trade"]
+    ranking = swing["ranking"]
+    candidate = ranking["melhor_candidato"]
+    intro = (f"{candidate} atende aos critérios técnicos deste ciclo." if candidate else
+             f"Nenhum ativo atende ao conjunto de critérios para buscar {swing['objetivo_pct']:g}% nesta coleta.")
+    lines = ["## Swing spot · dias a semanas", "", intro, "",
+             "| Ativo | Regime macro | Leitura do setup | Referência 1h | Stop técnico | Invalidação | Espaço técnico | Score |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+    for item in ranking["qualidade_setup"]:
+        current = swing["ativos"][item["ativo"]]
+        levels = current["niveis"]
+        stop = (levels["stop_operacional"] or {}).get("preco")
+        invalidation = (levels["invalidacao_estrutural"] or {}).get("preco")
+        lines.append(f"| {item['ativo']} | {current['regime_macro']} | {current['estado']} | "
+                     f"{decimal(levels['referencia'])} | {decimal(stop)} | {decimal(invalidation)} | "
+                     f"{decimal(levels['espaco_ate_barreira_pct'])}% | {decimal(item['score'])} |")
+    lines.append("")
+    for label, key in (("Potencial até a primeira resistência", "potencial_tecnico"),
+                       ("Entrada ajustada ao risco", "entrada_ajustada_ao_risco"), ("Força relativa de 7 e 30 dias", "forca_relativa")):
+        ordered = [row["ativo"] for row in ranking[key] if row["valor"] is not None]
+        lines.append(f"- **{label}** · {' → '.join(ordered) or 'dados insuficientes'}.")
+    for name, item in swing["ativos"].items():
+        levels = item["niveis"]
+        lines.extend(["", f"### {name} · {item['mercado_tecnico']}", "", item["gatilho_mudanca"]])
+        if levels["lacuna"]:
+            lines.append(levels["lacuna"])
+        entries = [f"{label} {decimal(area['de'])}–{decimal(area['ate'])} ({area['gatilho']})"
+                   for label, area in levels["entradas"].items() if area is not None]
+        if entries:
+            lines.extend(["", "- **Entradas condicionais** · " + " | ".join(entries)])
+        if levels["alvos_matematicos"]:
+            targets = ", ".join(f"{target['pct']}% em {decimal(target['preco'])}" for target in levels["alvos_matematicos"])
+            lines.append(f"- **Alvos matemáticos** · {targets}.")
+        if levels["barreira_tecnica"]:
+            barrier = levels["barreira_tecnica"]
+            lines.append(f"- **Primeira barreira de swing** · {decimal(barrier['preco'])} em {barrier['periodo']}.")
+        for check in item["evidencias"]:
+            lines.append(f"- **{check['criterio']} · {check['estado']}**. {check['explicacao']}")
+    lines.extend(["", "## Rotação no universo monitorado", "", report["rotacao_mercado"]["regime_precos_7d"] + ".",
+                  report["rotacao_mercado"]["dominancia"]["motivo"], "",
+                  "Pontuações descritivas. O detalhamento dos componentes, da cobertura e dos pares relativos está no JSON.", ""])
+    return lines
+
+
 def markdown(report):
     radar, coverage = report["radar_btc"], report["cobertura"]
     levels = radar["niveis"]
@@ -291,6 +367,12 @@ def markdown(report):
             f"{len(comparison['mudancas'])} atualizados e {len(comparison['eventos'])} mudanças de eventos."
         )
         lines.extend(["## Comparação com a coleta anterior", "", message, ""])
+        swing_comparison = comparison.get("swing_trade", {})
+        if swing_comparison.get("estado") == "CONFIRMADO":
+            lines.extend([f"Swing spot comparado com **{swing_comparison['referencia_anterior_utc']}**. "
+                          f"{len(swing_comparison['mudancas'])} mudanças de setup ou regime.", ""])
+    if "swing_trade" in report:
+        lines.extend(swing_markdown(report))
     lines.extend(["## Checklist técnico", ""])
     for item in report["checklist"]:
         lines.append(f"- **{item['periodo']} · {item['condicao'].replace('_', ' ')} · {item['estado']}**. "

@@ -84,3 +84,15 @@ flowchart LR
 4. Manter o custo zero. GitHub Actions padrão é suficiente para consultas curtas. SQLite em disco local guarda snapshots, e artefatos temporários podem transportar uma referência curta entre execuções. Serviços permanentes, VPS ou objetos externos ficam sujeitos a disponibilidade de uma opção gratuita autorizada. [Preços e uso do GitHub Actions](https://docs.github.com/en/actions/concepts/billing-and-usage).
 
 [ADR 0001](adr/0001-separar-coleta-e-pesquisa.md).
+
+### Infraestrutura e complexidade
+
+| Opção | Custo e persistência | Operação esperada |
+| --- | --- | --- |
+| GitHub-hosted padrão | Gratuito para jobs padrão do repositório público. Workspace efêmero. Artefato com retenção curta. | Manutenção baixa para REST e CI. Testar o disparo na virada e observar latência em produção. |
+| Coletor local ou runner próprio em máquina existente | Sem novo serviço. SQLite e logs permanecem no disco. | Depende da disponibilidade da máquina e da rede. Separar runner próprio de contribuições não confiáveis em repositório público. |
+| VPS ou container hospedado continuamente | Computação e armazenamento dependem do provedor. | Permite processo WebSocket, mas exige atualização, monitoramento, recuperação de falha e verificação de acesso da fonte. Excluído como contratação nesta etapa. |
+| Serverless | Pode ter plano gratuito com limites de CPU, eventos e retenção. | Adequado a chamadas curtas e gatilhos. Requer conta e validação do canal de entrega. Conexões permanentes pedem outra infraestrutura. |
+| Híbrido atual | GitHub para relatório público e CI, SQLite local e pesquisa offline. | Mantém os componentes independentes. O transporte de relatórios pessoais para o chat permanece uma decisão de acesso, termos e retenção. |
+
+Estimativa relativa por integração. Adaptador REST e validação de schema têm complexidade baixa. Preservar identidade, timestamps e dados de agressão em um adaptador genérico tem complexidade média. Importação incremental com checksums, versionamento de datasets e detecção de descontinuidade tem complexidade média. Captura contínua, licenciamento de publicação e walk-forward dos quatro ativos têm complexidade alta e dependem de validação própria.

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relatório Crypto Radar AI, versão de arquivo 1",
+  "type": "object",
+  "required": ["versao", "versao_algoritmo", "referencia_utc", "cobertura", "radar_btc", "mercados"],
+  "properties": {
+    "versao": {"const": 1},
+    "versao_algoritmo": {"type": "string"},
+    "referencia_utc": {"$ref": "#/$defs/utc"},
+    "cobertura": {"$ref": "#/$defs/coverage"},
+    "radar_btc": {"type": "object", "required": ["mercado", "estado"], "properties": {"mercado": {"const": "BITSTAMP:BTCUSD"}, "estado": {"type": "string"}}},
+    "mercados": {"type": "object", "required": ["BITSTAMP:BTCUSD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:PENDLEUSDT", "BINANCE:FETUSDT"]},
+    "swing_trade": {"$ref": "#/$defs/swing"},
+    "rotacao_mercado": {"type": "object", "required": ["versao_metodologia", "estado", "referencia_utc", "pares_relativos", "beta_correlacao", "dominancia"]}
+  },
+  "allOf": [{
+    "if": {"properties": {"versao_algoritmo": {"const": "2.1"}}},
+    "then": {"required": ["swing_trade", "rotacao_mercado", "versoes_metodologia"]}
+  }],
+  "$defs": {
+    "utc": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "coverage": {
+      "type": "object", "required": ["atualizados", "esperados"],
+      "properties": {"atualizados": {"type": "integer", "minimum": 0}, "esperados": {"type": "integer", "minimum": 1}}
+    },
+    "evidence": {
+      "type": "object", "required": ["criterio", "estado", "explicacao", "periodo", "fim_utc", "observado"],
+      "properties": {
+        "estado": {"enum": ["VERIFICADO E ATINGIDO", "VERIFICADO E NÃO ATINGIDO", "NÃO VERIFICADO", "PRELIMINAR", "INCONCLUSIVO"]},
+        "fim_utc": {"anyOf": [{"$ref": "#/$defs/utc"}, {"type": "null"}]}
+      }
+    },
+    "asset": {
+      "type": "object",
+      "required": ["mercado_tecnico", "mercado_fluxo", "estado", "regime_macro", "horizontes", "niveis", "gatilho_mudanca", "evidencias", "componentes"],
+      "properties": {
+        "estado": {"enum": ["EVITAR ENTRADA — RISCO DE QUEDA", "ESPERA — SEM SETUP", "ESPERA — SETUP EM FORMAÇÃO", "ALERTA ALTISTA INICIAL", "COMPRA AGRESSIVA EM AVALIAÇÃO", "COMPRA CONFIRMADA EM AVALIAÇÃO", "AGUARDAR RETESTE", "ENTRADA ESTENDIDA — AGUARDAR CORREÇÃO", "SETUP INVALIDADO"]},
+        "horizontes": {"type": "object", "required": ["1w", "1d", "4h", "2h", "1h", "30m", "15m"]},
+        "niveis": {
+          "type": "object", "required": ["referencia", "stop_operacional", "invalidacao_estrutural", "alvos_matematicos", "alvos_tecnicos", "lacuna"],
+          "properties": {
+            "referencia": {"type": ["number", "null"], "exclusiveMinimum": 0},
+            "alvos_matematicos": {"type": "array", "items": {"type": "object", "required": ["tipo", "pct", "preco"], "properties": {"tipo": {"const": "MATEMÁTICO"}}}},
+            "alvos_tecnicos": {"type": "array", "items": {"type": "object", "required": ["tipo", "preco", "periodo", "confirmado_em_utc"], "properties": {"tipo": {"const": "TÉCNICO"}}}}
+          }
+        },
+        "evidencias": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+        "componentes": {"type": "object", "additionalProperties": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}
+      }
+    },
+    "swing": {
+      "type": "object", "required": ["versao_metodologia", "estado", "referencia_utc", "objetivo_pct", "ativos", "ranking", "limitacoes"],
+      "properties": {
+        "referencia_utc": {"$ref": "#/$defs/utc"},
+        "estado": {"enum": ["ATUALIZADO", "PARCIAL"]},
+        "objetivo_pct": {"type": "number", "exclusiveMinimum": 0},
+        "ativos": {"type": "object", "required": ["BTC", "ETH", "PENDLE", "FET"], "additionalProperties": {"$ref": "#/$defs/asset"}},
+        "ranking": {
+          "type": "object", "required": ["qualidade_setup", "potencial_tecnico", "entrada_ajustada_ao_risco", "forca_relativa", "melhor_candidato"],
+          "properties": {
+            "qualidade_setup": {"type": "array", "minItems": 4, "maxItems": 4},
+            "potencial_tecnico": {"type": "array", "minItems": 4, "maxItems": 4},
+            "entrada_ajustada_ao_risco": {"type": "array", "minItems": 4, "maxItems": 4},
+            "forca_relativa": {"type": "array", "minItems": 4, "maxItems": 4},
+            "melhor_candidato": {"enum": [null, "BTC", "ETH", "PENDLE", "FET"]}
+          }
+        }
+      }
+    }
+  }
+}

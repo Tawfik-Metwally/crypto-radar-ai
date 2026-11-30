@@ -12,9 +12,10 @@ from .analysis import Settings, closed_tail, rsi_wilder
 from .derivatives import collect_derivatives
 from .history import record_report
 from .kraken import collect_kraken
-from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, utc_text
+from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, timestamp, utc_text
 from .replay import replay
-from .report import build_report, consolidate, derivatives_status, save_report
+from .report import build_report, consolidate, derivatives_status, module_quality, save_report
+from .swing import SWING_MARKETS
 
 LOG = logging.getLogger("crypto_radar")
 
@@ -65,6 +66,21 @@ def comparison(args, client, settings, now):
     return 0 if matches else 1
 
 
+def read_positions(path, now):
+    positions = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(positions, dict) or not set(positions).issubset(SWING_MARKETS):
+        raise ValueError("Use um objeto com BTC, ETH, PENDLE ou FET em --posicoes.")
+    for asset, row in positions.items():
+        if not isinstance(row, dict) or not {"preco_entrada", "entrada_utc"}.issubset(row):
+            raise ValueError(f"Informe preco_entrada e entrada_utc em {asset}.")
+        price = row["preco_entrada"]
+        if type(price) not in (int, float) or not math.isfinite(price) or price <= 0:
+            raise ValueError(f"Preço de entrada inválido em {asset}.")
+        if not isinstance(row["entrada_utc"], str) or not 0 < timestamp(row["entrada_utc"]) <= now:
+            raise ValueError(f"Data de entrada inválida em {asset}.")
+    return positions
+
+
 def parser():
     cli = argparse.ArgumentParser(description="Radar cripto com dados públicos de mercado.")
     cli.add_argument("--config", type=Path, help="Arquivo JSON opcional com parâmetros do radar")
@@ -75,10 +91,12 @@ def parser():
     report.add_argument("--incluir-ohlcv", action="store_true", help="Inclui as séries OHLCV no JSON")
     report.add_argument("--exigir-dados", action="store_true", help="Retorna erro se faltar um fechamento principal")
     report.add_argument("--historico", type=Path, help="Caminho do SQLite persistente (padrão: na pasta de saída)")
+    report.add_argument("--historico-retencao-dias", type=int, help="Limita a retenção do SQLite quando definido")
     report.add_argument("--derivativos", nargs="?", const="binance", choices=("binance", "kraken"),
                         help="Consulta dados de perpétuos. Sem argumento, seleciona Binance.")
     report.add_argument("--somente-status-derivativos", action="store_true",
                         help="Publica a cobertura dos derivativos, sem reproduzir os valores do provedor.")
+    report.add_argument("--posicoes", type=Path, help="Arquivo local com posições hipotéticas ou informadas")
 
     compare = commands.add_parser("validar-rsi", help="Compara um candle fechado com valores observados no TradingView")
     compare.add_argument("--mercado", choices=MARKETS, required=True)
@@ -123,16 +141,21 @@ def main():
         as_of = int(time.time())
         if args.command == "validar-rsi":
             return comparison(args, client, settings, as_of)
-        report = build_report(client, as_of, settings, args.incluir_ohlcv)
+        if args.historico_retencao_dias is not None and args.historico_retencao_dias < 1:
+            raise ValueError("--historico-retencao-dias precisa ser positivo.")
+        positions = read_positions(args.posicoes, as_of) if args.posicoes else None
+        report = build_report(client, as_of, settings, args.incluir_ohlcv, positions)
         if args.derivativos:
             derivatives = collect_kraken(as_of) if args.derivativos == "kraken" else collect_derivatives(settings, as_of)
             LOG.info("Derivativos %s. Estado da coleta %s.", args.derivativos, derivatives["estado"])
             report["derivativos"] = derivatives_status(derivatives) if args.somente_status_derivativos else derivatives
         try:
-            report["comparacao"] = record_report(args.historico or args.saida / "historico.sqlite3", report)
+            report["comparacao"] = record_report(args.historico or args.saida / "historico.sqlite3", report,
+                                                  args.historico_retencao_dias)
         except (OSError, sqlite3.Error, ValueError) as error:
             LOG.warning("Histórico indisponível: %s", error)
             report["comparacao"] = {"estado": "FONTE INDISPONÍVEL", "explicacao": "Falha ao abrir ou gravar o histórico."}
+        report["qualidade"] = module_quality(report)
         report["sintese"] = consolidate(report)
         save_report(report, args.saida)
         coverage = report["cobertura"]

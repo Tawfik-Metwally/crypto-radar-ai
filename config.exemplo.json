@@ -12,5 +12,17 @@
   "rsi_alerta": 50,
   "rsi_confirmacao": 55,
   "volume_confirmacao": 1.2,
-  "modo_niveis": "fixo"
+  "modo_niveis": "fixo",
+  "swing_objetivo_pct": 10,
+  "swing_atr_stop": 1,
+  "swing_atr_extensao": 2,
+  "swing_pesos": {
+    "estrutura": 25,
+    "relativa_longa": 20,
+    "relativa_curta": 10,
+    "cvd_spot": 15,
+    "espaco_tecnico": 15,
+    "risco_retorno": 10,
+    "liquidez": 5
+  }
 }

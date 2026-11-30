@@ -1,23 +1,15 @@
 from bisect import bisect_right
 from collections import Counter
-from datetime import datetime
 from statistics import mean
 
 from .analysis import Settings
-from .market import BITSTAMP, PERIODS, Candle, normalize, utc_text
+from .market import BITSTAMP, PERIODS, Candle, normalize, timestamp, utc_text
 from .report import CONFIRMATION_PERIOD, RADAR_PERIOD, evaluate_btc, summarize
 
 
 HOUR = PERIODS[RADAR_PERIOD]
 HORIZONS = (1, 4, 12, 24)
 DIRECTIONS = {"ALERTA ALTISTA INICIAL": 1, "SETUP ALTISTA CONFIRMADO": 1, "ALERTA BAIXISTA": -1}
-
-
-def timestamp(text):
-    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    if parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0 or parsed.microsecond:
-        raise ValueError("A série precisa usar timestamps UTC de segundos inteiros.")
-    return int(parsed.timestamp())
 
 
 def read_series(export, period, as_of):

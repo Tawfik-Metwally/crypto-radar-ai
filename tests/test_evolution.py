@@ -165,4 +165,4 @@ class EvolutionTests(unittest.TestCase):
             self.assertEqual({row["periodo"] for row in comparison["mudancas"]}, {"5m"})
             self.assertEqual(record_report(db_path, older)["estado"], "DADOS INSUFICIENTES")
             with closing(sqlite3.connect(db_path)) as db:
-                self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM snapshots GROUP BY assinatura").fetchall(), [(2,), (2,)])
