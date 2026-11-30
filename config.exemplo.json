@@ -11,5 +11,6 @@
   "invalidacao_usd": 55000,
   "rsi_alerta": 50,
   "rsi_confirmacao": 55,
-  "volume_confirmacao": 1.2
+  "volume_confirmacao": 1.2,
+  "modo_niveis": "fixo"
 }

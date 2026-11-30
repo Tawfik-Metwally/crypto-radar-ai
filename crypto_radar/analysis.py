@@ -3,6 +3,7 @@ from math import isfinite
 from statistics import mean
 
 from .market import utc_text
+from .structure import price_pivots
 
 
 @dataclass(frozen=True)
@@ -20,11 +21,15 @@ class Settings:
     rsi_alerta: float = 50
     rsi_confirmacao: float = 55
     volume_confirmacao: float = 1.2
+    modo_niveis: str = "fixo"
 
     def __post_init__(self):
         for field in fields(self):
             value = getattr(self, field.name)
-            if field.type is int:
+            if field.type is str:
+                if value not in ("fixo", "dinamico"):
+                    raise ValueError("modo_niveis deve ser 'fixo' ou 'dinamico'")
+            elif field.type is int:
                 if type(value) is not int or value < 1:
                     raise ValueError(f"{field.name} deve ser um inteiro positivo")
             elif type(value) not in (int, float) or not isfinite(value) or value <= 0:
@@ -98,13 +103,9 @@ def relative_strength(asset, btc, lookback):
 
 def pivots(closed, wings):
     highs, lows = [], []
-    for index in range(wings, len(closed) - wings):
-        candle = closed[index]
-        neighbors = closed[index-wings:index] + closed[index+1:index+wings+1]
-        if all(candle.high > other.high for other in neighbors):
-            highs.append((candle.start, candle.high))
-        if all(candle.low < other.low for other in neighbors):
-            lows.append((candle.start, candle.low))
+    for pivot in price_pivots(closed, wings):
+        if pivot.confirmed_at is not None:
+            (highs if pivot.kind == "topo" else lows).append((pivot.start, pivot.price))
     return highs, lows
 
 
@@ -135,6 +136,7 @@ def market_structure(closed, window, wings):
     upper = project_line(*top, latest.start)
     lower = project_line(*bottom, latest.start)
     if lower >= upper:
+        result["situacao"] = "triângulo invalidado pelo cruzamento das linhas"
         return result
     if latest.close > upper:
         position = "acima"

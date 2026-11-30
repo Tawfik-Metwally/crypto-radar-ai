@@ -2,14 +2,18 @@ import argparse
 import json
 import logging
 import math
+import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from .analysis import Settings, closed_tail, rsi_wilder
+from .derivatives import collect_derivatives
+from .history import record_report
 from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, utc_text
-from .report import build_report, save_report
+from .replay import replay
+from .report import build_report, consolidate, save_report
 
 LOG = logging.getLogger("crypto_radar")
 
@@ -68,7 +72,9 @@ def parser():
     report = commands.add_parser("relatorio", help="Gera radar JSON e Markdown")
     report.add_argument("--saida", type=Path, default=Path("relatorios"))
     report.add_argument("--incluir-ohlcv", action="store_true", help="Inclui as séries OHLCV no JSON")
-    report.add_argument("--exigir-dados", action="store_true", help="Retorna erro se faltar algum fechamento esperado")
+    report.add_argument("--exigir-dados", action="store_true", help="Retorna erro se faltar um fechamento principal")
+    report.add_argument("--historico", type=Path, help="Caminho do SQLite persistente (padrão: na pasta de saída)")
+    report.add_argument("--derivativos", action="store_true", help="Consulta funding, OI e CVD dos perpétuos Binance")
 
     compare = commands.add_parser("validar-rsi", help="Compara um candle fechado com valores observados no TradingView")
     compare.add_argument("--mercado", choices=MARKETS, required=True)
@@ -78,6 +84,12 @@ def parser():
     compare.add_argument("--fechamento-tv", type=float, required=True)
     compare.add_argument("--tolerancia-rsi", type=float, default=0.02)
     compare.add_argument("--tolerancia-preco", type=float, default=0.005000001)
+
+    historical = commands.add_parser("replay", help="Reproduz os estados de 1h com um radar.json com OHLCV")
+    historical.add_argument("--entrada", type=Path, required=True)
+    historical.add_argument("--inicio-utc", type=utc_argument, required=True, help="Primeiro fechamento de 1h a avaliar")
+    historical.add_argument("--fim-utc", type=utc_argument, required=True, help="Último fechamento de 1h a avaliar")
+    historical.add_argument("--saida", type=Path, default=Path("relatorios/replay.json"))
     return cli
 
 
@@ -91,17 +103,37 @@ def main():
                         format="%(asctime)sZ %(levelname)s %(message)s", datefmt="%Y-%m-%dT%H:%M:%S")
     try:
         config = json.loads(args.config.read_text(encoding="utf-8")) if args.config else {}
+        if args.command == "replay":
+            export = json.loads(args.entrada.read_text(encoding="utf-8"))
+            try:
+                result = replay(export, args.inicio_utc, args.fim_utc, config if args.config else None)
+            except KeyError as error:
+                raise ValueError("Use um radar.json gerado com --incluir-ohlcv e dados Bitstamp de 1h e 4h.") from error
+            args.saida.parent.mkdir(parents=True, exist_ok=True)
+            args.saida.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            LOG.info("Replay com %s/%s fechamentos. Resultado em %s.", result["fechamentos_observados"],
+                     result["fechamentos_esperados"], args.saida)
+            return int(result["estado"] != "CONFIRMADO")
         settings = Settings(**config)
         client = MarketData()
         as_of = int(time.time())
         if args.command == "validar-rsi":
             return comparison(args, client, settings, as_of)
         report = build_report(client, as_of, settings, args.incluir_ohlcv)
+        if args.derivativos:
+            report["derivativos"] = collect_derivatives(settings, as_of)
+        try:
+            report["comparacao"] = record_report(args.historico or args.saida / "historico.sqlite3", report)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            LOG.warning("Histórico indisponível: %s", error)
+            report["comparacao"] = {"estado": "FONTE INDISPONÍVEL", "explicacao": "Falha ao abrir ou gravar o histórico."}
+        report["sintese"] = consolidate(report)
         save_report(report, args.saida)
         coverage = report["cobertura"]
         LOG.info("%s/%s fechamentos atualizados. Relatórios em %s.",
                  coverage["atualizados"], coverage["esperados"], args.saida)
-        return int(args.exigir_dados and coverage["atualizados"] != coverage["esperados"])
+        primary = report["cobertura_modulos"]["tecnico_principal"]
+        return int(args.exigir_dados and primary["atualizados"] != primary["esperados"])
     except (MarketError, OSError, ValueError, TypeError) as error:
         LOG.error("%s", error)
         return 2

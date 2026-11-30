@@ -2,79 +2,166 @@ import json
 import logging
 import os
 import tempfile
-from dataclasses import asdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
 
 from .analysis import classify, closed_tail, market_structure, relative_strength, relative_volume, rsi_wilder
-from .market import BENCHMARK, BITSTAMP, MARKETS, PERIODS, MarketError, floor_period, utc_text
+from .checklist import btc_checklist
+from .divergence import find_divergences
+from .flow import candle_delta, flow_report
+from .indicators import atr_wilder, macd
+from .market import (BENCHMARK, BITSTAMP, BITSTAMP_OHLC, INTRADAY_PERIODS, MARKETS, PERIODS,
+                     PRIMARY_PERIODS, SPOT_KLINES, MarketError, floor_period, utc_text)
+from .price_volume import price_volume
+from .structure import price_pivots, swing_structure
+from .strength import daily_relationship, windows_against
 
 LOG = logging.getLogger(__name__)
 RADAR_PERIOD = "1h"
 CONFIRMATION_PERIOD = "4h"
+LEVEL_FIELDS = ("resistencia_usd", "suporte_inferior_usd", "suporte_superior_usd", "invalidacao_usd")
 
 
 def candle_data(candle):
     if candle is None:
         return None
-    return {"inicio_utc": utc_text(candle.start), "fim_exclusivo_utc": utc_text(candle.end),
+    result = {"inicio_utc": utc_text(candle.start), "fim_exclusivo_utc": utc_text(candle.end),
             "abertura": candle.open, "maxima": candle.high, "minima": candle.low,
             "fechamento": candle.close, "volume_base": candle.volume,
             "situacao": "fechado" if candle.closed else "em formação"}
+    delta = candle_delta(candle) if candle.closed else None
+    if delta is not None:
+        result["fluxo"] = delta
+    return result
 
 
-def summarize(candles, period, as_of, settings, error):
+def summarize(candles, market, period, as_of, settings, error):
     closed = closed_tail(candles)
     latest = closed[-1] if closed else None
     opened = next((candle for candle in candles if not candle.closed), None)
     current_start = floor_period(as_of, PERIODS[period])
     reasons = {}
-    rsi = [None, None]
+    rsi = [None] * len(closed)
     volume = None
     structure = None
+    atr = [None]
+    macd_values = None
+    divergences = {}
+    volume_patterns = None
     if opened is None:
         reasons["em_formacao"] = "Candle em formação ausente na API ou incompleto na agregação."
     if latest is None or latest.end != current_start:
         state = "indisponível" if latest is None else "atrasado"
+        quality = "FONTE INDISPONÍVEL" if error else "DADOS INSUFICIENTES" if latest is None else "DADOS ATRASADOS"
         reasons["dados"] = error or "Candle fechado esperado ausente."
         reasons["indicadores"] = "Candle fechado atualizado necessário."
     else:
         state = "atualizado"
+        quality = "CONFIRMADO"
+        closes = [candle.close for candle in closed]
         if len(closed) >= settings.minimo_rsi:
-            rsi = rsi_wilder([candle.close for candle in closed])
+            rsi = rsi_wilder(closes)
         else:
             reasons["rsi14"] = f"{len(closed)} fechados consecutivos de {settings.minimo_rsi} exigidos."
         volume = relative_volume(closed, settings.janela_volume)
         if volume is None:
             reasons["volume_relativo"] = "Histórico contínuo insuficiente ou média de volume igual a zero."
         structure = market_structure(closed, settings.janela_pivos, settings.lados_pivo)
-    return {"situacao": state, "fechados_consecutivos": len(closed),
+        atr = atr_wilder(closed)
+        line, signal, histogram = macd(closes)
+        macd_values = {"linha": line[-1], "sinal": signal[-1], "histograma": histogram[-1]}
+        pivots = list(price_pivots(closed, settings.lados_pivo))
+        structure["estrutura_pivos"] = swing_structure(closed, pivots, atr, market, period)
+        volume_patterns = price_volume(closed, pivots, atr[-2] if len(atr) > 1 else None, volume)
+        if settings.modo_niveis == "dinamico" and market == BITSTAMP and period == RADAR_PERIOD:
+            if len(atr) > 1:
+                structure["niveis_dinamicos"] = dynamic_levels(pivots, closed[-1], atr[-2], settings.janela_pivos)
+        for indicator, values in (("rsi14", rsi), ("macd", line)):
+            divergences[indicator] = find_divergences(closed, pivots, values, market, period, indicator,
+                                                      settings.janela_pivos, settings.lados_pivo)
+    if not divergences:
+        divergences = {indicator: {"estado": quality, "eventos": [], "explicacao": reasons["dados"]}
+                       for indicator in ("rsi14", "macd")}
+    return {"situacao": state, "qualidade_dados": quality, "fechados_consecutivos": len(closed),
+            "historico_solicitado": settings.historico, "fechados_recebidos": sum(bar.closed for bar in candles),
             "inicio_fechado_esperado_utc": utc_text(current_start - PERIODS[period]),
             "ultimo_fechado": candle_data(latest), "em_formacao": candle_data(opened),
-            "rsi14": rsi[-1], "rsi14_anterior": rsi[-2], "volume_relativo": volume,
-            "estrutura": structure, "ausencias": reasons}, closed
+            "rsi14": rsi[-1] if rsi else None, "rsi14_anterior": rsi[-2] if len(rsi) >= 2 else None,
+            "volume_relativo": volume, "atr14": atr[-1], "macd": macd_values, "divergencias": divergences,
+            "estrutura": structure, "preco_volume": volume_patterns or {"estado": quality, "eventos": []},
+            "ausencias": reasons}, closed
+
+
+def dynamic_levels(pivots, candle, prior_atr, lookback):
+    if not prior_atr:
+        return None
+    earliest = candle.start - (candle.end - candle.start) * lookback
+    known = {pivot.kind: pivot for pivot in pivots if pivot.confirmed_at is not None
+             and pivot.confirmed_at <= candle.start and pivot.start >= earliest}
+    if set(known) != {"topo", "fundo"}:
+        return None
+    top, bottom = known["topo"], known["fundo"]
+    support, invalidation = bottom.price + 0.25 * prior_atr, bottom.price - prior_atr
+    if not 0 < invalidation < bottom.price < support < top.price:
+        return None
+    return {"resistencia_usd": top.price, "suporte_inferior_usd": bottom.price,
+            "suporte_superior_usd": support, "invalidacao_usd": invalidation,
+            "atr_anterior": prior_atr, "topo": top.report(), "fundo": bottom.report(),
+            "disponiveis_em_utc": utc_text(candle.start)}
+
+
+def evaluate_btc(reference, settings, timestamp):
+    hourly, four_hour = reference[RADAR_PERIOD], reference[CONFIRMATION_PERIOD]
+    if settings.modo_niveis == "dinamico":
+        levels = (hourly["estrutura"] or {}).get("niveis_dinamicos")
+        if levels is None:
+            reason = "Níveis dinâmicos indisponíveis. São necessários pivôs confirmados e ATR anterior."
+            return "ESPERA", reason, {"modo": "dinamico", "estado": hourly["qualidade_dados"]
+                                      if hourly["situacao"] != "atualizado" else "DADOS INSUFICIENTES"}, btc_checklist(
+                                          reference, settings, timestamp, use_resistance=False)
+        effective = replace(settings, **{key: levels[key] for key in LEVEL_FIELDS})
+    else:
+        effective = settings
+        levels = {key: getattr(settings, key) for key in LEVEL_FIELDS}
+    state, reason = classify(hourly, four_hour, effective)
+    return state, reason, {"modo": settings.modo_niveis, "estado": "CONFIRMADO", **levels}, btc_checklist(
+        reference, effective, timestamp)
+
+
+def collect_market(client, market, history, as_of):
+    result = {}
+    # Buscar 1w antes de 1d permite reaproveitar os candles diários da Bitstamp.
+    for period in reversed(PERIODS):
+        try:
+            result[period] = (client.candles(market, period, history, as_of), None)
+        except MarketError as error:
+            result[period] = ([], str(error))
+    return market, result
 
 
 def build_report(client, as_of, settings, include_history=False):
     instruments = {}
     benchmark = {}
-    updated = 0
+    all_series = {}
+    updated = {period: 0 for period in PERIODS}
+    with ThreadPoolExecutor(max_workers=len(MARKETS)) as pool:
+        futures = [pool.submit(collect_market, client, market, settings.historico, as_of) for market in MARKETS]
+        datasets = dict(future.result() for future in futures)
     for market, (exchange, pair) in MARKETS.items():
         periods = {}
-        # Buscar 1w antes de 1d reaproveita os candles diários da Bitstamp.
-        for period in reversed(PERIODS):
-            error = None
-            try:
-                candles = client.candles(market, period, settings.historico, as_of)
-            except MarketError as failed:
-                candles = []
-                error = str(failed)
-            row, closed = summarize(candles, period, as_of, settings, error)
+        series = {}
+        source = BITSTAMP_OHLC if market == BITSTAMP else SPOT_KLINES
+        for period in PERIODS:
+            candles, error = datasets[market][period]
+            row, closed = summarize(candles, market, period, as_of, settings, error)
             if row["situacao"] == "atualizado":
-                updated += 1
+                updated[period] += 1
                 LOG.debug("%s %s: %s candles fechados consecutivos, último em %s", market, period,
                           row["fechados_consecutivos"], row["ultimo_fechado"]["inicio_utc"])
             else:
                 LOG.warning("%s %s: %s", market, period, row["ausencias"]["dados"])
                 closed = []
+            series[period] = closed
             if market == BENCHMARK:
                 benchmark[period] = closed
             elif market != BITSTAMP:
@@ -84,17 +171,79 @@ def build_report(client, as_of, settings, include_history=False):
             if include_history:
                 row["ohlcv"] = [candle_data(candle) for candle in candles]
             periods[period] = row
-        instruments[market] = {"exchange": exchange, "par": pair,
-                               "periodos": {period: periods[period] for period in PERIODS}}
+        instruments[market] = {"exchange": exchange, "par": pair, "produto": "spot", "fonte_ohlcv": source,
+                               "periodos": periods}
+        if market != BITSTAMP:
+            instruments[market]["fluxo_cvd"] = flow_report(market, source, "spot", series, settings, as_of)
+        all_series[market] = series
 
     reference = instruments[BITSTAMP]["periodos"]
-    state, reason = classify(reference[RADAR_PERIOD], reference[CONFIRMATION_PERIOD], settings)
-    expected = len(MARKETS) * len(PERIODS)
-    return {"versao": 1, "referencia_utc": utc_text(as_of),
-            "cobertura": {"atualizados": updated, "esperados": expected},
+    timestamp = utc_text(as_of)
+    state, reason, levels, checklist = evaluate_btc(reference, settings, timestamp)
+    modules = {name: {"atualizados": sum(updated[period] for period in periods),
+                      "esperados": len(MARKETS) * len(periods)} for name, periods in
+               (("tecnico_principal", PRIMARY_PERIODS), ("tecnico_intradiario", INTRADAY_PERIODS))}
+    ranking = []
+    for market in MARKETS:
+        if market in (BITSTAMP, BENCHMARK):
+            continue
+        asset = all_series[market]
+        horizons = {BENCHMARK: windows_against(asset, benchmark)}
+        eth = "BINANCE:ETHUSDT"
+        if market != eth:
+            horizons[eth] = windows_against(asset, all_series[eth])
+        instruments[market]["forca_relativa"] = {"janelas": horizons, "relacao_diaria_btc": daily_relationship(asset, benchmark)}
+        day = horizons[BENCHMARK]["24h"]
+        if day["estado"] == "CONFIRMADO":
+            ranking.append({"mercado": market, "variacao_relativa_pct": day["variacao_pct"],
+                            "retorno_absoluto_pct": day["retorno_ativo_pct"], "fim_utc": day["fim_candle_utc"]})
+    ranking.sort(key=lambda item: item["variacao_relativa_pct"], reverse=True)
+    report = {"versao": 1, "versao_algoritmo": "2.0", "referencia_utc": timestamp,
+            "cobertura": {"atualizados": sum(updated.values()), "esperados": len(MARKETS) * len(PERIODS)},
+            "cobertura_modulos": modules,
             "radar_btc": {"mercado": BITSTAMP, "periodo_base": RADAR_PERIOD,
-                          "periodo_confirmacao": CONFIRMATION_PERIOD, "estado": state, "motivo": reason},
+                          "periodo_confirmacao": CONFIRMATION_PERIOD, "estado": state, "motivo": reason,
+                          "niveis": levels},
+            "checklist": checklist,
+            "ranking_altcoins": {"janela": "24h", "referencia": BENCHMARK, "ativos": ranking},
+            "derivativos": {"estado": "INCONCLUSIVO", "explicacao": "Consulta opcional nesta execução. Use --derivativos."},
+            "contexto_institucional": {"estado": "NÃO IMPLEMENTADO", "explicacao": "Sem conector institucional validado."},
             "configuracao": asdict(settings), "mercados": instruments}
+    report["sintese"] = consolidate(report)
+    return report
+
+
+def consolidate(report):
+    """Destaca a evidência técnica e indica onde encontrar o contexto independente."""
+    rows = report["mercados"][BITSTAMP]["periodos"]
+    trend = {}
+    for period in (RADAR_PERIOD, CONFIRMATION_PERIOD):
+        row = rows[period]
+        structure = row["estrutura"]["estrutura_pivos"] if row["estrutura"] else None
+        trend[period] = {"estado": row["qualidade_dados"], "tendencia": structure["tendencia"] if structure else None,
+                         "ultimo_evento": structure["eventos"][-1] if structure and structure["eventos"] else None}
+    futures = report["derivativos"].get("mercados", {}).get("BTCUSDT", {})
+    spot = report["mercados"][BENCHMARK]["fluxo_cvd"]
+    momentum = {period: rows[period]["divergencias"]["rsi14"]["estado"] for period in trend}
+    comparison = report.get("comparacao", {})
+    changed = comparison.get("estado_btc_anterior") != comparison.get("estado_btc_atual")
+    new_structure = any("/estrutura/" in event["id"] and event["id"].startswith(BITSTAMP + "/1h/")
+                        and event["atual"] in ("CONFIRMADO", "INVALIDADO") for event in comparison.get("eventos", ()))
+    return {"escopo_classificacao": "Regras técnicas Bitstamp 1h/4h.",
+            "regra_de_leitura": "Compare spot e perpétuos apenas com o mesmo horário final e janela.",
+            "evidencias_favoraveis_ao_setup_altista": [item for item in report["checklist"] if item["estado"] == "CONFIRMADO"],
+            "evidencias_contrarias_ao_setup_altista": [item for item in report["checklist"] if item["estado"] == "NÃO ATINGIDO"],
+            "lacunas_do_setup_altista": [item for item in report["checklist"] if item["estado"] not in ("CONFIRMADO", "NÃO ATINGIDO")],
+            "estrutura": trend, "divergencia_rsi": momentum,
+            "fluxo": {"spot_btc_1h": spot["janelas"]["1h"],
+                      "futures_btc_1h": futures.get("fluxo_cvd", {}).get("janelas", {}).get("1h")},
+            "derivativos": {"estado": report["derivativos"]["estado"], "funding_btc": futures.get("funding", {}).get("estado"),
+                            "oi_btc": futures.get("open_interest", {}).get("estado")},
+            "forca_relativa": report["ranking_altcoins"], "institucional": report["contexto_institucional"],
+            "reavaliar_contexto_externo": {"estado": "CONFIRMADO" if changed or new_structure else "NÃO ATINGIDO"
+                if comparison.get("estado") == "CONFIRMADO" else "DADOS INSUFICIENTES",
+                "mudanca_de_classificacao": changed if comparison.get("estado") == "CONFIRMADO" else None,
+                "evento_estrutural_1h_novo": new_structure if comparison.get("estado") == "CONFIRMADO" else None}}
 
 
 def decimal(value, digits=2):
@@ -104,14 +253,52 @@ def decimal(value, digits=2):
 
 
 def markdown(report):
-    radar, coverage, settings = report["radar_btc"], report["cobertura"], report["configuracao"]
+    radar, coverage = report["radar_btc"], report["cobertura"]
+    levels = radar["niveis"]
     lines = ["# Crypto Radar AI", "", f"Referência UTC **{report['referencia_utc']}**",
              f"Cobertura de candles fechados **{coverage['atualizados']}/{coverage['esperados']}**", "",
              f"## {radar['estado']}", "", radar["motivo"], "",
-             f"Período base **{radar['periodo_base']}** e confirmação altista **{radar['periodo_confirmacao']}**.", "",
-             f"Níveis do BTC na Bitstamp em USD. Resistência {decimal(settings['resistencia_usd'])}, "
-             f"suporte {decimal(settings['suporte_inferior_usd'])}–{decimal(settings['suporte_superior_usd'])} "
-             f"e invalidação {decimal(settings['invalidacao_usd'])}.", ""]
+             f"Período base **{radar['periodo_base']}** e confirmação altista **{radar['periodo_confirmacao']}**.", ""]
+    lines.extend([f"Níveis do BTC na Bitstamp em USD · modo {levels['modo']} · {levels['estado']}.", ""])
+    if levels["estado"] == "CONFIRMADO":
+        lines.extend([f"Resistência {decimal(levels['resistencia_usd'])}, "
+                      f"suporte {decimal(levels['suporte_inferior_usd'])}–{decimal(levels['suporte_superior_usd'])} "
+                      f"e invalidação {decimal(levels['invalidacao_usd'])}.", ""])
+    comparison = report.get("comparacao")
+    if comparison:
+        message = comparison.get("explicacao") or (
+            f"Referência anterior **{comparison['referencia_anterior_utc']}**, "
+            f"{comparison['candles_repetidos']} fechamentos repetidos, "
+            f"{len(comparison['mudancas'])} atualizados e {len(comparison['eventos'])} mudanças de eventos."
+        )
+        lines.extend(["## Comparação com a coleta anterior", "", message, ""])
+    lines.extend(["## Checklist técnico", ""])
+    for item in report["checklist"]:
+        lines.append(f"- **{item['periodo']} · {item['condicao'].replace('_', ' ')} · {item['estado']}**. "
+                     f"Observado {decimal(item['valor'])}. Critério {item['criterio']['operador']} "
+                     f"{decimal(item['criterio']['valor'])}. {item['explicacao']}")
+    lines.append("")
+    ranking = report["ranking_altcoins"]
+    if ranking["ativos"]:
+        lines.extend(["## Força das altcoins em 24h contra BTC Spot", ""])
+        for asset in ranking["ativos"]:
+            lines.append(f"- **{asset['mercado']}**. Variação relativa {decimal(asset['variacao_relativa_pct'])}% e "
+                         f"retorno absoluto {decimal(asset['retorno_absoluto_pct'])}% até {asset['fim_utc']}.")
+        lines.append("")
+    futures = report["derivativos"]
+    lines.extend(["## Derivativos", "", f"**{futures['estado']}**. {futures.get('explicacao', '')}", ""])
+    for symbol, entry in futures.get("mercados", {}).items():
+        if "funding" in entry:
+            funding_rate = (entry["funding"]["ultimo_liquidado"] or {}).get("taxa")
+            open_interest = entry["open_interest"]["variacoes"]["1h"]
+            futures_cvd = entry["fluxo_cvd"]["janelas"]["1h"]
+            lines.append(f"- **{symbol}**. Funding {entry['funding']['estado']}, "
+                         f"taxa liquidada {decimal(funding_rate * 100 if funding_rate is not None else None, 4)}%. "
+                         f"OI 1h {open_interest['estado']} com variação em base {decimal(open_interest.get('base_pct'))}%. "
+                         f"CVD 1h {futures_cvd['estado']} em {decimal(futures_cvd.get('cvd_base'))} {entry['fluxo_cvd']['unidade_base']}.")
+        else:
+            lines.append(f"- **{symbol}**. {entry['estado']}. {entry['explicacao']}")
+    lines.append("")
     for market, data in report["mercados"].items():
         lines.extend([f"## {data['exchange']} · {data['par']}", "",
                       "| Período | Abertura → fim UTC do fechado | Fechamento | RSI14 | Volume relativo | Δ vs. BTC | Em formação (UTC) |",
@@ -130,12 +317,23 @@ def markdown(report):
                 notes.append(f"- **{period} · {field.replace('_', ' ')}**. {reason}")
             if market == BITSTAMP and row["estrutura"]:
                 structure = row["estrutura"]
+                trend = structure["estrutura_pivos"]["tendencia"]
                 triangle = structure["triangulo"]
                 description = structure["situacao"]
                 if triangle:
                     description += (f". Linhas em USD: {decimal(triangle['linha_inferior'])} / "
                                     f"{decimal(triangle['linha_superior'])}. Fechamento {triangle['fechamento']}")
-                notes.append(f"- **{period} · estrutura**. {description}.")
+                notes.append(f"- **{period} · estrutura**. Tendência por pivôs {trend}. {description}.")
+                for name, divergence in row["divergencias"].items():
+                    notes.append(f"- **{period} · divergência {name}**. {divergence['estado']}.")
+            for pattern in row["preco_volume"]["eventos"]:
+                notes.append(f"- **{period} · {pattern['tipo']} · {pattern['estado']}**. "
+                             f"Candle fechado em {pattern['observado_em_utc']}.")
+        spot = data.get("fluxo_cvd")
+        if spot:
+            window = spot["janelas"]["1h"]
+            notes.append(f"- **CVD spot 1h · {window['estado']}**. "
+                         f"{decimal(window.get('cvd_base'))} {spot['unidade_base']} até {window.get('fim_utc', '—')}.")
         lines.extend(["", *notes, ""])
     return "\n".join(lines)
 

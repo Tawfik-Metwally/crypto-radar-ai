@@ -35,7 +35,9 @@ class ReportTests(unittest.TestCase):
     def test_report_preserves_failure_staleness_and_open_bar(self):
         with self.assertLogs("crypto_radar.report", level="WARNING"):
             report = build_report(FakeMarket(), NOW, Settings(), include_history=True)
-        self.assertEqual(report["cobertura"], {"atualizados": 18, "esperados": 25})
+        self.assertEqual(report["cobertura"], {"atualizados": 30, "esperados": 40})
+        self.assertEqual(report["cobertura_modulos"]["tecnico_principal"], {"atualizados": 18, "esperados": 25})
+        self.assertEqual(report["cobertura_modulos"]["tecnico_intradiario"], {"atualizados": 12, "esperados": 15})
         self.assertEqual(report["radar_btc"]["estado"], "ESPERA")
         self.assertEqual(report["radar_btc"]["periodo_base"], "1h")
         self.assertEqual(report["radar_btc"]["periodo_confirmacao"], "4h")
@@ -49,6 +51,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(row["ultimo_fechado"]["fechamento"], 60000)
         self.assertEqual(row["em_formacao"]["fechamento"], 90000)
         self.assertEqual(row["volume_relativo"], 1)
+        self.assertEqual(row["historico_solicitado"], 250)
+        self.assertEqual(row["fechados_recebidos"], 250)
+        self.assertEqual(row["divergencias"]["rsi14"]["estado"], "DADOS INSUFICIENTES")
+        self.assertTrue(any(item["estado"] == "NÃO ATINGIDO" for item in report["checklist"]))
         self.assertEqual(len(row["ohlcv"]), 251)
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

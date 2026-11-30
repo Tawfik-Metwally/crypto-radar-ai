@@ -4,11 +4,14 @@ import math
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-PERIODS = {"1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400, "1w": 604800}
+INTRADAY_PERIODS = {"5m": 300, "15m": 900, "30m": 1800}
+PRIMARY_PERIODS = {"1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400, "1w": 604800}
+PERIODS = {**INTRADAY_PERIODS, **PRIMARY_PERIODS}
 DAY = PERIODS["1d"]
 MARKETS = {
     "BITSTAMP:BTCUSD": ("Bitstamp", "BTC/USD"),
@@ -19,6 +22,8 @@ MARKETS = {
 }
 BITSTAMP = "BITSTAMP:BTCUSD"
 BENCHMARK = "BINANCE:BTCUSDT"
+SPOT_KLINES = "https://data-api.binance.vision/api/v3/klines"
+BITSTAMP_OHLC = "https://www.bitstamp.net/api/v2/ohlc/btcusd/"
 LOG = logging.getLogger(__name__)
 
 
@@ -45,6 +50,9 @@ class Candle:
     close: float
     volume: float  # Unidade do ativo base.
     closed: bool
+    volume_quote: Optional[float] = None
+    taker_buy_base: Optional[float] = None
+    taker_buy_quote: Optional[float] = None
 
     def __post_init__(self):
         prices = (self.open, self.high, self.low, self.close)
@@ -57,14 +65,21 @@ class Candle:
 
 
 def get_json(url, params):
-    request = Request(f"{url}?{urlencode(params)}", headers={"User-Agent": "CryptoRadarAI/0.1"})
+    query = urlencode(params)
+    request = Request(f"{url}?{query}" if query else url, headers={"User-Agent": "CryptoRadarAI/0.1"})
     for attempt in range(1, 4):
+        delay = 2 ** (attempt - 1)
         try:
             with urlopen(request, timeout=10) as response:
                 return json.load(response)
         except HTTPError as error:
             message = f"HTTP {error.code} em {url}"
-            if error.code < 500 or attempt == 3:
+            if error.code == 429:
+                retry_after = (error.headers.get("Retry-After") or "").strip() if error.headers else ""
+                if not retry_after.isdecimal() or len(retry_after) > 2 or int(retry_after) > 10 or attempt == 3:
+                    raise MarketError(message) from error
+                delay = max(delay, int(retry_after))
+            elif error.code < 500 or attempt == 3:
                 raise MarketError(message) from error
         except (URLError, OSError) as error:
             message = f"Erro de rede em {url}: {error.reason if isinstance(error, URLError) else error}"
@@ -73,7 +88,7 @@ def get_json(url, params):
         except (ValueError, UnicodeError) as error:
             raise MarketError(f"Resposta JSON inválida em {url}") from error
         LOG.warning("%s. Nova tentativa (%s/3).", message, attempt + 1)
-        time.sleep(attempt)
+        time.sleep(delay)
 
 
 def normalize(candles, seconds, as_of):
@@ -121,7 +136,7 @@ class MarketData:
         try:
             if market != BITSTAMP:
                 _, symbol = MARKETS[market]
-                rows = self.request("https://data-api.binance.vision/api/v3/klines", {
+                rows = self.request(SPOT_KLINES, {
                     "symbol": symbol, "interval": period, "limit": count, "timeZone": "0",
                     "endTime": now * 1000 + 999 if include_open else floor_period(now, seconds) * 1000 - 1,
                 })
@@ -149,7 +164,16 @@ class MarketData:
         if start_ms % 1000 or end_ms % 1000:
             raise ValueError("Timestamp da Binance fora do segundo inteiro")
         end = end_ms // 1000
-        return Candle(start_ms // 1000, end, *map(float, row[1:6]), end <= as_of)
+        amounts = ()
+        if len(row) >= 11:
+            try:
+                quote, bought, bought_quote = (float(row[index]) for index in (7, 9, 10))
+                if (all(math.isfinite(value) and value >= 0 for value in (quote, bought, bought_quote))
+                        and bought <= float(row[5]) and bought_quote <= quote):
+                    amounts = (quote, bought, bought_quote)
+            except (ValueError, TypeError, OverflowError):
+                pass  # Uma lacuna de fluxo não invalida o OHLCV spot.
+        return Candle(start_ms // 1000, end, *map(float, row[1:6]), end <= as_of, *amounts)
 
     def bitstamp_daily(self, history, now, include_open):
         start = floor_period(now, PERIODS["1w"]) - history * PERIODS["1w"]
@@ -161,7 +185,7 @@ class MarketData:
     def bitstamp_range(self, seconds, start, end, as_of, include_open):
         for batch_start in range(start, end + 1, 1000 * seconds):
             batch_end = min(end, batch_start + 999 * seconds)
-            payload = self.request("https://www.bitstamp.net/api/v2/ohlc/btcusd/", {
+            payload = self.request(BITSTAMP_OHLC, {
                 "step": seconds, "limit": (batch_end - batch_start) // seconds + 1,
                 "start": batch_start, "end": batch_end, "exclude_current_candle": str(not include_open).lower(),
             })
