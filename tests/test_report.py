@@ -37,6 +37,9 @@ class ReportTests(unittest.TestCase):
             report = build_report(FakeMarket(), NOW, Settings(), include_history=True)
         self.assertEqual(report["cobertura"], {"atualizados": 18, "esperados": 25})
         self.assertEqual(report["radar_btc"]["estado"], "ESPERA")
+        self.assertEqual(report["radar_btc"]["periodo_base"], "1h")
+        self.assertEqual(report["radar_btc"]["periodo_confirmacao"], "4h")
+        self.assertEqual(report["radar_btc"]["motivo"], "Aguardando fechamento que satisfaça os critérios do radar.")
         markets = report["mercados"]
         self.assertIn("Fonte de teste", markets["BINANCE:FETUSDT"]["periodos"]["1h"]["ausencias"]["dados"])
         self.assertEqual(markets[BENCHMARK]["periodos"]["4h"]["situacao"], "atrasado")

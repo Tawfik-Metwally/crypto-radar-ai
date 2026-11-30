@@ -3,8 +3,8 @@ name: Coleta do radar
 on:
   workflow_dispatch:
   schedule:
-    # O candle de 2h fecha no início de cada hora par UTC.
-    - cron: '0 */2 * * *'
+    # O candle de 1h fecha no início de cada hora UTC.
+    - cron: '0 * * * *'
 
 permissions:
   contents: read

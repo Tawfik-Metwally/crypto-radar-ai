@@ -33,15 +33,15 @@ Fontes oficiais [Bitstamp OHLC](https://www.bitstamp.net/api/#tag/Market-info/op
 
 ## Estados do BTC/USD
 
-As regras são avaliadas em ordem de prioridade com o último fechamento Bitstamp de 2h. A confirmação também usa o último fechamento Bitstamp de 4h. As faixas em USD pertencem à configuração inicial da tese, com resistência em 61.000, suporte em 58.500–58.800 e invalidação em 55.000. Os estados classificam a leitura atual a cada execução.
+As regras são avaliadas em ordem de prioridade com o último fechamento Bitstamp de 1h. A confirmação também usa o último fechamento Bitstamp de 4h. As faixas em USD pertencem à configuração inicial da tese, com resistência em 61.000, suporte em 58.500–58.800 e invalidação em 55.000. Os estados classificam a leitura atual a cada execução.
 
 | Estado | Critério padrão |
 | --- | --- |
-| **ESPERA** | Fechamento de 2h ausente ou atrasado, lacuna que impede avaliar o RSI, preço dentro da faixa de suporte ou nenhum gatilho atingido. |
-| **SETUP INVALIDADO** | Fechamento de 2h abaixo de 55.000 USD. |
-| **ALERTA BAIXISTA** | Fechamento de 2h abaixo de 58.500 USD ou abaixo da linha inferior do triângulo detectado. |
+| **ESPERA** | Fechamento de 1h ausente ou atrasado, lacuna que impede avaliar o RSI, preço dentro da faixa de suporte ou nenhum gatilho atingido. |
+| **SETUP INVALIDADO** | Fechamento de 1h abaixo de 55.000 USD. |
+| **ALERTA BAIXISTA** | Fechamento de 1h abaixo de 58.500 USD ou abaixo da linha inferior do triângulo detectado. |
 | **ALERTA ALTISTA INICIAL** | Fechamento acima da faixa de suporte e RSI14 cruzando 50, rompimento da linha superior com RSI14 a partir de 50 ou rompimento de 61.000 USD que ainda aguarda confirmação. |
-| **SETUP ALTISTA CONFIRMADO** | Fechamentos de 2h e 4h acima de 61.000 USD, acima da linha superior de 2h quando houver triângulo, com RSI14 de 2h ≥ 55, RSI14 de 4h ≥ 50 e volume relativo de 2h ≥ 1,2. |
+| **SETUP ALTISTA CONFIRMADO** | Fechamentos de 1h e 4h acima de 61.000 USD, com fechamento acima da linha superior de 1h quando houver triângulo, RSI14 de 1h ≥ 55, RSI14 de 4h ≥ 50 e volume relativo de 1h ≥ 1,2. |
 
 ## Conferir um fechamento com o TradingView
 
@@ -83,7 +83,7 @@ Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` antes do comando e use `Remove
 ## GitHub Actions e ChatGPT
 
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
-- A coleta recorrente tem como horário previsto o fechamento do candle de 2h, no minuto 00 de cada hora par UTC. O job agendado depende da variável de repositório `RADAR_SCHEDULE_ENABLED=true`. A tarefa do ChatGPT está configurada para consultar o relatório três minutos depois e conferir se ele contém o candle de 2h esperado. Caso o relatório do ciclo ainda esteja indisponível, a tarefa avisa sobre o atraso. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+- A coleta recorrente tem como horário previsto o fechamento do candle de 1h, no minuto 00 de cada hora UTC. O job agendado depende da variável de repositório `RADAR_SCHEDULE_ENABLED=true`. A tarefa do ChatGPT está configurada para consultar o relatório três minutos depois e conferir se ele contém o candle de 1h esperado. Caso o relatório do ciclo ainda esteja indisponível, a tarefa avisa sobre o atraso. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 
 Licença [MIT](LICENSE).

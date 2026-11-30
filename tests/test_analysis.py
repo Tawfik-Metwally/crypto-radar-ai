@@ -63,7 +63,7 @@ class AnalysisTests(unittest.TestCase):
                     "estrutura": {"triangulo": None}, "rsi14": rsi, "rsi14_anterior": previous,
                     "volume_relativo": volume}
 
-        for two, four, expected in (
+        for hourly, four_hour, expected in (
             (row(55000, status="atrasado"), row(63000), "ESPERA"),
             (row(54999, rsi=None), row(63000), "SETUP INVALIDADO"),
             (row(58499, rsi=None), row(63000), "ALERTA BAIXISTA"),
@@ -73,8 +73,8 @@ class AnalysisTests(unittest.TestCase):
             (row(62000), row(60999), "ALERTA ALTISTA INICIAL"),
             (row(62000), row(63000), "SETUP ALTISTA CONFIRMADO"),
         ):
-            with self.subTest(expected=expected, two=two):
-                self.assertEqual(classify(two, four, settings)[0], expected)
+            with self.subTest(expected=expected, hourly=hourly):
+                self.assertEqual(classify(hourly, four_hour, settings)[0], expected)
 
     def test_settings_reject_bad_levels_and_values(self):
         for overrides in ({"resistencia_usd": 58000}, {"historico": 1000}, {"janela_volume": True},

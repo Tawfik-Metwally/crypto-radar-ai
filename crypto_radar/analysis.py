@@ -147,31 +147,32 @@ def market_structure(closed, window, wings):
     return result
 
 
-def classify(two, four, settings):
-    if two["situacao"] != "atualizado":
-        return "ESPERA", "Sem candle fechado de 2h atualizado na Bitstamp."
-    close = two["ultimo_fechado"]["fechamento"]
-    triangle = two["estrutura"]["triangulo"]
+def classify(hourly, four_hour, settings):
+    if hourly["situacao"] != "atualizado":
+        return "ESPERA", "Sem candle fechado de 1h atualizado na Bitstamp."
+    close = hourly["ultimo_fechado"]["fechamento"]
+    triangle = hourly["estrutura"]["triangulo"]
     if close < settings.invalidacao_usd:
-        return "SETUP INVALIDADO", "Fechamento de 2h abaixo do nível de invalidação em USD."
+        return "SETUP INVALIDADO", "Fechamento de 1h abaixo do nível de invalidação em USD."
     if close < settings.suporte_inferior_usd or (triangle and triangle["fechamento"] == "abaixo"):
-        return "ALERTA BAIXISTA", "Fechamento de 2h abaixo da faixa de suporte ou da linha inferior do triângulo."
+        return "ALERTA BAIXISTA", "Fechamento de 1h abaixo da faixa de suporte ou da linha inferior do triângulo."
     if close <= settings.suporte_superior_usd:
-        return "ESPERA", "Fechamento de 2h dentro da faixa de suporte."
-    if two["rsi14"] is None or two["rsi14_anterior"] is None:
-        return "ESPERA", "Histórico contínuo insuficiente para avaliar o RSI14 de 2h."
+        return "ESPERA", "Fechamento de 1h dentro da faixa de suporte."
+    if hourly["rsi14"] is None or hourly["rsi14_anterior"] is None:
+        return "ESPERA", "Histórico contínuo insuficiente para avaliar o RSI14 de 1h."
     breakout = close > settings.resistencia_usd and (triangle is None or triangle["fechamento"] == "acima")
-    if breakout and two["rsi14"] >= settings.rsi_alerta:
-        if four["situacao"] != "atualizado" or four["rsi14"] is None or two["volume_relativo"] is None:
-            reason = "Rompimento em 2h com RSI acima do gatilho. Faltam dados de 4h ou volume relativo de 2h."
+    if breakout and hourly["rsi14"] >= settings.rsi_alerta:
+        if (four_hour["situacao"] != "atualizado" or four_hour["rsi14"] is None
+                or hourly["volume_relativo"] is None):
+            reason = "Rompimento em 1h com RSI acima do gatilho. Faltam dados de 4h ou volume relativo de 1h."
             return "ALERTA ALTISTA INICIAL", reason
-        if (four["ultimo_fechado"]["fechamento"] > settings.resistencia_usd
-                and four["rsi14"] >= settings.rsi_alerta and two["rsi14"] >= settings.rsi_confirmacao
-                and two["volume_relativo"] >= settings.volume_confirmacao):
-            return "SETUP ALTISTA CONFIRMADO", "Rompimento em 2h confirmado por fechamento em 4h, RSI e volume."
-        return "ALERTA ALTISTA INICIAL", "Rompimento em 2h com RSI acima do gatilho. Critérios de confirmação pendentes."
-    if two["rsi14_anterior"] < settings.rsi_alerta <= two["rsi14"] or (
-        triangle and triangle["fechamento"] == "acima" and two["rsi14"] >= settings.rsi_alerta
+        if (four_hour["ultimo_fechado"]["fechamento"] > settings.resistencia_usd
+                and four_hour["rsi14"] >= settings.rsi_alerta and hourly["rsi14"] >= settings.rsi_confirmacao
+                and hourly["volume_relativo"] >= settings.volume_confirmacao):
+            return "SETUP ALTISTA CONFIRMADO", "Rompimento em 1h confirmado por fechamento em 4h, RSI e volume."
+        return "ALERTA ALTISTA INICIAL", "Rompimento em 1h com RSI acima do gatilho. Critérios de confirmação pendentes."
+    if hourly["rsi14_anterior"] < settings.rsi_alerta <= hourly["rsi14"] or (
+        triangle and triangle["fechamento"] == "acima" and hourly["rsi14"] >= settings.rsi_alerta
     ):
         return "ALERTA ALTISTA INICIAL", "RSI14 cruzou o gatilho ou houve rompimento da linha superior com RSI forte."
     return "ESPERA", "Aguardando fechamento que satisfaça os critérios do radar."

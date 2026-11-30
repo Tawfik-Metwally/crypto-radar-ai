@@ -8,6 +8,8 @@ from .analysis import classify, closed_tail, market_structure, relative_strength
 from .market import BENCHMARK, BITSTAMP, MARKETS, PERIODS, MarketError, floor_period, utc_text
 
 LOG = logging.getLogger(__name__)
+RADAR_PERIOD = "1h"
+CONFIRMATION_PERIOD = "4h"
 
 
 def candle_data(candle):
@@ -86,11 +88,12 @@ def build_report(client, as_of, settings, include_history=False):
                                "periodos": {period: periods[period] for period in PERIODS}}
 
     reference = instruments[BITSTAMP]["periodos"]
-    state, reason = classify(reference["2h"], reference["4h"], settings)
+    state, reason = classify(reference[RADAR_PERIOD], reference[CONFIRMATION_PERIOD], settings)
     expected = len(MARKETS) * len(PERIODS)
     return {"versao": 1, "referencia_utc": utc_text(as_of),
             "cobertura": {"atualizados": updated, "esperados": expected},
-            "radar_btc": {"mercado": BITSTAMP, "estado": state, "motivo": reason},
+            "radar_btc": {"mercado": BITSTAMP, "periodo_base": RADAR_PERIOD,
+                          "periodo_confirmacao": CONFIRMATION_PERIOD, "estado": state, "motivo": reason},
             "configuracao": asdict(settings), "mercados": instruments}
 
 
@@ -105,6 +108,7 @@ def markdown(report):
     lines = ["# Crypto Radar AI", "", f"Referência UTC **{report['referencia_utc']}**",
              f"Cobertura de candles fechados **{coverage['atualizados']}/{coverage['esperados']}**", "",
              f"## {radar['estado']}", "", radar["motivo"], "",
+             f"Período base **{radar['periodo_base']}** e confirmação altista **{radar['periodo_confirmacao']}**.", "",
              f"Níveis do BTC na Bitstamp em USD. Resistência {decimal(settings['resistencia_usd'])}, "
              f"suporte {decimal(settings['suporte_inferior_usd'])}–{decimal(settings['suporte_superior_usd'])} "
              f"e invalidação {decimal(settings['invalidacao_usd'])}.", ""]
