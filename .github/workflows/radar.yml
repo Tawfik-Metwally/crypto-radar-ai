@@ -2,6 +2,11 @@ name: Coleta do radar
 
 on:
   workflow_dispatch:
+    inputs:
+      derivativos:
+        description: Incluir funding, open interest e CVD Futures
+        type: boolean
+        default: false
   schedule:
     # O candle de 1h fecha no início de cada hora UTC.
     - cron: '0 * * * *'
@@ -26,7 +31,14 @@ jobs:
         with:
           python-version: '3.13'
       - name: Gerar relatórios com dados públicos
-        run: python -m crypto_radar relatorio --exigir-dados
+        env:
+          RADAR_DERIVATIVOS: ${{ inputs.derivativos || vars.RADAR_DERIVATIVOS_ENABLED == 'true' }}
+        run: |
+          extras=()
+          if [[ "$RADAR_DERIVATIVOS" == 'true' ]]; then
+            extras+=(--derivativos)
+          fi
+          python -m crypto_radar relatorio --exigir-dados "${extras[@]}"
       - name: Anexar relatórios, inclusive se a cobertura for parcial
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

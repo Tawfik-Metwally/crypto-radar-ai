@@ -1,0 +1,14 @@
+# Fontes, disponibilidade e custos
+
+Consulta inicial em 30/11/2026. A verificação regional abaixo é do ambiente de desenvolvimento. Permissões, cobertura e cobrança podem mudar e precisam ser verificadas no ambiente onde cada conector roda.
+
+| Fonte | Dados e resultado da verificação | Restrições e decisão |
+| --- | --- | --- |
+| [Bitstamp OHLC](https://www.bitstamp.net/api/) | BTC/USD. Respondeu em 5min, 15min e 30min sem chave, com abertura em segundos Unix. | Passos nativos de 300, 900 e 1.800 s. Coleta paginada em lotes de até 1.000. O OHLC público fornece volume total; os cálculos de agressão usam outra fonte. |
+| [Binance Spot](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market) | As três granularidades curtas responderam. As klines incluem volumes totais e compradores agressores em base e cotação. | Endpoint de mercado público `data-api.binance.vision`. Consultas de klines têm limite de 1.000 linhas. Aguardar o fechamento esperado em UTC. |
+| [Binance USDⓈ-M Futures](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data) | Klines, funding histórico, premium index, OI atual e OI histórico responderam sem chave no ambiente local. BTCUSDT, ETHUSDT, PENDLEUSDT e FETUSDT passaram pela consulta completa. | O endpoint de estatísticas de OI disponibiliza os últimos 30 dias. O acesso depende da região do executor. |
+| [Binance Liquidation Streams](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Liquidation-Order-Streams) | Candidato para registrar eventos observados em execução contínua. | A publicação por janela do stream limita a cobertura. Sem um coletor contínuo, o radar não deve reconstruir totais da sessão nem interpretar uma amostra como cobertura completa. |
+| [Farside BTC](https://farside.co.uk/btc/) e [Farside ETH](https://farside.co.uk/eth/) | Tabelas públicas por pregão, úteis para conferência humana e comparação. | HTML sujeito a mudanças. Antes de automatizar ou redistribuir, confirmar as condições de uso e o significado de células em branco. A data, o horário de consulta e o estado de divulgação são conceitos separados. |
+| [CoinGlass API](https://docs.coinglass.com/reference/plans-and-permissions) | Opção agregada para histórico, fluxos, liquidações e mapas de exposição modelada. | Requer chave e plano pago. A documentação lista heatmaps no plano Professional ou superior e regras próprias de uso comercial. Nenhum plano ou segredo é necessário para os módulos públicos do núcleo. |
+
+Bybit, OKX e Hyperliquid são candidatos a verificações cruzadas de perpétuos. A inclusão depende de confirmar contrato equivalente, unidade, horário de liquidação do funding, disponibilidade regional, histórico e termos vigentes. A soma entre corretoras exige cobertura e equivalência demonstradas.

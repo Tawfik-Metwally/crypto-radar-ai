@@ -9,19 +9,23 @@ Use Python 3.11 ou superior e execute os comandos na raiz do repositório.
 ```sh
 python -m crypto_radar relatorio
 python -m crypto_radar --config config.exemplo.json relatorio --incluir-ohlcv --exigir-dados
+python -m crypto_radar relatorio --derivativos
 ```
 
 - `relatorios/radar.md` resume o estado do BTC, as métricas por período e as lacunas.
 - `relatorios/radar.json` inclui a proveniência, a configuração, o OHLCV dos últimos candles fechados e em formação, os pivôs, os horários e os motivos de ausência. `--incluir-ohlcv` acrescenta a série recuperada por mercado e período.
-- `--exigir-dados` retorna código 1 quando falta um dos fechamentos esperados e ainda grava o relatório parcial. Erros de configuração, consulta de comparação ou gravação retornam código 2. Os logs usam UTC. Para diagnósticos adicionais, use `--verbose` antes de `relatorio`.
+- `--exigir-dados` retorna código 1 quando falta um dos 25 fechamentos de 1h a 1w e ainda grava o relatório parcial. Cobertura intradiária e de derivativos aparece separadamente. Erros de configuração, consulta de comparação ou gravação retornam código 2. Os logs usam UTC. Para diagnósticos adicionais, use `--verbose` antes de `relatorio`.
 - Para ajustar os parâmetros, copie `config.exemplo.json` para `config.local.json` e passe `--config config.local.json` antes de `relatorio`.
+- `--derivativos` acrescenta funding, OI e CVD dos perpétuos Binance USDⓈ-M. O CVD Binance Spot já está na coleta padrão.
+- `relatorios/historico.sqlite3` viabiliza a comparação com a coleta local anterior. Use `--historico` para manter a mesma base ao variar a pasta de saída.
+- `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
 
 ## Mercados e metodologia
 
 | Fonte | Mercado | Períodos |
 | --- | --- | --- |
-| Bitstamp | `BITSTAMP:BTCUSD` | `1h`, `2h`, `4h`, `1d` nativos, `1w` agregado de candles diários |
-| Binance Spot | `BINANCE:BTCUSDT`, `BINANCE:ETHUSDT`, `BINANCE:PENDLEUSDT`, `BINANCE:FETUSDT` | `1h`, `2h`, `4h`, `1d`, `1w` nativos |
+| Bitstamp | `BITSTAMP:BTCUSD` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d` nativos, `1w` agregado de candles diários |
+| Binance Spot | `BINANCE:BTCUSDT`, `BINANCE:ETHUSDT`, `BINANCE:PENDLEUSDT`, `BINANCE:FETUSDT` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d`, `1w` nativos |
 
 - O início e o fim exclusivo de cada candle ficam em UTC. Semanas começam segunda-feira às 00:00 UTC. A agregação exige os sete dias consecutivos para uma semana fechada. Candles em formação têm OHLCV provisório observado durante a coleta e ficam fora dos indicadores e estados.
 - O RSI14 usa o preço de fechamento e RMA de Wilder com `α = 1/14`. A primeira média usa a SMA das 14 primeiras variações. A coleta pede 250 candles fechados por padrão. O RSI fica indisponível abaixo de 100 fechamentos consecutivos, um limite configurável. Séries planas retornam 100 quando a perda média é zero.
@@ -34,6 +38,8 @@ Fontes oficiais [Bitstamp OHLC](https://www.bitstamp.net/api/#tag/Market-info/op
 ## Estados do BTC/USD
 
 As regras são avaliadas em ordem de prioridade com o último fechamento Bitstamp de 1h. A confirmação também usa o último fechamento Bitstamp de 4h. As faixas em USD pertencem à configuração inicial da tese, com resistência em 61.000, suporte em 58.500–58.800 e invalidação em 55.000. Os estados classificam a leitura atual a cada execução.
+
+O exemplo usa `modo_niveis: "fixo"` para preservar essa tese. O modo `dinamico` usa pivôs e ATR anteriores ao candle avaliado. [Regras de níveis e invalidação](docs/SIGNAL_RULES.md#níveis).
 
 | Estado | Critério padrão |
 | --- | --- |
@@ -72,17 +78,18 @@ A execução manual em nuvem recuperou os 25 fechamentos esperados e gerou os do
 python -m unittest discover -s tests -v
 ```
 
-Os testes unitários cobrem seed e suavização do RSI, limites UTC, agregação com lacunas, força sincronizada, estados e geração de relatórios. A integração usa as APIs públicas e verifica os últimos fechamentos dos 25 conjuntos. Ela fica desativada por padrão.
+Os testes unitários cobrem seed e suavização do RSI, limites UTC, agregação com lacunas, força sincronizada, estados e geração de relatórios. As integrações opt-in verificam os últimos fechamentos dos 40 conjuntos e as fontes de funding, OI e CVD Futures.
 
 ```sh
-RUN_LIVE_TESTS=1 python -m unittest discover -s tests -p test_live.py -v
+RUN_LIVE_TESTS=1 RUN_LIVE_FUTURES=1 python -m unittest discover -s tests -p test_live.py -v
 ```
 
-Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` antes do comando e use `Remove-Item Env:RUN_LIVE_TESTS` depois.
+Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` e `$env:RUN_LIVE_FUTURES = '1'` antes do comando e remova as variáveis ao terminar.
 
 ## GitHub Actions e ChatGPT
 
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
+- Para testar Futures no executor do GitHub, marque **Incluir funding, open interest e CVD Futures** ao clicar em **Run workflow**. `RADAR_DERIVATIVOS_ENABLED=true` ativa também em execuções recorrentes. A disponibilidade do endpoint varia por região e aparece por fonte no relatório. O SQLite da coleta local não acompanha os executores temporários do GitHub.
 - A coleta recorrente tem como horário previsto o fechamento do candle de 1h, no minuto 00 de cada hora UTC. O job agendado depende da variável de repositório `RADAR_SCHEDULE_ENABLED=true`. A tarefa do ChatGPT está configurada para consultar o relatório três minutos depois e conferir se ele contém o candle de 1h esperado. Caso o relatório do ciclo ainda esteja indisponível, a tarefa avisa sobre o atraso. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 
