@@ -222,7 +222,9 @@ def consolidate(report):
         structure = row["estrutura"]["estrutura_pivos"] if row["estrutura"] else None
         trend[period] = {"estado": row["qualidade_dados"], "tendencia": structure["tendencia"] if structure else None,
                          "ultimo_evento": structure["eventos"][-1] if structure and structure["eventos"] else None}
-    futures = report["derivativos"].get("mercados", {}).get("BTCUSDT", {})
+    derivatives = report["derivativos"]
+    symbol = derivatives.get("referencias_por_ativo", {}).get("BTC", "BTCUSDT")
+    futures = derivatives.get("mercados", {}).get(symbol, {})
     spot = report["mercados"][BENCHMARK]["fluxo_cvd"]
     momentum = {period: rows[period]["divergencias"]["rsi14"]["estado"] for period in trend}
     comparison = report.get("comparacao", {})
@@ -236,14 +238,31 @@ def consolidate(report):
             "lacunas_do_setup_altista": [item for item in report["checklist"] if item["estado"] not in ("CONFIRMADO", "NÃO ATINGIDO")],
             "estrutura": trend, "divergencia_rsi": momentum,
             "fluxo": {"spot_btc_1h": spot["janelas"]["1h"],
-                      "futures_btc_1h": futures.get("fluxo_cvd", {}).get("janelas", {}).get("1h")},
-            "derivativos": {"estado": report["derivativos"]["estado"], "funding_btc": futures.get("funding", {}).get("estado"),
+                      "futures_btc_1h": futures.get("fluxo_cvd", {}).get("janelas", {}).get("1h"),
+                      "mercado_futures_btc": futures.get("mercado")},
+            "derivativos": {"estado": derivatives["estado"], "rede": derivatives.get("rede"),
+                            "funding_btc": futures.get("funding", {}).get("estado"),
                             "oi_btc": futures.get("open_interest", {}).get("estado")},
             "forca_relativa": report["ranking_altcoins"], "institucional": report["contexto_institucional"],
             "reavaliar_contexto_externo": {"estado": "CONFIRMADO" if changed or new_structure else "NÃO ATINGIDO"
                 if comparison.get("estado") == "CONFIRMADO" else "DADOS INSUFICIENTES",
                 "mudanca_de_classificacao": changed if comparison.get("estado") == "CONFIRMADO" else None,
                 "evento_estrutural_1h_novo": new_structure if comparison.get("estado") == "CONFIRMADO" else None}}
+
+
+def derivatives_status(derivatives):
+    """Descreve validação pública sem incluir valores de mercado do provedor."""
+    markets = {}
+    for symbol, entry in derivatives.get("mercados", {}).items():
+        if "fontes" not in entry:
+            markets[symbol] = {"mercado": entry.get("mercado", symbol), "estado": entry["estado"]}
+            continue
+        markets[symbol] = {name: entry[name]["estado"] for name in ("funding", "open_interest", "fluxo_cvd", "liquidacoes")
+                           if name in entry}
+    return {"estado": derivatives["estado"], "rede": derivatives.get("rede"),
+            "referencia_utc": derivatives.get("referencia_utc"), "modo": "somente_status",
+            "validacao_por_mercado": markets,
+            "explicacao": "O relatório público apresenta o resultado da coleta, sem os valores de mercado dos derivativos."}
 
 
 def decimal(value, digits=2):
@@ -286,7 +305,11 @@ def markdown(report):
                          f"retorno absoluto {decimal(asset['retorno_absoluto_pct'])}% até {asset['fim_utc']}.")
         lines.append("")
     futures = report["derivativos"]
-    lines.extend(["## Derivativos", "", f"**{futures['estado']}**. {futures.get('explicacao', '')}", ""])
+    provider = f" · {futures['rede']}" if futures.get("rede") else ""
+    lines.extend([f"## Derivativos{provider}", "", f"**{futures['estado']}**. {futures.get('explicacao', '')}", ""])
+    for symbol, metrics in futures.get("validacao_por_mercado", {}).items():
+        labels = ", ".join(f"{name.replace('_', ' ')} {state}" for name, state in metrics.items() if name != "mercado")
+        lines.append(f"- **{symbol}**. {labels}.")
     for symbol, entry in futures.get("mercados", {}).items():
         if "funding" in entry:
             funding_rate = (entry["funding"]["ultimo_liquidado"] or {}).get("taxa")
@@ -296,6 +319,10 @@ def markdown(report):
                          f"taxa liquidada {decimal(funding_rate * 100 if funding_rate is not None else None, 4)}%. "
                          f"OI 1h {open_interest['estado']} com variação em base {decimal(open_interest.get('base_pct'))}%. "
                          f"CVD 1h {futures_cvd['estado']} em {decimal(futures_cvd.get('cvd_base'))} {entry['fluxo_cvd']['unidade_base']}.")
+            if "janelas" in entry.get("liquidacoes", {}):
+                liquidation = entry["liquidacoes"]["janelas"]["1h"]
+                lines.append(f"  - Liquidações 1h {liquidation['estado']} em {decimal(liquidation['volume_base'])} "
+                             f"{entry['liquidacoes']['unidade_base']}.")
         else:
             lines.append(f"- **{symbol}**. {entry['estado']}. {entry['explicacao']}")
     lines.append("")

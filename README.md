@@ -10,13 +10,14 @@ Use Python 3.11 ou superior e execute os comandos na raiz do repositório.
 python -m crypto_radar relatorio
 python -m crypto_radar --config config.exemplo.json relatorio --incluir-ohlcv --exigir-dados
 python -m crypto_radar relatorio --derivativos
+python -m crypto_radar relatorio --derivativos kraken
 ```
 
 - `relatorios/radar.md` resume o estado do BTC, as métricas por período e as lacunas.
 - `relatorios/radar.json` inclui a proveniência, a configuração, o OHLCV dos últimos candles fechados e em formação, os pivôs, os horários e os motivos de ausência. `--incluir-ohlcv` acrescenta a série recuperada por mercado e período.
 - `--exigir-dados` retorna código 1 quando falta um dos 25 fechamentos de 1h a 1w e ainda grava o relatório parcial. Cobertura intradiária e de derivativos aparece separadamente. Erros de configuração, consulta de comparação ou gravação retornam código 2. Os logs usam UTC. Para diagnósticos adicionais, use `--verbose` antes de `relatorio`.
 - Para ajustar os parâmetros, copie `config.exemplo.json` para `config.local.json` e passe `--config config.local.json` antes de `relatorio`.
-- `--derivativos` acrescenta funding, OI e CVD dos perpétuos Binance USDⓈ-M. O CVD Binance Spot já está na coleta padrão.
+- `--derivativos` acrescenta funding, OI e CVD dos perpétuos Binance USDⓈ-M. `--derivativos kraken` usa o feed público da Kraken para os perpétuos de BTC, ETH, PENDLE e FET e acrescenta funding previsto e volume de liquidações. O CVD Binance Spot já está na coleta padrão.
 - `relatorios/historico.sqlite3` viabiliza a comparação com a coleta local anterior. Use `--historico` para manter a mesma base ao variar a pasta de saída.
 - `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
 
@@ -89,9 +90,9 @@ Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` e `$env:RUN_LIVE_FUTURES = '1'
 ## GitHub Actions e ChatGPT
 
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
-- Para testar Futures no executor do GitHub, marque **Incluir funding, open interest e CVD Futures** ao clicar em **Run workflow**. `RADAR_DERIVATIVOS_ENABLED=true` ativa também em execuções recorrentes. No runner hospedado testado a Binance Futures retornou HTTP 451. O relatório técnico permaneceu disponível. Para dados Futures nesse cenário, gere o relatório localmente com `--derivativos`. [Validação em nuvem](docs/VALIDATION.md#execuções-de-referência-da-evolução).
+- Para testar Futures no executor do GitHub, marque **Incluir funding, open interest e CVD Futures** ao clicar em **Run workflow** e selecione a fonte. A Kraken é a opção padrão. A Binance Futures retornou HTTP 451 no runner hospedado testado. Com a Kraken, o artefato do repositório público informa a cobertura da fonte. Para obter os valores completos para uso pessoal, execute `python -m crypto_radar relatorio --derivativos kraken` ou use um executor com saída de acesso restrito. [Avisos de uso da API Kraken](https://docs-legacy.kraken.com/api/docs/guides/global-intro/#notices).
 - O SQLite da coleta local não acompanha os executores temporários do GitHub.
-- A coleta recorrente tem como horário previsto o fechamento do candle de 1h, no minuto 00 de cada hora UTC. O job agendado depende da variável de repositório `RADAR_SCHEDULE_ENABLED=true`. A tarefa do ChatGPT está configurada para consultar o relatório três minutos depois e conferir se ele contém o candle de 1h esperado. Caso o relatório do ciclo ainda esteja indisponível, a tarefa avisa sobre o atraso. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+- A coleta recorrente está prevista para o minuto 01 de cada hora UTC, após o fechamento do candle de 1h. O job agendado depende de `RADAR_SCHEDULE_ENABLED=true`. `RADAR_DERIVATIVOS_ENABLED=false` desativa a consulta de perpétuos agendada. `RADAR_DERIVATIVOS_SOURCE` seleciona a fonte do agendamento, com `kraken` como padrão. A tarefa de análise deve conferir que o candle de 1h encerrou na hora esperada. Eventos agendados do GitHub podem atrasar ou ser descartados. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 - A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 
 Licença [MIT](LICENSE).

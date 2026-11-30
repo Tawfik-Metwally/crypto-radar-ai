@@ -5,7 +5,7 @@
 | Fase | Implementado | Pendências |
 | --- | --- | --- |
 | 1. Técnico | 5min/15min/30min, divergências RSI e MACD, pivôs causais, BOS/CHoCH, perfil fixo ou dinâmico, checklist, comparação SQLite por configuração | Histórico de longo prazo no executor de nuvem e registro completo do ciclo de cada setup. |
-| 2. Fluxo e derivativos | CVD Spot e Futures, funding liquidado, referência mark price, OI e leitura cruzada de preço/OI. Validação ao vivo em quatro contratos | Funding previsto verificado, coleta contínua de liquidações e cobertura adicional entre exchanges. |
+| 2. Fluxo e derivativos | CVD Spot e Futures, funding liquidado, referência mark price, OI e leitura cruzada de preço/OI na Binance. A Kraken oferece funding liquidado e previsto, OI, CVD e volume agregado de liquidações em quatro contratos. | Persistência de eventos individuais de liquidação e entrega automatizada dos valores completos da Kraken em um canal de acesso restrito. |
 | 3. Estrutura | Retestes, falsas rupturas e hipóteses de Spring, Upthrust, clímax e absorção | Fases completas de Wyckoff, confirmação posterior das hipóteses de preço e volume e teste de episódios de squeeze. |
 | 4. Contexto | Ponto de extensão e critérios de reavaliação no JSON | Conectores e cache de ETFs, dominância, macro, notícias, desbloqueios e heatmaps. |
 | 5. Validação | Replay offline dos cinco estados com frequência e retornos, MFE e MAE em 1h, 4h, 12h e 24h | Backtests dos eventos individuais, bases históricas longas, baselines, análise por regime e validação fora da amostra. |

@@ -4,6 +4,7 @@ import unittest
 
 from crypto_radar.analysis import Settings
 from crypto_radar.derivatives import collect_derivatives
+from crypto_radar.kraken import SYMBOLS, collect_kraken
 from crypto_radar.market import BITSTAMP, MARKETS, PERIODS, MarketData
 from crypto_radar.report import build_report
 
@@ -38,3 +39,17 @@ class PublicDerivativesTests(unittest.TestCase):
                 self.assertIsNotNone(row["open_interest"]["atual"])
                 self.assertEqual(row["fluxo_cvd"]["janelas"]["1h"]["estado"], "CONFIRMADO")
                 self.assertEqual(row["fluxo_cvd"]["produto"], "perpetuo_usds_m")
+
+
+@unittest.skipUnless(os.environ.get("RUN_LIVE_KRAKEN") == "1", "Defina RUN_LIVE_KRAKEN=1 para consultar Kraken Futures")
+class PublicKrakenTests(unittest.TestCase):
+    def test_kraken_supplies_four_public_metrics_per_contract(self):
+        report = collect_kraken(int(time.time()))
+        self.assertEqual(report["estado"], "CONFIRMADO", report.get("explicacao", "Consulte as fontes por mercado."))
+        for symbol in SYMBOLS.values():
+            with self.subTest(contrato=symbol):
+                row = report["mercados"][symbol]
+                self.assertIsNotNone(row["funding"]["ultimo_liquidado"])
+                self.assertIsNotNone(row["open_interest"]["atual"])
+                self.assertEqual(row["fluxo_cvd"]["janelas"]["1h"]["estado"], "CONFIRMADO")
+                self.assertEqual(row["liquidacoes"]["janelas"]["1h"]["estado"], "CONFIRMADO")

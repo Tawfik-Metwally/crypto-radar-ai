@@ -1,5 +1,10 @@
 # Changelog
 
+## Kraken Futures
+
+- Integração sem credenciais para funding liquidado e previsto, open interest, CVD e liquidações em BTC, ETH, PENDLE e FET.
+- Seleção explícita de fonte no CLI e no GitHub Actions. O relatório público publica o status da coleta Kraken por mercado.
+
 ## Evolução 2.0 do algoritmo
 
 - Cobertura de 40 combinações de mercado e período com 5m, 15m e 30m.

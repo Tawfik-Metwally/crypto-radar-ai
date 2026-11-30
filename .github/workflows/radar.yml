@@ -7,9 +7,14 @@ on:
         description: Incluir funding, open interest e CVD Futures
         type: boolean
         default: false
+      fonte_derivativos:
+        description: Fonte de derivativos
+        type: choice
+        options: [kraken, binance]
+        default: kraken
   schedule:
-    # O candle de 1h fecha no início de cada hora UTC.
-    - cron: '0 * * * *'
+    # Aguarda o primeiro minuto após o fechamento do candle de 1h.
+    - cron: '1 * * * *'
 
 permissions:
   contents: read
@@ -32,11 +37,16 @@ jobs:
           python-version: '3.13'
       - name: Gerar relatórios com dados públicos
         env:
-          RADAR_DERIVATIVOS: ${{ inputs.derivativos || vars.RADAR_DERIVATIVOS_ENABLED == 'true' }}
+          RADAR_DERIVATIVOS: ${{ inputs.derivativos || (github.event_name == 'schedule' && vars.RADAR_DERIVATIVOS_ENABLED != 'false') }}
+          RADAR_FONTE: ${{ inputs.fonte_derivativos || vars.RADAR_DERIVATIVOS_SOURCE || 'kraken' }}
+          RADAR_REPOSITORIO_PRIVADO: ${{ github.event.repository.private }}
         run: |
           extras=()
           if [[ "$RADAR_DERIVATIVOS" == 'true' ]]; then
-            extras+=(--derivativos)
+            extras+=(--derivativos "$RADAR_FONTE")
+            if [[ "$RADAR_FONTE" == 'kraken' && "$RADAR_REPOSITORIO_PRIVADO" != 'true' ]]; then
+              extras+=(--somente-status-derivativos)
+            fi
           fi
           python -m crypto_radar relatorio --exigir-dados "${extras[@]}"
       - name: Anexar relatórios, inclusive se a cobertura for parcial
