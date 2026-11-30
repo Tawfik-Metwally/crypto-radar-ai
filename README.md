@@ -55,6 +55,17 @@ python -m crypto_radar validar-rsi --mercado BITSTAMP:BTCUSD --periodo 1h --inic
 
 O comando baixa o histórico até o candle escolhido e verifica primeiro se os fechamentos conferem. A tolerância padrão é 0,02 ponto para RSI e aproximadamente 0,005 unidade de preço, adequada a uma cotação exibida com dois decimais. Se a interface exibir BTC/USD em dólares inteiros, passe `--tolerancia-preco 0.5` ou ajuste a precisão da série na interface. Para símbolos que exigem mais casas, informe `--tolerancia-preco` compatível com a precisão exibida. Uma divergência retorna código 1. Assim a conferência permanece reproduzível depois da coleta original.
 
+### Validação inicial
+
+Em 30/11/2026, dois candles fechados de `BITSTAMP:BTCUSD` em `1h` foram conferidos no TradingView Desktop com RSI14 sobre o fechamento. O radar usou 250 candles fechados e consecutivos em cada comparação. Os preços abaixo refletem a precisão exibida pelo gráfico.
+
+| Abertura UTC | Fim exclusivo UTC | Fechamento API / TradingView (USD) | RSI do radar | RSI TradingView |
+| --- | --- | --- | --- | --- |
+| 11:00 | 12:00 | 59.304,29 / 59.304 | 43,86860 | 43,87 |
+| 12:00 | 13:00 | 59.540,62 / 59.541 | 47,59679 | 47,60 |
+
+A execução manual em nuvem recuperou os 25 fechamentos esperados e gerou os dois formatos. A comparação visual de RSI desta rodada cobre os dois candles acima. [Execução de coleta no GitHub Actions](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46432032382).
+
 ## Testes
 
 ```sh
@@ -73,6 +84,6 @@ Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` antes do comando e use `Remove
 
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
 - O agendamento proposto roda no minuto 13 de cada hora par UTC. O job agendado fica desativado enquanto a variável de repositório `RADAR_SCHEDULE_ENABLED` estiver ausente ou diferente de `true`. A ativação depende de confirmar o RSI contra o TradingView e verificar que as duas APIs respondem no runner. Eventos agendados podem sofrer atraso. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
-- Após validar a coleta, a primeira opção para o ChatGPT é usar o GitHub com acesso ao repositório e verificar se o ambiente recupera o artefato da execução. Como alternativa, é possível anexar o JSON baixado da execução a um chat. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail. As integrações ficam fora do piloto até a validação dos dados.
+- A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 
 Licença [MIT](LICENSE).

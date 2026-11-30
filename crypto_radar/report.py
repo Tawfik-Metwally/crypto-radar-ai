@@ -68,6 +68,8 @@ def build_report(client, as_of, settings, include_history=False):
             row, closed = summarize(candles, period, as_of, settings, error)
             if row["situacao"] == "atualizado":
                 updated += 1
+                LOG.debug("%s %s: %s candles fechados consecutivos, último em %s", market, period,
+                          row["fechados_consecutivos"], row["ultimo_fechado"]["inicio_utc"])
             else:
                 LOG.warning("%s %s: %s", market, period, row["ausencias"]["dados"])
                 closed = []
