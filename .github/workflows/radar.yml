@@ -1,0 +1,38 @@
+name: Coleta do radar
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 */2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crypto-radar-collection
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.event_name == 'workflow_dispatch' || vars.RADAR_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Gerar relatórios com dados públicos
+        run: python -m crypto_radar relatorio --exigir-dados
+      - name: Anexar relatórios, inclusive se a cobertura for parcial
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorios-crypto-radar
+          path: |
+            relatorios/radar.json
+            relatorios/radar.md
+          if-no-files-found: error
+          retention-days: 7

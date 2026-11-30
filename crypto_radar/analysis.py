@@ -1,0 +1,177 @@
+from dataclasses import dataclass, fields
+from math import isfinite
+from statistics import mean
+
+from .market import utc_text
+
+
+@dataclass(frozen=True)
+class Settings:
+    historico: int = 250
+    minimo_rsi: int = 100
+    janela_volume: int = 20
+    janela_forca: int = 12
+    janela_pivos: int = 60
+    lados_pivo: int = 2
+    resistencia_usd: float = 61000
+    suporte_inferior_usd: float = 58500
+    suporte_superior_usd: float = 58800
+    invalidacao_usd: float = 55000
+    rsi_alerta: float = 50
+    rsi_confirmacao: float = 55
+    volume_confirmacao: float = 1.2
+
+    def __post_init__(self):
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if field.type is int:
+                if type(value) is not int or value < 1:
+                    raise ValueError(f"{field.name} deve ser um inteiro positivo")
+            elif type(value) not in (int, float) or not isfinite(value) or value <= 0:
+                raise ValueError(f"{field.name} deve ser um número positivo e finito")
+        if not 16 <= self.minimo_rsi <= self.historico <= 999:
+            raise ValueError("Use 16 <= minimo_rsi <= historico <= 999")
+        if max(self.janela_volume, self.janela_forca, self.janela_pivos) >= self.historico:
+            raise ValueError("Cada janela precisa ser menor que historico")
+        if self.janela_pivos < 2 * self.lados_pivo + 3:
+            raise ValueError("janela_pivos é curta demais para os pivôs")
+        if not self.invalidacao_usd < self.suporte_inferior_usd < self.suporte_superior_usd < self.resistencia_usd:
+            raise ValueError("Níveis USD devem crescer da invalidação à resistência")
+        if not self.rsi_alerta <= self.rsi_confirmacao <= 100:
+            raise ValueError("Use rsi_alerta <= rsi_confirmacao <= 100")
+
+
+def rsi_wilder(closes, period=14):
+    """Série alinhada aos fechamentos, inicializada com SMA de 14 variações."""
+    if len(closes) <= period:
+        return [None] * len(closes)
+    changes = [current - previous for previous, current in zip(closes, closes[1:])]
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
+    gain = mean(gains[:period])
+    loss = mean(losses[:period])
+    result = [None] * period + [rsi_value(gain, loss)]
+    for up, down in zip(gains[period:], losses[period:]):
+        gain = (gain * (period - 1) + up) / period
+        loss = (loss * (period - 1) + down) / period
+        result.append(rsi_value(gain, loss))
+    return result
+
+
+def rsi_value(gain, loss):
+    if loss == 0:
+        return 100.0
+    return 100 - 100 / (1 + gain / loss)
+
+
+def closed_tail(candles):
+    """Mantém a sequência fechada mais recente, interrompida na primeira lacuna."""
+    closed = [candle for candle in candles if candle.closed]
+    first = len(closed) - 1
+    while first > 0 and closed[first - 1].end == closed[first].start:
+        first -= 1
+    return closed[max(0, first):]
+
+
+def relative_volume(closed, lookback):
+    if len(closed) <= lookback:
+        return None
+    baseline = mean(candle.volume for candle in closed[-lookback-1:-1])
+    return closed[-1].volume / baseline if baseline > 0 else None
+
+
+def relative_strength(asset, btc, lookback):
+    if len(asset) <= lookback or len(btc) <= lookback:
+        return None
+    latest, base_latest = asset[-1], btc[-1]
+    previous, base_previous = asset[-1-lookback], btc[-1-lookback]
+    if (latest.start, latest.end, previous.start, previous.end) != (
+        base_latest.start, base_latest.end, base_previous.start, base_previous.end
+    ):
+        return None
+    ratio = latest.close / base_latest.close
+    reference_ratio = previous.close / base_previous.close
+    return {"razao": ratio, "variacao_pct": 100 * (ratio / reference_ratio - 1),
+            "janela": lookback, "inicio_referencia_utc": utc_text(previous.start),
+            "inicio_candle_utc": utc_text(latest.start), "fim_candle_utc": utc_text(latest.end)}
+
+
+def pivots(closed, wings):
+    highs, lows = [], []
+    for index in range(wings, len(closed) - wings):
+        candle = closed[index]
+        neighbors = closed[index-wings:index] + closed[index+1:index+wings+1]
+        if all(candle.high > other.high for other in neighbors):
+            highs.append((candle.start, candle.high))
+        if all(candle.low < other.low for other in neighbors):
+            lows.append((candle.start, candle.low))
+    return highs, lows
+
+
+def project_line(first, second, timestamp):
+    return second[1] + (timestamp - second[0]) * (second[1] - first[1]) / (second[0] - first[0])
+
+
+def market_structure(closed, window, wings):
+    # A vela avaliada não participa do ajuste das linhas.
+    history = closed[-window-1:-1]
+    highs, lows = pivots(history, wings)
+    result = {
+        "topos": [{"inicio_utc": utc_text(start), "preco": price} for start, price in highs[-2:]],
+        "fundos": [{"inicio_utc": utc_text(start), "preco": price} for start, price in lows[-2:]],
+        "triangulo": None,
+    }
+    if len(history) < 2 * wings + 3:
+        result["situacao"] = "histórico contínuo insuficiente"
+        return result
+    if len(highs) < 2 or len(lows) < 2:
+        result["situacao"] = "pivôs insuficientes"
+        return result
+    result["situacao"] = "sem triângulo convergente"
+    top, bottom = highs[-2:], lows[-2:]
+    latest = closed[-1]
+    if top[1][1] >= top[0][1] or bottom[1][1] <= bottom[0][1]:
+        return result
+    upper = project_line(*top, latest.start)
+    lower = project_line(*bottom, latest.start)
+    if lower >= upper:
+        return result
+    if latest.close > upper:
+        position = "acima"
+    elif latest.close < lower:
+        position = "abaixo"
+    else:
+        position = "dentro"
+    result["situacao"] = "triângulo convergente"
+    result["triangulo"] = {"linha_superior": upper, "linha_inferior": lower, "fechamento": position}
+    return result
+
+
+def classify(two, four, settings):
+    if two["situacao"] != "atualizado":
+        return "ESPERA", "Sem candle fechado de 2h atualizado na Bitstamp."
+    close = two["ultimo_fechado"]["fechamento"]
+    triangle = two["estrutura"]["triangulo"]
+    if close < settings.invalidacao_usd:
+        return "SETUP INVALIDADO", "Fechamento de 2h abaixo do nível de invalidação em USD."
+    if close < settings.suporte_inferior_usd or (triangle and triangle["fechamento"] == "abaixo"):
+        return "ALERTA BAIXISTA", "Fechamento de 2h abaixo da faixa de suporte ou da linha inferior do triângulo."
+    if close <= settings.suporte_superior_usd:
+        return "ESPERA", "Fechamento de 2h dentro da faixa de suporte."
+    if two["rsi14"] is None or two["rsi14_anterior"] is None:
+        return "ESPERA", "Histórico contínuo insuficiente para avaliar o RSI14 de 2h."
+    breakout = close > settings.resistencia_usd and (triangle is None or triangle["fechamento"] == "acima")
+    if breakout and two["rsi14"] >= settings.rsi_alerta:
+        if four["situacao"] != "atualizado" or four["rsi14"] is None or two["volume_relativo"] is None:
+            reason = "Rompimento em 2h com RSI acima do gatilho. Faltam dados de 4h ou volume relativo de 2h."
+            return "ALERTA ALTISTA INICIAL", reason
+        if (four["ultimo_fechado"]["fechamento"] > settings.resistencia_usd
+                and four["rsi14"] >= settings.rsi_alerta and two["rsi14"] >= settings.rsi_confirmacao
+                and two["volume_relativo"] >= settings.volume_confirmacao):
+            return "SETUP ALTISTA CONFIRMADO", "Rompimento em 2h confirmado por fechamento em 4h, RSI e volume."
+        return "ALERTA ALTISTA INICIAL", "Rompimento em 2h com RSI acima do gatilho. Critérios de confirmação pendentes."
+    if two["rsi14_anterior"] < settings.rsi_alerta <= two["rsi14"] or (
+        triangle and triangle["fechamento"] == "acima" and two["rsi14"] >= settings.rsi_alerta
+    ):
+        return "ALERTA ALTISTA INICIAL", "RSI14 cruzou o gatilho ou houve rompimento da linha superior com RSI forte."
+    return "ESPERA", "Aguardando fechamento que satisfaça os critérios do radar."

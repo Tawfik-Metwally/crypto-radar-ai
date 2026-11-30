@@ -1,0 +1,78 @@
+# Crypto Radar AI
+
+Radar técnico em Python para acompanhar o BTC de referência e medir a força relativa de ETH, PENDLE e FET. Os cálculos são determinísticos. O radar consulta APIs públicas de mercado e gera relatórios em português para leitura humana ou análise posterior no ChatGPT. A execução usa apenas a biblioteca padrão do Python.
+
+## Executar
+
+Use Python 3.11 ou superior e execute os comandos na raiz do repositório.
+
+```sh
+python -m crypto_radar relatorio
+python -m crypto_radar --config config.exemplo.json relatorio --incluir-ohlcv --exigir-dados
+```
+
+- `relatorios/radar.md` resume o estado do BTC, as métricas por período e as lacunas.
+- `relatorios/radar.json` inclui a proveniência, a configuração, o OHLCV dos últimos candles fechados e em formação, os pivôs, os horários e os motivos de ausência. `--incluir-ohlcv` acrescenta a série recuperada por mercado e período.
+- `--exigir-dados` retorna código 1 quando falta um dos fechamentos esperados e ainda grava o relatório parcial. Erros de configuração, consulta de comparação ou gravação retornam código 2. Os logs usam UTC. Para diagnósticos adicionais, use `--verbose` antes de `relatorio`.
+- Para ajustar os parâmetros, copie `config.exemplo.json` para `config.local.json` e passe `--config config.local.json` antes de `relatorio`.
+
+## Mercados e metodologia
+
+| Fonte | Mercado | Períodos |
+| --- | --- | --- |
+| Bitstamp | `BITSTAMP:BTCUSD` | `1h`, `2h`, `4h`, `1d` nativos, `1w` agregado de candles diários |
+| Binance Spot | `BINANCE:BTCUSDT`, `BINANCE:ETHUSDT`, `BINANCE:PENDLEUSDT`, `BINANCE:FETUSDT` | `1h`, `2h`, `4h`, `1d`, `1w` nativos |
+
+- O início e o fim exclusivo de cada candle ficam em UTC. Semanas começam segunda-feira às 00:00 UTC. A agregação exige os sete dias consecutivos para uma semana fechada. Candles em formação têm OHLCV provisório observado durante a coleta e ficam fora dos indicadores e estados.
+- O RSI14 usa o preço de fechamento e RMA de Wilder com `α = 1/14`. A primeira média usa a SMA das 14 primeiras variações. A coleta pede 250 candles fechados por padrão. O RSI fica indisponível abaixo de 100 fechamentos consecutivos, um limite configurável. Séries planas retornam 100 quando a perda média é zero.
+- O volume relativo divide o volume do candle fechado pela média dos 20 candles fechados anteriores. A força relativa divide o fechamento da altcoin pelo fechamento de `BINANCE:BTCUSDT` e informa a variação percentual dessa razão em 12 períodos. O cálculo exige timestamps e janelas contínuas coincidentes nas duas séries.
+- Um pivô precisa superar os dois vizinhos de cada lado para um topo, ou ficar abaixo deles para um fundo. A heurística projeta linhas pelos dois topos descendentes e pelos dois fundos ascendentes mais recentes da janela dos últimos 60 candles anteriores ao candle avaliado. As linhas precisam convergir e ainda manter a superior acima da inferior. O relatório informa a posição do fechamento em relação às linhas projetadas.
+- Quando a API falha ou o fechamento esperado está atrasado, o relatório registra o motivo e deixa os indicadores correspondentes vazios. Lacunas interrompem a janela de cálculo. A Binance pode retornar histórico semanal curto para mercados listados mais recentemente.
+
+Fontes oficiais [Bitstamp OHLC](https://www.bitstamp.net/api/#tag/Market-info/operation/GetOHLCData), [Binance Spot](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market) e [RSI no TradingView](https://www.tradingview.com/support/solutions/43000502338-relative-strength-index-rsi/).
+
+## Estados do BTC/USD
+
+As regras são avaliadas em ordem de prioridade com o último fechamento Bitstamp de 2h. A confirmação também usa o último fechamento Bitstamp de 4h. As faixas em USD pertencem à configuração inicial da tese, com resistência em 61.000, suporte em 58.500–58.800 e invalidação em 55.000. Os estados classificam a leitura atual a cada execução.
+
+| Estado | Critério padrão |
+| --- | --- |
+| **ESPERA** | Fechamento de 2h ausente ou atrasado, lacuna que impede avaliar o RSI, preço dentro da faixa de suporte ou nenhum gatilho atingido. |
+| **SETUP INVALIDADO** | Fechamento de 2h abaixo de 55.000 USD. |
+| **ALERTA BAIXISTA** | Fechamento de 2h abaixo de 58.500 USD ou abaixo da linha inferior do triângulo detectado. |
+| **ALERTA ALTISTA INICIAL** | Fechamento acima da faixa de suporte e RSI14 cruzando 50, rompimento da linha superior com RSI14 a partir de 50 ou rompimento de 61.000 USD que ainda aguarda confirmação. |
+| **SETUP ALTISTA CONFIRMADO** | Fechamentos de 2h e 4h acima de 61.000 USD, acima da linha superior de 2h quando houver triângulo, com RSI14 de 2h ≥ 55, RSI14 de 4h ≥ 50 e volume relativo de 2h ≥ 1,2. |
+
+## Conferir um fechamento com o TradingView
+
+1. Abra `BITSTAMP:BTCUSD` em candles convencionais de `1h`, configure o fuso UTC e adicione o RSI integrado com comprimento 14 e fonte `Close`. Leia a série principal `RSI` na Janela de Dados.
+2. Selecione um candle já fechado. Anote o horário UTC de **abertura**, o fechamento e o RSI exibido. Compare períodos maiores ou outros símbolos repetindo o procedimento com o mesmo mercado.
+3. Passe os três valores observados. As variáveis abaixo representam valores a preencher, com ponto como separador decimal.
+
+```sh
+python -m crypto_radar validar-rsi --mercado BITSTAMP:BTCUSD --periodo 1h --inicio-utc "$CANDLE_UTC" --fechamento-tv "$FECHAMENTO_TV" --rsi-tv "$RSI_TV"
+```
+
+O comando baixa o histórico até o candle escolhido e verifica primeiro se os fechamentos conferem. A tolerância padrão é 0,02 ponto para RSI e aproximadamente 0,005 unidade de preço, adequada a uma cotação exibida com dois decimais. Se a interface exibir BTC/USD em dólares inteiros, passe `--tolerancia-preco 0.5` ou ajuste a precisão da série na interface. Para símbolos que exigem mais casas, informe `--tolerancia-preco` compatível com a precisão exibida. Uma divergência retorna código 1. Assim a conferência permanece reproduzível depois da coleta original.
+
+## Testes
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Os testes unitários cobrem seed e suavização do RSI, limites UTC, agregação com lacunas, força sincronizada, estados e geração de relatórios. A integração usa as APIs públicas e verifica os últimos fechamentos dos 25 conjuntos. Ela fica desativada por padrão.
+
+```sh
+RUN_LIVE_TESTS=1 python -m unittest discover -s tests -p test_live.py -v
+```
+
+Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` antes do comando e use `Remove-Item Env:RUN_LIVE_TESTS` depois.
+
+## GitHub Actions e ChatGPT
+
+- O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
+- O agendamento proposto roda no minuto 13 de cada hora par UTC. O job agendado fica desativado enquanto a variável de repositório `RADAR_SCHEDULE_ENABLED` estiver ausente ou diferente de `true`. A ativação depende de confirmar o RSI contra o TradingView e verificar que as duas APIs respondem no runner. Eventos agendados podem sofrer atraso. [Documentação de agendamento do GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+- Após validar a coleta, a primeira opção para o ChatGPT é usar o GitHub com acesso ao repositório e verificar se o ambiente recupera o artefato da execução. Como alternativa, é possível anexar o JSON baixado da execução a um chat. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail. As integrações ficam fora do piloto até a validação dos dados.
+
+Licença [MIT](LICENSE).

@@ -1,0 +1,15 @@
+{
+  "historico": 250,
+  "minimo_rsi": 100,
+  "janela_volume": 20,
+  "janela_forca": 12,
+  "janela_pivos": 60,
+  "lados_pivo": 2,
+  "resistencia_usd": 61000,
+  "suporte_inferior_usd": 58500,
+  "suporte_superior_usd": 58800,
+  "invalidacao_usd": 55000,
+  "rsi_alerta": 50,
+  "rsi_confirmacao": 55,
+  "volume_confirmacao": 1.2
+}

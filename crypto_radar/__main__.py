@@ -1,0 +1,111 @@
+import argparse
+import json
+import logging
+import math
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .analysis import Settings, closed_tail, rsi_wilder
+from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, utc_text
+from .report import build_report, save_report
+
+LOG = logging.getLogger("crypto_radar")
+
+
+def utc_argument(value):
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.utcoffset() == timedelta(0) and stamp.microsecond == 0:
+            return int(stamp.timestamp())
+    except (ValueError, OverflowError, OSError):
+        pass
+    raise argparse.ArgumentTypeError("Use um horário UTC de segundo inteiro, por exemplo 2026-01-01T12:00:00Z")
+
+
+def comparison(args, client, settings, now):
+    seconds = PERIODS[args.periodo]
+    start = args.inicio_utc
+    end = start + seconds
+    if start != floor_period(start, seconds) or end > now:
+        raise ValueError("Informe a abertura UTC alinhada de um candle já fechado.")
+    for value, label, minimum, maximum in (
+        (args.rsi_tv, "RSI do TradingView", 0, 100),
+        (args.fechamento_tv, "fechamento do TradingView", 0, math.inf),
+        (args.tolerancia_rsi, "tolerância de RSI", 0, math.inf),
+        (args.tolerancia_preco, "tolerância de preço", 0, math.inf),
+    ):
+        if not math.isfinite(value) or not minimum <= value <= maximum:
+            raise ValueError(f"Valor inválido para {label}.")
+    if args.fechamento_tv == 0:
+        raise ValueError("O fechamento do TradingView deve ser positivo.")
+    candles = closed_tail(client.candles(args.mercado, args.periodo, settings.historico, end, include_open=False))
+    if not candles or candles[-1].start != start or len(candles) < settings.minimo_rsi:
+        raise MarketError("Candle solicitado ausente ou histórico contínuo insuficiente para validar o RSI14.")
+    api_close = candles[-1].close
+    api_rsi = rsi_wilder([candle.close for candle in candles])[-1]
+    delta_price = abs(api_close - args.fechamento_tv)
+    delta_rsi = abs(api_rsi - args.rsi_tv)
+    price_matches = delta_price <= args.tolerancia_preco
+    matches = price_matches and delta_rsi <= args.tolerancia_rsi
+    outcome = "compatível" if matches else "divergência de RSI" if price_matches else "divergência de fechamento"
+    print(json.dumps({"mercado": args.mercado, "periodo": args.periodo,
+                      "inicio_utc": utc_text(start), "fim_exclusivo_utc": utc_text(end),
+                      "fechamento_api": api_close, "fechamento_tradingview": args.fechamento_tv,
+                      "rsi14_api": api_rsi, "rsi14_tradingview": args.rsi_tv,
+                      "diferenca_preco": delta_price, "diferenca_rsi": delta_rsi,
+                      "tolerancia_preco": args.tolerancia_preco, "tolerancia_rsi": args.tolerancia_rsi,
+                      "fechados_consecutivos": len(candles), "resultado": outcome}, ensure_ascii=False, indent=2))
+    return 0 if matches else 1
+
+
+def parser():
+    cli = argparse.ArgumentParser(description="Radar cripto com dados públicos de mercado.")
+    cli.add_argument("--config", type=Path, help="Arquivo JSON opcional com parâmetros do radar")
+    cli.add_argument("--verbose", action="store_true", help="Ativa logs de depuração")
+    commands = cli.add_subparsers(dest="command", required=True)
+    report = commands.add_parser("relatorio", help="Gera radar JSON e Markdown")
+    report.add_argument("--saida", type=Path, default=Path("relatorios"))
+    report.add_argument("--incluir-ohlcv", action="store_true", help="Inclui as séries OHLCV no JSON")
+    report.add_argument("--exigir-dados", action="store_true", help="Retorna erro se faltar algum fechamento esperado")
+
+    compare = commands.add_parser("validar-rsi", help="Compara um candle fechado com valores observados no TradingView")
+    compare.add_argument("--mercado", choices=MARKETS, required=True)
+    compare.add_argument("--periodo", choices=PERIODS, required=True)
+    compare.add_argument("--inicio-utc", type=utc_argument, required=True)
+    compare.add_argument("--rsi-tv", type=float, required=True)
+    compare.add_argument("--fechamento-tv", type=float, required=True)
+    compare.add_argument("--tolerancia-rsi", type=float, default=0.02)
+    compare.add_argument("--tolerancia-preco", type=float, default=0.005000001)
+    return cli
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    args = parser().parse_args()
+    logging.Formatter.converter = time.gmtime
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)sZ %(levelname)s %(message)s", datefmt="%Y-%m-%dT%H:%M:%S")
+    try:
+        config = json.loads(args.config.read_text(encoding="utf-8")) if args.config else {}
+        settings = Settings(**config)
+        client = MarketData()
+        as_of = int(time.time())
+        if args.command == "validar-rsi":
+            return comparison(args, client, settings, as_of)
+        report = build_report(client, as_of, settings, args.incluir_ohlcv)
+        save_report(report, args.saida)
+        coverage = report["cobertura"]
+        LOG.info("%s/%s fechamentos atualizados. Relatórios em %s.",
+                 coverage["atualizados"], coverage["esperados"], args.saida)
+        return int(args.exigir_dados and coverage["atualizados"] != coverage["esperados"])
+    except (MarketError, OSError, ValueError, TypeError) as error:
+        LOG.error("%s", error)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,175 @@
+import json
+import logging
+import math
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+PERIODS = {"1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400, "1w": 604800}
+DAY = PERIODS["1d"]
+MARKETS = {
+    "BITSTAMP:BTCUSD": ("Bitstamp", "BTC/USD"),
+    "BINANCE:BTCUSDT": ("Binance Spot", "BTCUSDT"),
+    "BINANCE:ETHUSDT": ("Binance Spot", "ETHUSDT"),
+    "BINANCE:PENDLEUSDT": ("Binance Spot", "PENDLEUSDT"),
+    "BINANCE:FETUSDT": ("Binance Spot", "FETUSDT"),
+}
+BITSTAMP = "BITSTAMP:BTCUSD"
+BENCHMARK = "BINANCE:BTCUSDT"
+LOG = logging.getLogger(__name__)
+
+
+class MarketError(Exception):
+    pass
+
+
+def utc_text(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def floor_period(timestamp, seconds):
+    anchor = -3 * DAY if seconds == PERIODS["1w"] else 0  # Segunda-feira UTC.
+    return timestamp - (timestamp - anchor) % seconds
+
+
+@dataclass(frozen=True)
+class Candle:
+    start: int
+    end: int  # Limite exclusivo em segundos Unix UTC.
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float  # Unidade do ativo base.
+    closed: bool
+
+    def __post_init__(self):
+        prices = (self.open, self.high, self.low, self.close)
+        if not all(math.isfinite(price) and price > 0 for price in prices):
+            raise ValueError("Preço inválido no OHLCV")
+        if self.low > min(self.open, self.close) or self.high < max(self.open, self.close):
+            raise ValueError("Extremos inconsistentes no OHLCV")
+        if not math.isfinite(self.volume) or self.volume < 0:
+            raise ValueError("Volume inválido no OHLCV")
+
+
+def get_json(url, params):
+    request = Request(f"{url}?{urlencode(params)}", headers={"User-Agent": "CryptoRadarAI/0.1"})
+    for attempt in range(1, 4):
+        try:
+            with urlopen(request, timeout=10) as response:
+                return json.load(response)
+        except HTTPError as error:
+            message = f"HTTP {error.code} em {url}"
+            if error.code < 500 or attempt == 3:
+                raise MarketError(message) from error
+        except (URLError, OSError) as error:
+            message = f"Erro de rede em {url}: {error.reason if isinstance(error, URLError) else error}"
+            if attempt == 3:
+                raise MarketError(message) from error
+        except (ValueError, UnicodeError) as error:
+            raise MarketError(f"Resposta JSON inválida em {url}") from error
+        LOG.warning("%s. Nova tentativa (%s/3).", message, attempt + 1)
+        time.sleep(attempt)
+
+
+def normalize(candles, seconds, as_of):
+    by_start = {}
+    current = floor_period(as_of, seconds)
+    for candle in candles:
+        if candle.start != floor_period(candle.start, seconds) or candle.end != candle.start + seconds:
+            raise ValueError("Candle fora do alinhamento UTC")
+        if candle.start > current:
+            continue
+        if candle.start in by_start and by_start[candle.start] != candle:
+            raise ValueError("Candles conflitantes para a mesma abertura")
+        by_start[candle.start] = candle
+    return sorted(by_start.values(), key=lambda candle: candle.start)
+
+
+def aggregate_daily(daily, as_of):
+    """Monta semanas com sete dias fechados ou uma sequência parcial da semana atual."""
+    week = PERIODS["1w"]
+    buckets = {}
+    for day in daily:
+        buckets.setdefault(floor_period(day.start, week), []).append(day)
+    for start, days in sorted(buckets.items()):
+        end = start + week
+        closed = end <= as_of
+        required = 7 if closed else (floor_period(as_of, DAY) - start) // DAY
+        expected = [start + offset * DAY for offset in range(required)]
+        if [day.start for day in days if day.closed] != expected:
+            continue
+        if days[0].start != start or [day.start for day in days] != list(range(start, days[-1].end, DAY)):
+            continue
+        yield Candle(start, end, days[0].open, max(day.high for day in days), min(day.low for day in days),
+                     days[-1].close, sum(day.volume for day in days), closed)
+
+
+class MarketData:
+    def __init__(self, request=get_json):
+        self.request = request
+        self.daily_cache = None
+
+    def candles(self, market, period, history, as_of, include_open=True):
+        now = int(as_of)
+        seconds = PERIODS[period]
+        count = history + int(include_open)
+        try:
+            if market != BITSTAMP:
+                _, symbol = MARKETS[market]
+                rows = self.request("https://data-api.binance.vision/api/v3/klines", {
+                    "symbol": symbol, "interval": period, "limit": count, "timeZone": "0",
+                    "endTime": now * 1000 + 999 if include_open else floor_period(now, seconds) * 1000 - 1,
+                })
+                records = [self.binance_candle(row, now) for row in rows]
+            elif period == "1w":
+                days = self.bitstamp_daily(history, now, include_open)
+                records = aggregate_daily(days, now)
+            elif period == "1d" and self.daily_cache and self.daily_cache[:3] == (history, now, include_open):
+                records = self.daily_cache[3]
+            else:
+                start = floor_period(now, seconds) - history * seconds
+                end = floor_period(now, seconds) - (0 if include_open else seconds)
+                records = self.bitstamp_range(seconds, start, end, now, include_open)
+            normalized = normalize(records, seconds, now)
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError) as error:
+            raise MarketError(f"Resposta OHLCV inválida de {market} em {period}: {error}") from error
+        closed = [candle for candle in normalized if candle.closed][-history:]
+        opened = [candle for candle in normalized if not candle.closed] if include_open else []
+        return closed + opened
+
+    @staticmethod
+    def binance_candle(row, as_of):
+        start_ms = int(row[0])
+        end_ms = int(row[6]) + 1  # A API fornece o último milissegundo inclusivo.
+        if start_ms % 1000 or end_ms % 1000:
+            raise ValueError("Timestamp da Binance fora do segundo inteiro")
+        end = end_ms // 1000
+        return Candle(start_ms // 1000, end, *map(float, row[1:6]), end <= as_of)
+
+    def bitstamp_daily(self, history, now, include_open):
+        start = floor_period(now, PERIODS["1w"]) - history * PERIODS["1w"]
+        end = floor_period(now, DAY) - (0 if include_open else DAY)
+        days = normalize(self.bitstamp_range(DAY, start, end, now, include_open), DAY, now)
+        self.daily_cache = (history, now, include_open, days)
+        return days
+
+    def bitstamp_range(self, seconds, start, end, as_of, include_open):
+        for batch_start in range(start, end + 1, 1000 * seconds):
+            batch_end = min(end, batch_start + 999 * seconds)
+            payload = self.request("https://www.bitstamp.net/api/v2/ohlc/btcusd/", {
+                "step": seconds, "limit": (batch_end - batch_start) // seconds + 1,
+                "start": batch_start, "end": batch_end, "exclude_current_candle": str(not include_open).lower(),
+            })
+            if payload["data"]["pair"] != "BTC/USD":
+                raise ValueError("Par inesperado na resposta da Bitstamp")
+            for row in payload["data"]["ohlc"]:
+                opened = int(row["timestamp"])
+                if batch_start <= opened <= batch_end:
+                    ends = opened + seconds
+                    yield Candle(opened, ends, *(float(row[key]) for key in ("open", "high", "low", "close", "volume")),
+                                 ends <= as_of)
