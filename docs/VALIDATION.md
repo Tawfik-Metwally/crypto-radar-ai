@@ -1,5 +1,15 @@
 # Validação
 
+## Swing spot 2.1
+
+Em 30/11/2026 foram validadas duas coletas manuais publicadas no GitHub, às 20h20min46s e 20h21min18s em São Paulo. Ambas recuperaram 40/40 séries. Os dois relatórios 2.1 e o relatório 2.0 de referência passaram pelo mesmo JSON Schema. A segunda coleta restaurou o SQLite da primeira, comparou as assinaturas técnica e swing e contou 40 fechamentos repetidos. O banco tinha dois snapshots por assinatura. [Primeira coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46535739524) · [Segunda coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46535820569).
+
+O artefato de 20h21 manteve o `ALERTA ALTISTA INICIAL` da leitura técnica de BTC. A leitura independente de swing reportou BTC em espera sem setup e ETH, PENDLE e FET em formação. FET obteve o maior score, mas nenhum ativo passou pelo conjunto de critérios de candidatura. A leitura vale para o horário do artefato.
+
+Os 43 testes passaram localmente com validação de schema e as integrações públicas habilitadas. A CI fez a matriz Python 3.11 e 3.13. O agendamento por `schedule` é avaliado separadamente, pois as duas execuções acima usaram `workflow_dispatch`. [Execução de CI](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46535740015).
+
+O benchmark Freqtrade verificou viabilidade do motor e indicou ausência de look-ahead nas 11 ocorrências analisadas. A amostra não é uma validação dos setups de swing. [Provas de conceito](architecture/open_source_assessment.md#provas-de-conceito-e-cobertura).
+
 ## Como repetir
 
 ```sh
