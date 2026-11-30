@@ -1,0 +1,54 @@
+name: Validar fonte pública Kraken
+
+on:
+  push:
+    branches: [radar/validacao-kraken]
+    paths: [.github/workflows/validar-kraken.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  fontes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Conferir os quatro contratos e as métricas públicas
+        run: |
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from json import load
+          from time import time
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+
+          base = "https://futures.kraken.com"
+          symbols = ("PF_XBTUSD", "PF_ETHUSD", "PF_PENDLEUSD", "PF_FETUSD")
+          metrics = ("cvd", "funding", "open-interest", "liquidation-volume")
+          end = int(time()) // 300 * 300
+          query = urlencode({"since": end - 3600, "to": end, "interval": 300})
+
+          def request(path):
+              with urlopen(base + path, timeout=15) as response:
+                  return load(response)
+
+          tickers = {row["symbol"]: row for row in request("/derivatives/api/v3/tickers")["tickers"]}
+          for symbol in symbols:
+              row = tickers[symbol]
+              assert row["tag"] == "perpetual"
+              for field in ("openInterest", "fundingRate", "fundingRatePrediction"):
+                  assert row[field] is not None, (symbol, field)
+
+          def check(pair):
+              symbol, metric = pair
+              row = request(f"/api/charts/v1/analytics/{symbol}/{metric}?{query}")["result"]
+              timestamps = [t // 1000 if t >= 10**12 else t for t in row["timestamp"]]
+              expected = list(range(end - 3600, end, 300))
+              complete = all(t in timestamps for t in expected)
+              print(f"{symbol} {metric} HTTP 200, {len(timestamps)} amostras, hora fechada completa={complete}", flush=True)
+              return complete
+
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              coverage = list(pool.map(check, [(symbol, metric) for symbol in symbols for metric in metrics]))
+          assert all(coverage), "Faltam métricas com cobertura contínua na última hora fechada"
+          PY
