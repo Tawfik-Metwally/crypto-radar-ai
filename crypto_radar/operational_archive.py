@@ -44,16 +44,27 @@ def candidate_status(native, raw, period, as_of, settings):
     comparison = compare_candles(native, bars, settings)
     counts = comparison["divergencias"]
     enough_overlap = comparison["sobreposicao_ohlcv"] >= settings.minimo_rsi
-    consistent = enough_overlap and not any(counts.values()) and comparison["estado_indicadores"] == "COMPARADO"
-    consistent = consistent and all(row["coincide"] for row in comparison["indicadores"].values())
+    indicators_compared = comparison["estado_indicadores"] == "COMPARADO"
+    identical = enough_overlap and not any(counts.values()) and indicators_compared
+    identical = identical and all(row["coincide"] for row in comparison["indicadores"].values())
     quality = describe(bars, period, as_of)
-    volume_verified = enough_overlap and not counts["volume"]
-    validation = "VALIDADO" if consistent and not meta["invalidos"] and not meta["conflitos"] else (
-        "DIVERGENTE" if any(counts.values()) else "PARIDADE INSUFICIENTE")
+    identical_volume = comparison["sobreposicao_ohlcv"] - counts["volume"]
+    volume_verified = identical_volume >= settings.minimo_rsi
+    validation = "PARIDADE INSUFICIENTE"
     if not bars:
         validation = "SEM CANDLES VÁLIDOS"
+    elif meta["invalidos"] or meta["conflitos"]:
+        validation = "SÉRIE INVÁLIDA"
+    elif identical:
+        validation = "VALIDADO"
+    elif counts["open"] or counts["close"]:
+        validation = "PREÇO DIVERGENTE"
+    elif volume_verified and indicators_compared:
+        validation = "VALIDADO COM DIVERGÊNCIAS"
     return {"fonte": "Coinalyze", **meta, **quality, "estado_validacao": validation,
+            "estado_paridade": "IDÊNTICA" if identical else "DIVERGENTE" if any(counts.values()) else "INSUFICIENTE",
             "volume_unidade": "ATIVO BASE" if volume_verified else "SEM CONFIRMAÇÃO DE UNIDADE",
+            "volume_observacoes_identicas": identical_volume,
             "unidades_campos": {"bv": "MESMA UNIDADE DE v", "tx": "CONTAGEM DE TRADES", "btx": "CONTAGEM DE TRADES COMPRADORES"},
             "paridade_nativa": comparison, "paridade_campos_opcionais": aux_parity(native, bars)}
 
@@ -85,7 +96,8 @@ def consolidate(native, coinalyze, catalog, receipts, as_of, settings, permissio
         selected = None
         if native_source in permissions and len(bars) >= provider.MIN_CLOSED and not native_meta["atraso_fechamento_segundos"]:
             selected = bars, native_meta
-        elif (candidate and "coinalyze_spot" in permissions and proof["estado_validacao"] == "VALIDADO"
+        elif (candidate and "coinalyze_spot" in permissions
+              and proof["estado_validacao"] in ("VALIDADO", "VALIDADO COM DIVERGÊNCIAS")
               and proof["fechados"] >= provider.MIN_CLOSED and not proof["atraso_fechamento_segundos"]):
             selected = candidate[0], proof
         row = {"esperados": provider.MIN_CLOSED, "fonte_nativa": native_meta, "coinalyze": proof,

@@ -75,19 +75,25 @@ def normalize(key, raw, upper):
     return points
 
 
-def sdk_request(method, CMCError, **params):
+def response_data(response):
+    status = response.get("status", {})
+    return response.get("data"), {"http": 200, "codigo_api": status.get("error_code"),
+                                  "creditos": status.get("credit_count") if nonnegative(status.get("credit_count")) else None}
+
+
+def sdk_request(method, CMCError, *, received=None, **params):
     try:
-        response = method(**params).to_dict()
-        status = response.get("status", {})
-        code = status.get("error_code")
-        return response.get("data"), {"http": 200, "codigo_api": code,
-                                      "creditos": status.get("credit_count") if nonnegative(status.get("credit_count")) else None}
+        return response_data(method(**params).to_dict())
     except CMCError as error:
         body = getattr(error, "body", None)
         code = body.get("status", {}).get("error_code") if isinstance(body, dict) and isinstance(body.get("status"), dict) else None
         return None, {"http": error.status_code, "codigo_api": code if str(code).isdigit() else None,
                       "erro_tipo": type(error).__name__}
     except (AttributeError, KeyError, TypeError, ValueError, OSError) as error:
+        if received and isinstance(error, (KeyError, TypeError, ValueError)):
+            data, receipt = response_data(received[0])
+            if str(receipt["codigo_api"]) == "0" and isinstance(data, dict) and isinstance(data.get("quotes"), list):
+                return data, {**receipt, "leitura": "JSON DO MESMO PEDIDO SDK", "erro_modelo_sdk": type(error).__name__}
         return None, {"http": None, "erro_tipo": type(error).__name__}
 
 
@@ -104,10 +110,24 @@ def collect(as_of, secret, allowed):
               "escopo": "MERCADO GLOBAL COBERTO PELA COINMARKETCAP", "referencia_utc": utc_text(as_of),
               "estado": "FONTE INDISPONÍVEL", "autorizacao": "AUTORIZADA" if allowed else "PENDENTE",
               "modo_consulta": "PRO" if secret else "AVALIAÇÃO SEM CHAVE", "series": {}}
+    wire_history = []
+
+    def remember_history(response):
+        # O SDK v6 exige campos que podem faltar na resposta 200 desta rota.
+        if response.status_code == 200 and response.request.url.path == ENDPOINTS["global_historico"][0]:
+            response.read()
+            try:
+                payload = response.json()
+            except ValueError:
+                return
+            if isinstance(payload, dict) and isinstance(payload.get("status"), dict):
+                wire_history[:] = [payload]
+
     try:
         from coinmarketcap import CMCError, CoinMarketCap
 
-        client = CoinMarketCap(api_key=secret, environment="pro" if secret else "public", timeout=7, max_retries=0)
+        client = CoinMarketCap(api_key=secret, environment="pro" if secret else "public", timeout=7, max_retries=0,
+                               event_hooks={"response": [remember_history]})
     except (ImportError, TypeError, ValueError) as error:
         return {**report, "motivo": "SDK INDISPONÍVEL", "erro_tipo": type(error).__name__}
 
@@ -135,7 +155,9 @@ def collect(as_of, secret, allowed):
             elif halted:
                 receipt = {"motivo": f"INTERROMPIDO APÓS HTTP {halted}"}
             else:
-                data, receipt = sdk_request(getattr(client.global_metrics, method), CMCError, **params.get(key, {}))
+                data, receipt = sdk_request(getattr(client.global_metrics, method), CMCError,
+                    received=wire_history if key == "global_historico" else None, **params.get(key, {}))
+                wire_history.clear()
                 if receipt.get("http") in (401, 429, 451):
                     halted = receipt["http"]
             try:

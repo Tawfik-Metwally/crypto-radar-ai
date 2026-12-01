@@ -1,6 +1,7 @@
 import gzip
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -81,6 +82,17 @@ class SpotHistoryTests(unittest.TestCase):
         self.assertEqual(receipt["custo_em_simbolos"], 0)
         self.assertEqual(len(client.slots), 36)
 
+    def test_accepts_proven_base_unit_while_reporting_volume_divergence(self):
+        native, dataset, names, receipts = self.fixture()
+        bars, details = dataset[MARKET, "5m"]
+        dataset[MARKET, "5m"] = ([*bars[:-1], replace(bars[-1], volume=24)], details)
+        plan, _ = selection_plan({(MARKET, "5m"): native}, STOP, ())
+        report, _, _ = consolidate(plan, dataset, names, receipts, STOP, Settings(), ("coinalyze_spot",))
+        period = report["mercados"][MARKET]["periodos"]["5m"]
+        self.assertEqual(period["coinalyze"]["estado_validacao"], "VALIDADO COM DIVERGÊNCIAS")
+        self.assertEqual(period["coinalyze"]["estado_paridade"], "DIVERGENTE")
+        self.assertTrue(period["exportado"])
+
 
 class CoinMarketCapTests(unittest.TestCase):
     def test_requires_matching_timestamp_for_stablecoin_percentage(self):
@@ -99,3 +111,16 @@ class CoinMarketCapTests(unittest.TestCase):
         data = [{"timestamp": str(STOP - 60), "value": 52}, {"timestamp": str(STOP+1), "value": 53}]
         result = coinmarketcap.normalize("fear_greed_historico", data, STOP)
         self.assertEqual([row["indice"] for row in result], [52])
+
+    def test_sdk_historical_model_failure_uses_same_successful_http_response(self):
+        def method():
+            raise KeyError("active_market_pairs")
+
+        class SDKError(Exception):
+            pass
+
+        payload = {"data": {"quotes": [{"timestamp": "2026-11-30T00:00:00Z"}]},
+                   "status": {"error_code": 0, "credit_count": 1}}
+        data, status = coinmarketcap.sdk_request(method, SDKError, received=[payload])
+        self.assertEqual(data, payload["data"])
+        self.assertEqual((status["http"], status["creditos"], status["erro_modelo_sdk"]), (200, 1, "KeyError"))

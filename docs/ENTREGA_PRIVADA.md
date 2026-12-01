@@ -12,6 +12,20 @@ Em **Coleta privada do radar**, procure o ZIP `radar-privado`. `radar.json` traz
 
 `market_data.json.gz` traz candles fechados de Bitstamp BTC/USD e Binance BTC/USDT, ETH/USDT e FET/USDT a partir dos CSVs da CryptoDataDownload. Os períodos de origem são 1h e 1d. O motor agrega 2h, 4h, 1w e 1M. PENDLE e séries abaixo de 1h estão sinalizados como lacunas. O manifesto inclui horários efetivos dos candles, cobertura e SHA-256. O SQLite de comparação fica em `historico-radar-privado`.
 
+### Histórico operacional e métricas globais
+
+No gzip, `mercados` preserva o histórico licenciado de pesquisa. `operacional.mercados` contém as séries recentes quando a fonte tem autorização de entrega. `historico_operacional` no manifesto registra o mercado Spot exato, fonte, contagens, primeira abertura, último fechamento, lacunas, atraso, unidade, disponibilidade de `bv`/`tx`/`btx`, paridade e exportação. A leitura operacional do radar permanece disponível mesmo com o histórico bruto bloqueado.
+
+O histórico Coinalyze consulta até 500 fechamentos em 5m, 15m, 30m, 1h, 2h, 4h e 1d. Resolve o contrato em `spot-markets` pelo código da exchange, ativo base e cotação. Uma série nativa completa e com autorização evita consulta adicional. Spot usa o mesmo limitador e catálogo de exchanges da coleta de derivativos, depois da fase Futures. Cada símbolo conta separadamente dentro do limite interno de 36 por minuto e o orçamento de tempo é registrado quando interrompe uma consulta. O volume `v` e a compra agressora `bv` entram como unidades do ativo base quando o volume confere com o venue. `tx` é a contagem total de trades e `btx` conta trades compradores. Campos ausentes ficam sem valor. [Especificação Coinalyze](https://api.coinalyze.net/v1/doc/api-spec.json).
+
+A paridade estrita é registrada separadamente da validação. Abertura ou fechamento divergente impede selecionar o histórico Coinalyze. Uma série com máximas, mínimas ou volumes divergentes pode ficar validada com ressalvas se houver uma janela contígua suficiente para comparar indicadores e pelo menos `minimo_rsi` volumes idênticos aos nativos para verificar a unidade. O arquivo preserva o valor da fonte selecionada e as diferenças ficam no manifesto.
+
+Em `rotacao_mercado.mercado_global_coinmarketcap`, o SDK oficial `coinmarketcap-sdk==6.0.0` consulta as séries globais, Altcoin Season e Fear and Greed. Usa `/v1/key/info` para conferir saldo e limite antes das chamadas autenticadas e registra os créditos reportados. O histórico global usa até 90 pontos diários. Sem chave, o adaptador usa os endpoints oficiais de avaliação sem chave, que excluem o histórico global. A cesta de dez ativos permanece em `rotacao_mercado.dominancia`. [Documentação de métricas](https://coinmarketcap.com/api/documentation/pro-api-reference/global-metrics/) · [Créditos e cotas](https://coinmarketcap.com/api/documentation/pro-api-reference/tools) · [SDK oficial](https://github.com/OpenCMC/coinmarketcap-api-python).
+
+Se o modelo do SDK recusar uma resposta HTTP 200 do histórico global por campos obrigatórios ausentes ou incompatíveis, o adaptador valida o JSON da mesma resposta oficial. O manifesto distingue esse caso e não há uma segunda requisição.
+
+As variáveis `RADAR_EXPORT_COINALYZE_SPOT`, `RADAR_EXPORT_COINMARKETCAP`, `RADAR_EXPORT_BINANCE_SPOT` e `RADAR_EXPORT_BITSTAMP_SPOT` ficam desligadas por padrão. Ative cada uma somente após confirmar o escopo descrito na matriz. Enquanto pendentes, o radar preserva metadados de cobertura e paridade, sem os novos valores nessas séries. A prova do conector verifica o arquivo que a execução realmente enviou. [Matriz de permissões](PERMISSOES_DADOS.md).
+
 O conector GitHub da conta recuperou e leu o ZIP real da execução de 1º de dezembro de 2026, com 25/25 fechamentos técnicos, CVD Spot e Futures sincronizado em 1h nos quatro contratos, 120 observações diárias de dominância e 5.440 candles fechados no gzip. [Execução privada validada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46714609968).
 
 ## Prova sintética e interpretação dos arquivos
