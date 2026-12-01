@@ -6,7 +6,7 @@ A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, s
 
 O [guia de coleta para IA](docs/COLETA_PARA_IA.md) documenta o arquivo histórico compactado, a leitura de candles em formação, os retestes de 15min, 1h e 4h, os ciclos mensais e o acesso a cada fonte.
 
-A [prova de entrega privada](docs/ENTREGA_PRIVADA.md) documenta a leitura dos artefatos sintéticos, a validação da Coinalyze e as alternativas por indicador. Consulte a [matriz de permissões](docs/PERMISSOES_DADOS.md) antes de habilitar entrega de valores reais.
+A [entrega privada](docs/ENTREGA_PRIVADA.md) documenta a coleta sincronizada de Spot e Kraken Futures, a dominância da cesta, as séries licenciadas e as provas pelo conector. Consulte a [matriz de permissões](docs/PERMISSOES_DADOS.md) ao avaliar novas fontes.
 
 ## Executar
 

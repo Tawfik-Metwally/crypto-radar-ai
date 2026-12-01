@@ -2,9 +2,17 @@
 
 ## Repositórios e custódia
 
-O [crypto-radar-ai](https://github.com/Tawfik-Metwally/crypto-radar-ai) abriga o motor, os testes e a documentação do portfólio. O [crypto-radar-data](https://github.com/Tawfik-Metwally/crypto-radar-data) é privado e contém apenas um acionador manual. O acionador executa o workflow reutilizável e baixa o código público pelo mesmo SHA revisado. As rotinas de candles, RSI, MACD, CVD Spot e SQLite são as mesmas do radar. O projeto público mantém suas saídas existentes. A prova privada usa runner padrão e não tem agendamento.
+O [crypto-radar-ai](https://github.com/Tawfik-Metwally/crypto-radar-ai) abriga o motor, os testes e a documentação do portfólio. O [crypto-radar-data](https://github.com/Tawfik-Metwally/crypto-radar-data) é privado. Nele, **Coleta privada do radar** usa o mesmo motor fixado por SHA para gerar Spot e Kraken Futures na mesma execução, no minuto 03 de cada hora UTC ou em disparo manual. **Prova privada do radar** é o workflow manual para testes de fontes e de acesso.
 
-Os modos disponíveis são `sintetico`, `coinalyze` e `fontes`. O primeiro usa candles e números fictícios. O segundo consulta a Coinalyze com autenticação e conserva só a evidência de cobertura, integridade e tempo de resposta. O terceiro faz consultas pontuais às fontes alternativas e registra apenas os campos presentes. O fluxo de rotina poderá gerar artefatos de mercado reais na conta privada apenas para fontes cujo uso esteja documentado ou autorizado no escopo de armazenamento privado e análise pelo provedor escolhido.
+Na prova privada, `sintetico` usa candles e números fictícios, `coinalyze` mede cobertura autenticada e `fontes` verifica a disponibilidade nas fontes alternativas.
+
+## Execução real e leitura pelo ChatGPT
+
+Em **Coleta privada do radar**, procure o ZIP `radar-privado`. `radar.json` traz a leitura Spot e Kraken, além da dominância de BTC, ETH, USDT, USDC e stablecoins dentro de uma cesta fixa de dez ativos da Coin Metrics. Use `referencia_utc` para identificar a mesma execução e confira o timestamp de cada métrica para avaliar frescor e alinhamento. O relatório identifica a dominância global como indisponível.
+
+`market_data.json.gz` traz candles fechados de Bitstamp BTC/USD e Binance BTC/USDT, ETH/USDT e FET/USDT a partir dos CSVs da CryptoDataDownload. Os períodos de origem são 1h e 1d. O motor agrega 2h, 4h, 1w e 1M. PENDLE e séries abaixo de 1h estão sinalizados como lacunas. O manifesto inclui horários efetivos dos candles, cobertura e SHA-256. O SQLite de comparação fica em `historico-radar-privado`.
+
+O conector GitHub da conta recuperou e leu o ZIP real da execução de 1º de dezembro de 2026, com 25/25 fechamentos técnicos, CVD Spot e Futures sincronizado em 1h nos quatro contratos, 120 observações diárias de dominância e 5.440 candles fechados no gzip. [Execução privada validada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46714609968).
 
 ## Prova sintética e interpretação dos arquivos
 
@@ -37,7 +45,7 @@ O texto público da Coinalyze confirma consulta gratuita e pede atribuição par
 
 ## Custo e retenção
 
-O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. Na tarifa publicada de **US$ 0,006/minuto** do runner Linux padrão de dois núcleos, isso equivale a cerca de 2.000 minutos se a franquia for usada somente nessa classe. O armazenamento e a computação são compartilhados com outros usos elegíveis da mesma conta. O GitHub permite configurar entre 1 e 400 dias de retenção em repositórios privados, sujeito ao limite da organização. A prova usa um dia. Com 24 coletas por dia e cerca de 2,22 MB por histórico compactado, o arquivo Spot sozinho ocuparia aproximadamente 53 MB em trânsito com retenção de um dia. O ZIP, o relatório numérico, o histórico SQLite, a CI e outros repositórios precisam entrar na medição antes de ativar um agendamento. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions), [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing) e [retenção em repositórios privados](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-repository).
+O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. A coleta privada usa um job em `ubuntu-slim` e retenção de um dia. O teste terminou em 55 segundos e os dois artefatos somaram cerca de 1 MB. Na mesma cadência, 24 coletas ocupariam cerca de 24 MB simultaneamente. O GitHub mede o armazenamento por hora e contabiliza a computação junto com os outros usos elegíveis da conta. O teto de US$ 0,00 no Actions bloqueia excedentes. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions) e [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing).
 
 ## Fontes redundantes por indicador
 
