@@ -1,0 +1,72 @@
+name: Validar entrega privada do radar
+
+on:
+  workflow_call:
+    inputs:
+      codigo_ref:
+        description: Commit revisado do repositório público
+        required: true
+        type: string
+      modo:
+        description: Prova sintética ou cobertura autenticada de Coinalyze
+        required: true
+        type: string
+    secrets:
+      COINALYZE_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    if: github.repository == 'Tawfik-Metwally/crypto-radar-data' && github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.modo == 'sintetico'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Tawfik-Metwally/crypto-radar-ai
+          ref: ${{ inputs.codigo_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Gerar artefato sintético
+        run: python -m crypto_radar.delivery gerar relatorios/prova
+      - name: Verificar o conteúdo
+        run: python -m crypto_radar.delivery verificar relatorios/prova
+      - uses: actions/upload-artifact@v7
+        with:
+          name: radar-dados-sinteticos
+          path: |
+            relatorios/prova/entrega.json
+            relatorios/prova/radar.json
+            relatorios/prova/market_data.json.gz
+            relatorios/prova/historico.sqlite3
+          if-no-files-found: error
+          retention-days: 1
+  coinalyze:
+    if: github.repository == 'Tawfik-Metwally/crypto-radar-data' && github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.modo == 'coinalyze'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Tawfik-Metwally/crypto-radar-ai
+          ref: ${{ inputs.codigo_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Medir cobertura sem gravar os valores da fonte
+        env:
+          COINALYZE_API_KEY: ${{ secrets.COINALYZE_API_KEY }}
+        run: python -I experiments/open_source/coinalyze_probe.py --saida relatorios/coinalyze-cobertura.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coinalyze-cobertura
+          path: relatorios/coinalyze-cobertura.json
+          if-no-files-found: error
+          retention-days: 1
