@@ -62,6 +62,35 @@ class PortfolioTests(unittest.TestCase):
         rows = PortfolioSpot(Source()).candles(PENDLE, START, START + 60, START + 64)
         self.assertEqual([row.start for row in rows], [START])
 
+    def test_new_actions_use_closed_execution_candle_and_keep_original_receipt(self):
+        buy = {**BASE, "mercado": PENDLE, "mercado_sinal": "BINANCE:PENDLEUSDT", "id": "buy", "execucao": "ABERTURA_1M",
+               "alocado_usd": 1000, "slippage_bps": 10, "risco_max_pct": 2, "limite_desvio_pct": 1}
+        other = {"mercado": PENDLE, "decidido_utc": utc_text(START + 60), "justificativa": "prova sintética"}
+        sell = {**other, "id": "sell", "lado": "VENDA_SPOT", "slippage_bps": 10}
+        wait = {**other, "id": "wait", "lado": "ESPERA"}
+        missed = {**other, "id": "missed", "lado": "OPORTUNIDADE_PERDIDA"}
+        decisions = [buy, sell, wait, missed]
+        book = start_book(10000, BASE)
+        before = advance(book, {}, START, decisions, MARKETS)
+        self.assertEqual(len(before["decisoes_processadas"]), 1)
+        bars = {market: [bar(START), bar(START + 60)] for market in (BITSTAMP, PENDLE)}
+        result = advance(before, bars, START + 120, decisions, MARKETS)
+        receipts = result["decisoes_processadas"]
+        self.assertEqual([(r["decisao"]["id"], r["estado"]) for r in receipts],
+                         [("btc", "IMPORTADA"), ("buy", "APLICADA"), ("sell", "APLICADA"),
+                          ("wait", "REGISTRADA"), ("missed", "REGISTRADA")])
+        self.assertEqual(result["decisao_inicial"], BASE)
+        self.assertAlmostEqual(receipts[1]["execucao"]["preco_usd"], 100.1)
+        self.assertAlmostEqual(receipts[2]["execucao"]["preco_usd"], 99.9)
+        self.assertLess(result["realizado_usd"], 0)
+
+    def test_new_risk_limit_rejects_order_without_debit(self):
+        decision = {**BASE, "mercado": PENDLE, "id": "risk", "alocado_usd": 900, "risco_max_pct": 0.1}
+        book = start_book(10000, BASE)
+        result = advance(book, {BITSTAMP: [bar(START)]}, START + 60, [decision], MARKETS)
+        self.assertEqual(result["decisoes_processadas"][-1]["estado"], "RECUSADA")
+        self.assertEqual(result["caixa_usd"], book["caixa_usd"])
+
 
 class DeliveryRegressions(unittest.TestCase):
     def test_unavailable_dominance_still_reports_coverage(self):
@@ -102,3 +131,12 @@ class DeliveryRegressions(unittest.TestCase):
             result = context.etfs(START)
         self.assertEqual(result["sessoes"], [{"sessao": "2026-11-30", "fluxo_liquido_usd": 0}])
         self.assertEqual(result["licenca"], context.CC_BY)
+
+    def test_h15_uses_identifiers_excludes_future_and_skips_missing(self):
+        rows = "Unit:,percent,percent\nTime Period,RIFLGFCY10_N.B,RIFLGFCY02_N.B\n2026-11-30,5,4\n2026-12-01,NA,4\n2026-12-02,8,2"
+        with patch.object(context, "get_text", return_value=rows) as download:
+            report = context.macro(START)
+        self.assertEqual(report["fonte"], "Federal Reserve Board H.15")
+        self.assertEqual(report["observacoes"], [{"dia": "2026-11-30", "tesouro_2a_pct": 4,
+            "tesouro_10a_pct": 5, "inclinacao_10a_2a_pp": 1}])
+        self.assertEqual(download.call_args.args[0], context.FED_H15)

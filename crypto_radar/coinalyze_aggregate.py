@@ -1,6 +1,7 @@
 """Agrega uma amostra identificada de perpétuos para análise spot."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from math import fsum
 
 from .coinalyze import ASSETS, DAY, DOCS, STEP, Client, aggression, verify
@@ -91,7 +92,9 @@ def funding_history(rows, series):
             rate = row["funding_nativo"].get(stamp)
             interest = row["oi_usd"].get(stamp)
             interval = row["intervalo_funding"]
-            if rate and interest and interval and interval["historico"]:
+            if (rate and interest and interval and interval["historico"]
+                    and interval.get("historico_desde", 0) <= stamp - DAY
+                    and stamp <= interval.get("historico_ate", stamp)):
                 values[row["exchange"]] = rate["c"] * 480 / interval["minutos"], interest["c"]
         if values:
             historical_funding.append({"fim_exclusivo_utc": utc_text(stamp),
@@ -170,7 +173,7 @@ def collect(as_of, secret):
 
     proof = verify(Client(secret), as_of, 3, numeric_contract=receive)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for (_, row), interval in zip(contracts, pool.map(funding_interval, [row for _, row in contracts])):
+        for (_, row), interval in zip(contracts, pool.map(partial(funding_interval, as_of=as_of), [row for _, row in contracts])):
             row["intervalo_funding"] = interval
     assets = {asset: describe_asset([row for token, row in contracts if token == asset],
                                    proof["catalogo"].get(asset, ()), as_of) for asset in ASSETS}

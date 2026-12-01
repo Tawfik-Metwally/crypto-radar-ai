@@ -16,6 +16,8 @@ from .coin_metrics import COMMUNITY, LICENSE, daily_rows
 TFTC = "https://www.tftc.io/bitcoin-etf-flows"
 CC_BY = "https://creativecommons.org/licenses/by/4.0/"
 FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+FED_H15 = "https://www.federalreserve.gov/datadownload/Output.aspx"
+FED_H15_SERIES = "bf17364827e38702b42a58cf8eaa3f78"
 GDELT = "https://api.gdeltproject.org/api/v2/doc/doc"
 FED_PRESS = "https://www.federalreserve.gov/feeds/press_all.xml"
 
@@ -59,18 +61,39 @@ def etfs(as_of):
             "escopo": "ETFs spot de BTC dos EUA. Sessões publicadas em USD, sujeitas a revisões.", "sessoes": rows}
 
 
-def macro(as_of):
-    date_limit = utc_text(as_of - 40 * DAY)[:10]
-    csv_text = get_text(FRED, {"id": "DGS2,DGS10", "cosd": date_limit})
+def yield_observations(rows, date_key, rate_keys, as_of):
     series = []
-    for row in csv.DictReader(csv_text.splitlines()):
-        day = row.get("observation_date") or row["DATE"]
-        y2, y10 = number(row.get("DGS2")), number(row.get("DGS10"))
+    for row in rows:
+        day = row[date_key]
+        y2, y10 = (number(row.get(name)) for name in rate_keys)
         if observed_day(day, as_of) and y2 is not None and y10 is not None:
             series.append({"dia": day, "tesouro_2a_pct": y2, "tesouro_10a_pct": y10, "inclinacao_10a_2a_pp": y10 - y2})
-    return {"estado": "DISPONÍVEL" if series else "DADOS INSUFICIENTES", "fonte": "Federal Reserve Board via FRED",
-            "links_fonte": ["https://fred.stlouisfed.org/series/DGS2", "https://fred.stlouisfed.org/series/DGS10"],
-            "escopo": "Juros do Tesouro americano, por dia de observação e sujeitos a atualização.", "observacoes": series[-15:]}
+    return sorted(series, key=lambda row: row["dia"])[-15:]
+
+
+def macro(as_of):
+    source = "Federal Reserve Board H.15"
+    links = ["https://www.federalreserve.gov/datadownload/Download.aspx?rel=H15"]
+    try:
+        payload = get_text(FED_H15, {"filetype": "csv", "label": "include", "lastObs": 30, "layout": "seriescolumn",
+                                     "rel": "H15", "series": FED_H15_SERIES, "type": "package"})
+        lines = iter(payload.splitlines())
+        header = next(line for line in lines if next(csv.reader([line]), [""])[0] == "Time Period")
+        fields = next(csv.reader([header]))
+        rates = ("RIFLGFCY02_N.B", "RIFLGFCY10_N.B")
+        if not set(rates).issubset(fields):
+            raise ValueError("Séries de 2 e 10 anos ausentes do H.15.")
+        series = yield_observations(csv.DictReader(lines, fieldnames=fields), "Time Period", rates, as_of)
+    except (OSError, ValueError, StopIteration, KeyError, IndexError):
+        source = "Federal Reserve Board via FRED"
+        links = ["https://fred.stlouisfed.org/series/DGS2", "https://fred.stlouisfed.org/series/DGS10"]
+        payload = get_text(FRED, {"id": "DGS2,DGS10", "cosd": utc_text(as_of - 40 * DAY)[:10]})
+        rows = csv.DictReader(payload.splitlines())
+        day_key = "observation_date" if "observation_date" in (rows.fieldnames or ()) else "DATE"
+        series = yield_observations(rows, day_key, ("DGS2", "DGS10"), as_of)
+    return {"estado": "DISPONÍVEL" if series else "DADOS INSUFICIENTES", "fonte": source,
+            "links_fonte": links, "escopo": "Juros do Tesouro americano por dia de observação, sujeitos a revisão.",
+            "campos_pct": "Taxa anual em percentual. Inclinação em pontos percentuais.", "observacoes": series}
 
 
 def press_references(as_of):

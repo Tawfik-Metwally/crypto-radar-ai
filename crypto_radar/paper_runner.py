@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .market import BITSTAMP, MarketError, floor_period, timestamp
 from .paper import MINUTE, start_book
-from .paper_portfolio import advance, migrate_book, pending_decisions
+from .paper_portfolio import OBSERVATIONS, advance, migrate_book, pending_decisions
 
 
 def read_state(state_path, account):
@@ -29,7 +29,7 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
     pending = pending_decisions(state, decisions, markets)
     required = {market: cursor for market in (BITSTAMP, *state["posicoes"])}
     for entry, decision in pending:
-        if cursor <= entry < end:
+        if cursor <= entry < end and decision["lado"] not in OBSERVATIONS:
             required.setdefault(decision["mercado"], entry)
 
     def fetch(market):

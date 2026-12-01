@@ -47,6 +47,17 @@ def record_comparison(path, report):
         return {"estado": "FONTE INDISPONÍVEL", "explicacao": "Falha ao gravar a comparação."}
 
 
+def availability(spot, manifest, kraken, coinalyze, context):
+    return {"leitura_chat_destino": "Requer abrir o artefato desta execução com acesso à conta privada.",
+            "spot_operacional": {"arquivo": "radar.json", "validado": dict(spot)},
+            "ohlcv_licenciado": {"arquivo": "market_data.json.gz", "estado": manifest["estado"],
+                                 "sha256_gzip": manifest.get("sha256_gzip"), "ausencias": manifest["lacunas"]},
+            "kraken": {"arquivo": "kraken.json", "contratos_com_valores": kraken["mercados_com_valores"]},
+            "coinalyze": {"arquivo": "coinalyze.json", "estado": coinalyze["estado"],
+                          "cobertura_por_contrato": "qualidade_por_contrato"},
+            "contexto": {key: value["estado"] for key, value in context.items() if isinstance(value, dict)}}
+
+
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, revisions=None):
     spot = ObservedSpot(source)
     directory.mkdir(parents=True, exist_ok=True)
@@ -83,6 +94,8 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     report["derivativos_agregados"]["comparacao_cvd_spot_futures_1h"] = spot_futures_comparison(spot.observed, coinalyze)
     report["carteira_simulada"] = paper
     report["contexto_institucional"] = context
+    technical = report["cobertura_modulos"]["tecnico_principal"]
+    report["entrega_operacional"] = availability(technical, manifest, kraken, coinalyze, context)
     report["sincronizacao_fontes"] = timeline(report, kraken, shares, paper, as_of)
     report["comparacao"] = record_comparison(directory / "historico.sqlite3", report)
     report["qualidade"] = module_quality(report)
@@ -92,7 +105,6 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     write_json(directory / "coinalyze.json", coinalyze, indent=None)
     write_json(directory / "carteira.json", paper)
 
-    technical = report["cobertura_modulos"]["tecnico_principal"]
     history_ok = all(row["periodos"][period]["fechados"] for row in manifest["mercados"].values()
                      for period in ("1h", "1d"))
     sample_days = shares.get("amostras", 0)
