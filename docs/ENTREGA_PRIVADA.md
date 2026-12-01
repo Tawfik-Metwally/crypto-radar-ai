@@ -55,7 +55,7 @@ As decisões adicionais entram no arquivo privado de decisões com ID, timestamp
 
 ## Custo e retenção
 
-O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. A coleta privada usa um job em `ubuntu-slim` e retenção de um dia. O teste terminou em 55 segundos e os dois artefatos somaram cerca de 1 MB. Na mesma cadência, 24 coletas ocupariam cerca de 24 MB simultaneamente. O GitHub mede o armazenamento por hora e contabiliza a computação junto com os outros usos elegíveis da conta. O teto de US$ 0,00 no Actions bloqueia excedentes. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions) e [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing).
+O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. A coleta privada usa um job em `ubuntu-slim` e retenção de um dia. A execução integrada com Coinalyze levou 2min29s e os dois artefatos somaram cerca de 1,44 MB. Para 24 coletas por dia, essa amostra projeta cerca de 35 MB simultâneos e US$ 4,46 de uso incluído em um mês de 31 dias, contando três minutos arredondados por execução. O teto de US$ 0,00 no Actions bloqueia excedentes. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions) e [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing).
 
 ## Fontes redundantes por indicador
 
