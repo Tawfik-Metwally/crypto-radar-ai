@@ -150,7 +150,9 @@ def analyze(asset, series, stop, dates):
     all_rows = defaultdict(list)
     checks = violations = gaps = 0
     start = series[0].start
-    holdout = start + ((stop - start) // DAY * 7 // 10) * DAY
+    # Estender o início da pesquisa amplia os folds, mantendo a janela final comparável.
+    holdout_base = series[-min(len(series), 990)].start
+    holdout = holdout_base + ((stop - holdout_base) // DAY * 7 // 10) * DAY
     waiting = []
     for bars in split_contiguous(series):
         gaps += 1
@@ -200,16 +202,33 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saida", type=Path)
     parser.add_argument("--referencia", help="UTC, por padrão agora")
+    parser.add_argument("--dias", type=int, default=1500, help="Tamanho máximo da janela diária por mercado")
     args = parser.parse_args()
+    if not 250 <= args.dias <= 3000:
+        parser.error("Informe uma janela entre 250 e 3000 dias.")
     stamp = floor_period(timestamp(args.referencia) if args.referencia else int(time()), DAY)
     markets = MarketData()
     def fetch(item):
         asset, market = item
+        pages = []
+        cutoff = stamp
+        error_message = None
         try:
-            rows = markets.candles(market, "1d", 990, stamp, False)
-            return asset, [bar for bar in rows if asset != "FET" or bar.start >= FET_START], None
+            for offset in range(0, args.dias, 990):
+                if asset == "FET" and cutoff <= FET_START:
+                    break
+                count = min(990, args.dias - offset)
+                batch = markets.candles(market, "1d", count, cutoff, False)
+                if not batch:
+                    break
+                pages.append(batch)
+                cutoff = batch[0].start
+                if len(batch) < count:
+                    break
         except MarketError as error:
-            return asset, [], str(error)
+            error_message = str(error)
+        rows = [bar for page in reversed(pages) for bar in page if asset != "FET" or bar.start >= FET_START]
+        return asset, rows, error_message
 
     with ThreadPoolExecutor(4) as pool:
         fetched = list(pool.map(fetch, MARKETS.items()))

@@ -45,9 +45,12 @@ def synchronized(rows):
 
 def weighted(rows, total_oi):
     weight = fsum(oi for _, oi in rows.values())
+    participation = 100 * weight / total_oi if total_oi else None
     return {"valor_pct_8h_estimado": fsum(rate * oi for rate, oi in rows.values()) / weight if weight else None,
             "exchanges": sorted(rows), "oi_elegivel_usd": weight,
-            "participacao_no_oi_observado_pct": 100 * weight / total_oi if total_oi else None}
+            "participacao_no_oi_observado_pct": participation,
+            "representatividade": ("INDISPONÍVEL" if not weight or participation is None else "MINORIA DO OI OBSERVADO" if participation <= 50
+                                    else "MAIORIA DO OI OBSERVADO"), "escopo": "AMOSTRA DE PERPÉTUOS"}
 
 
 def by_time(rows, key):
@@ -73,13 +76,20 @@ def current_funding(rows, current_oi, total):
     funding = {}
     for name in ("funding_atual", "funding_previsto"):
         values = {}
+        rejected = {}
         for row in rows:
             rate = row["snapshots"].get(name)
             interest = current_oi.get(row["exchange"])
             interval = row["intervalo_funding"]
             if rate and interest and interval and abs(rate[0] - interest[0]) <= MAX_SKEW:
                 values[row["exchange"]] = (rate[0], (rate[1] * 480 / interval["minutos"], interest[1]))
-        funding[name] = weighted({venue: value for venue, (_, value) in synchronized(values).items()}, total)
+            else:
+                reason = "SEM SNAPSHOT DE FUNDING" if not rate else "SEM OI SINCRONIZADO" if not interest else (
+                    "INTERVALO NÃO CONFIRMADO" if not interval else "FUNDING E OI FORA DA JANELA DE 120S")
+                rejected[row["exchange"]] = reason
+        eligible = {venue: value for venue, (_, value) in synchronized(values).items()}
+        rejected.update({venue: "FORA DA JANELA COMUM DO FUNDING" for venue in values.keys() - eligible.keys()})
+        funding[name] = {**weighted(eligible, total), "exclusoes": rejected}
     return funding
 
 
@@ -129,6 +139,7 @@ def exchange_details(rows, current_oi, total):
                      for name, (stamp, value) in row["snapshots"].items()}
         per_exchange.append({"exchange": row["exchange"], "contrato": row["contrato"], "cotacao": row["cotacao"],
                              "intervalo_funding": row["intervalo_funding"],
+                             "diagnostico_intervalo": row.get("diagnostico_intervalo", {}),
                              "snapshots": snapshots, "participacao_oi_amostra_pct":
                              100 * current_oi[row["exchange"]][1] / total if total and row["exchange"] in current_oi else None,
                              "series": {key: [{"fim_exclusivo_utc": utc_text(stamp),

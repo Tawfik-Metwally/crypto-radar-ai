@@ -17,12 +17,14 @@ BYBIT_HISTORY = "https://api.bybit.com/v5/market/funding/history"
 OKX_INFO = "https://www.okx.com/api/v5/public/funding-rate"
 OKX_HISTORY = "https://www.okx.com/api/v5/public/funding-rate-history"
 BINANCE_HISTORY = "https://fapi.binance.com/fapi/v1/fundingRate"
+BINANCE_INFO = "https://fapi.binance.com/fapi/v1/fundingInfo"
 HYPERLIQUID_INTERVAL = "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding"
 VALID_MINUTES = (60, 120, 240, 360, 480, 720)
 
 
 def exchange_json(url, **query):
-    with urlopen(Request(url + "?" + urlencode(query), headers={"User-Agent": "CryptoRadarAI/2.2"}), timeout=8) as r:
+    address = url + "?" + urlencode(query) if query else url
+    with urlopen(Request(address, headers={"User-Agent": "CryptoRadarAI/2.2"}), timeout=8) as r:
         return json.load(r)
 
 
@@ -62,13 +64,17 @@ def funding_interval(row, as_of):
     calibrated = 480 // factor if factor else None
     history = None
     source = None
+    diagnostics = row.setdefault("diagnostico_intervalo", {})
     try:
         history, source = settlement_minutes(venue, symbol, as_of) if venue in {"Bybit", "OKX", "Binance"} else (None, None)
+        diagnostics["historico_oficial"] = {"estado": "CADÊNCIA VERIFICADA" if history else "CADÊNCIA INSUFICIENTE",
+                                           "fonte": source}
     except HTTPError as error:
+        diagnostics["historico_oficial"] = {"estado": "HTTP", "codigo": error.code}
         if error.code in (403, 451):
             return {"minutos": calibrated, "origem": CALIBRATION, "historico": True} if calibrated else None
-    except (OSError, ValueError, KeyError, TypeError, StopIteration):
-        pass
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+        diagnostics["historico_oficial"] = {"estado": type(error).__name__}
 
     minutes = history[0] if history else None
     try:
@@ -80,8 +86,15 @@ def funding_interval(row, as_of):
             item = next(x for x in exchange_json(OKX_INFO, instId=symbol)["data"] if x["instId"] == symbol)
             diff = int(item["nextFundingTime"]) - int(item["fundingTime"])
             minutes, source = diff / 60000, OKX_INFO
-    except (OSError, ValueError, KeyError, TypeError, StopIteration):
-        pass
+        elif venue == "Binance" and minutes is None:
+            item = next(x for x in exchange_json(BINANCE_INFO) if x["symbol"] == symbol)
+            minutes, source = 60 * int(item["fundingIntervalHours"]), BINANCE_INFO
+        diagnostics["intervalo_atual"] = {"estado": "CONFIRMADO" if minutes in VALID_MINUTES else "SEM INTERVALO",
+                                         "fonte": source}
+    except HTTPError as error:
+        diagnostics["intervalo_atual"] = {"estado": "HTTP", "codigo": error.code}
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+        diagnostics["intervalo_atual"] = {"estado": type(error).__name__}
     if minutes in VALID_MINUTES:
         interval = {"minutos": minutes, "origem": source, "historico": minutes == calibrated}
         if history and minutes == history[0]:

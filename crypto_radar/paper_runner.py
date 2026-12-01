@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .market import BITSTAMP, MarketError, floor_period, timestamp
 from .paper import MINUTE, start_book
 from .paper_portfolio import OBSERVATIONS, advance, migrate_book, pending_decisions
+from .providers.portfolio_spot import FX, PREFERRED_MARKETS, USDT_MARKETS
 
 
 def read_state(state_path, account):
@@ -31,6 +32,9 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
     for entry, decision in pending:
         if cursor <= entry < end and decision["lado"] not in OBSERVATIONS:
             required.setdefault(decision["mercado"], entry)
+    conversions = [start for market, start in required.items() if market in USDT_MARKETS]
+    if conversions:
+        required[FX] = min(conversions)
 
     def fetch(market):
         try:
@@ -42,5 +46,6 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
         replies = dict(zip(required, pool.map(fetch, required)))
     book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets)
     book["mercados_habilitados"] = list(markets)
+    book["mercados_preferenciais"] = [market for market in PREFERRED_MARKETS if market in markets]
     book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
     return book

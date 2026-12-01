@@ -9,6 +9,9 @@ def module_quality(report):
     count = len(rows)
     derivatives = report["derivativos"]
     comparison = report.get("comparacao", {})
+    context = report["contexto_institucional"]
+    news = context.get("noticias", {})
+    aggregate = report.get("derivativos_agregados", {})
     return {"referencia_utc": report["referencia_utc"], "ohlcv": report["cobertura"],
             "rsi14": {"disponiveis": sum(row["rsi14"] is not None for row in rows), "esperados": count},
             "estrutura": {"disponiveis": sum(row["estrutura"] is not None for row in rows), "esperados": count},
@@ -20,7 +23,11 @@ def module_quality(report):
             "derivativos": derivative_availability(derivatives),
             "comparacao": comparison.get("estado", "NÃO VERIFICADO"),
             "dominancia": report["rotacao_mercado"]["dominancia"]["estado"],
-            "etfs_macro_noticias": report["contexto_institucional"]["estado"],
+            "etfs_macro_noticias": context["estado"],
+            "noticias_macro": news.get("macro", {}).get("estado", "NÃO VERIFICADO"),
+            "noticias_cripto": news.get("cripto", {}).get("estado", "NÃO VERIFICADO"),
+            "derivativos_agregados": aggregate.get("estado", "NÃO VERIFICADO"),
+            "historico_operacional_exportado": report.get("series_historicas", {}).get("historico_operacional", {}).get("exportados"),
             "backtest_de_swing": "NÃO VERIFICADO FORA DA AMOSTRA"}
 
 

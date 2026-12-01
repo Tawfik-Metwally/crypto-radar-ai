@@ -96,7 +96,7 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
         cmc = optional_result(cmc_job, {"fonte": "CoinMarketCap", "autorizacao": "PENDENTE", "series": {},
                                        "estado": "FONTE INDISPONÍVEL", "motivo": "Não foi possível validar a resposta."})
         history, catalog, receipts = optional_result(history_job, ({}, {}, []))
-        operating = consolidate_history(native, history, catalog, receipts, as_of, settings, permissions)
+        operating = consolidate_history(native, history, catalog, receipts, as_of, settings, permissions, spot.ticks)
         manifest = save_private_archive(directory, archive_job.result(), operating, settings)
 
     report["rotacao_mercado"]["dominancia"] = shares

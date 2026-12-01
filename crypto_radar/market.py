@@ -268,7 +268,7 @@ class MarketData:
         return days
 
     def bitstamp_range(self, seconds, start, end, as_of, include_open, *, market_symbol="btcusd"):
-        if market_symbol not in ("btcusd", "ethusd", "fetusd"):
+        if market_symbol not in ("btcusd", "ethusd", "fetusd", "usdtusd"):
             raise ValueError("Mercado Bitstamp sem suporte nesta coleta.")
         endpoint = BITSTAMP_OHLC if market_symbol == "btcusd" else f"https://www.bitstamp.net/api/v2/ohlc/{market_symbol}/"
         pair = f"{market_symbol[:-3].upper()}/USD"

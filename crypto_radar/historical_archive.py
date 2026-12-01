@@ -4,9 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from math import fsum
 
-from .market import MARKETS, MONTH, PERIODS, Candle, aggregate_daily, aggregate_months, floor_period, period_boundary, utc_text
+from .market import MARKETS, MONTH, PERIODS, Candle, aggregate_daily, aggregate_months, floor_period, period_boundary, timestamp, utc_text
 from .providers.cdd import CDD_CSV, CDD_LICENSE, CDD_MARKETS, read_cdd
-from .series import ARCHIVE, archive_data, save_archive
+from .series import ARCHIVE, archive_data, save_archive, series_data
 
 
 def aggregate_hours(candles, period):
@@ -87,5 +87,37 @@ def save_private_archive(directory, research, operational, settings):
     content = archive_data(manifest, datasets, settings)
     content["operacional"] = archive_data({"mercados": markets, "finalidade": status["finalidade"]},
                                           operational_datasets, settings)
+    manifest["pesquisa_reconstrucao"], content["pesquisa_complementos"] = research_complements(
+        datasets, operational_datasets, markets, manifest["referencia_utc"], settings)
     manifest.update(save_archive(content, directory))
     return manifest
+
+
+def research_complements(research, operational, markets, reference, settings):
+    """Referências a velas autorizadas da mesma chave, preservando a série original CDD."""
+    as_of = timestamp(reference)
+    coverage, details = {}, {}
+    for market, periods in operational.items():
+        originals = research.get(market, {})
+        candidates = {name: (bars, markets[market]["periodos"][name]["fonte"])
+                      for name, (bars, _) in periods.items() if name in ("1h", "2h", "4h", "1d")}
+        if "1d" in candidates:
+            days, source = candidates["1d"]
+            candidates.update({"1w": ([bar for bar in aggregate_daily(days, as_of) if bar.closed], source),
+                               MONTH: ([bar for bar in aggregate_months(days, as_of) if bar.closed], source)})
+        for period, (available, source) in candidates.items():
+            old = originals.get(period, ([], None))[0]
+            originals_by_time = {bar.start: bar for bar in old}
+            missing = [bar for bar in available if (not old or bar.start >= old[0].start) and bar.start not in originals_by_time]
+            combined = sorted([*old, *missing], key=lambda bar: bar.start)
+            coverage.setdefault(market, {})[period] = {"candles_base_cdd": len(old), "candles_complementares": len(missing),
+                "fechados_reconstruiveis": len(combined), "antes": gap_metrics(old, period, as_of),
+                "depois": gap_metrics(combined, period, as_of), "fonte_complementar": source}
+            if missing:
+                entry = {"fonte": source, "aberturas_utc": [utc_text(bar.start) for bar in missing]}
+                if period in ("1w", MONTH):
+                    entry.update(origem="AGREGADO DE DIÁRIOS AUTORIZADOS", candles=series_data(missing, market, period, settings)["candles"])
+                else:
+                    entry["origem"] = f"operacional.mercados.{market}.periodos.{period}.candles"
+                details.setdefault(market, {})[period] = entry
+    return coverage, details

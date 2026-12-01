@@ -123,14 +123,20 @@ def news(as_of):
             url = urlsplit(row["url"])
             if url.scheme in ("https", "http") and url.hostname and not url.username and seen <= as_of:
                 links.append({"url": url.geturl(), "dominio": url.hostname, "indexado_utc": utc_text(seen)})
-    except (MarketError, OSError, ValueError, KeyError, TypeError):
-        try:
-            return {**press_references(as_of), "busca_gdelt": "FONTE INDISPONÍVEL"}
-        except (OSError, ValueError, TypeError, ElementTree.ParseError):
-            return {"estado": "FONTE INDISPONÍVEL", "busca_gdelt": "FONTE INDISPONÍVEL",
-                    "comunicados_fed": "FONTE INDISPONÍVEL", "links": []}
-    return {"estado": "DISPONÍVEL" if links else "DADOS INSUFICIENTES", "fonte": "GDELT DOC 2.0",
-            "escopo": "Links de descoberta com horário de indexação", "links": links}
+        crypto_status = "DISPONÍVEL" if links else "DADOS INSUFICIENTES"
+    except (MarketError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        crypto_status = "FONTE INDISPONÍVEL"
+    crypto = {"estado": crypto_status, "fonte": "GDELT DOC 2.0", "links": links}
+    try:
+        macro = press_references(as_of)
+    except (OSError, ValueError, TypeError, ElementTree.ParseError):
+        macro = {"estado": "FONTE INDISPONÍVEL", "fonte": "Federal Reserve Press Releases", "links": []}
+    available = sum(row["estado"] == "DISPONÍVEL" for row in (macro, crypto))
+    return {"estado": "DISPONÍVEL" if available == 2 else "COBERTURA PARCIAL" if available else "FONTES SEM COBERTURA",
+            "macro": macro, "cripto": crypto, "busca_gdelt": crypto_status,
+            "fonte": crypto["fonte"] if crypto_status == "DISPONÍVEL" else macro["fonte"],
+            "escopo": "Comunicados macro e links específicos de cripto com cobertura própria.",
+            "links": [*crypto["links"], *macro["links"]]}
 
 
 def onchain(as_of):
@@ -159,5 +165,6 @@ def collect_context(as_of):
     with ThreadPoolExecutor(max_workers=len(sources)) as pool:
         context = dict(zip(sources, pool.map(collect, sources.values())))
     ready = sum(row["estado"] == "DISPONÍVEL" for row in context.values())
-    state = "DISPONÍVEL" if ready == len(sources) else "COBERTURA PARCIAL" if ready else "FONTE INDISPONÍVEL"
+    state = "DISPONÍVEL" if ready == len(sources) else "COBERTURA PARCIAL" if ready or any(
+        row["estado"] == "COBERTURA PARCIAL" for row in context.values()) else "FONTE INDISPONÍVEL"
     return {"estado": state, "referencia_utc": utc_text(as_of), **context}

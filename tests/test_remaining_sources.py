@@ -63,7 +63,7 @@ class SpotHistoryTests(unittest.TestCase):
                 state = ops[0]["mercados"][MARKET]["periodos"]["5m"]
                 self.assertEqual(state["coinalyze"]["estado_validacao"], "VALIDADO")
                 self.assertEqual(state["exportado"], exported)
-                save_private_archive(path, ({"mercados": {}}, {}), ops, config)
+                save_private_archive(path, ({"mercados": {}, "referencia_utc": "2026-12-01T18:00:00Z"}, {}), ops, config)
                 with gzip.open(path / "market_data.json.gz", "rt", encoding="utf-8") as stream:
                     data = json.load(stream)
                 self.assertEqual(MARKET in data["operacional"]["mercados"], exported)

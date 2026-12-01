@@ -2,7 +2,7 @@
 
 from .historical_archive import gap_metrics
 from .market import BITSTAMP, MARKETS, period_boundary, utc_text
-from .parity import compare_candles, same
+from .parity import compare_candles, magnitude, matched_values
 from .providers import coinalyze_spot as provider
 
 
@@ -29,19 +29,13 @@ def describe(bars, period, as_of):
 
 
 def aux_parity(native, candidate):
-    by_start = {bar.start: bar for bar in native}
-    out = {}
-    for name, field in (("bv", "taker_buy_base"), ("tx", "trades")):
-        pairs = [(getattr(by_start[bar.start], field), getattr(bar, field)) for bar in candidate
-                 if bar.start in by_start and by_start[bar.start].end == bar.end]
-        compared = [(left, right) for left, right in pairs if left is not None and right is not None]
-        out[name] = {"comparadas": len(compared), "divergencias": sum(not same(left, right) for left, right in compared)}
-    return out
+    return {name: magnitude(matched_values(native, candidate, field), discrete=name == "tx")
+            for name, field in (("bv", "taker_buy_base"), ("tx", "trades"))}
 
 
-def candidate_status(native, raw, period, as_of, settings):
+def candidate_status(native, raw, period, as_of, settings, tick=None):
     bars, meta = raw
-    comparison = compare_candles(native, bars, settings)
+    comparison = compare_candles(native, bars, settings, tick=tick)
     counts = comparison["divergencias"]
     enough_overlap = comparison["sobreposicao_ohlcv"] >= settings.minimo_rsi
     indicators_compared = comparison["estado_indicadores"] == "COMPARADO"
@@ -49,7 +43,11 @@ def candidate_status(native, raw, period, as_of, settings):
     identical = identical and all(row["coincide"] for row in comparison["indicadores"].values())
     quality = describe(bars, period, as_of)
     identical_volume = comparison["sobreposicao_ohlcv"] - counts["volume"]
-    volume_verified = identical_volume >= settings.minimo_rsi
+    volume_tiers = comparison["magnitude_por_campo"]["volume"]["magnitude"]
+    compatible_volume = comparison["sobreposicao_ohlcv"] - volume_tiers["de_1_a_100_bps"] - volume_tiers["acima_de_100_bps"]
+    volume_verified = compatible_volume >= settings.minimo_rsi
+    price_mismatch = any(sum(value for label, value in comparison["magnitude_por_campo"][field]["magnitude"].items()
+                             if label != "arredondamento") for field in ("open", "close")) if tick else counts["open"] or counts["close"]
     validation = "PARIDADE INSUFICIENTE"
     if not bars:
         validation = "SEM CANDLES VÁLIDOS"
@@ -57,7 +55,7 @@ def candidate_status(native, raw, period, as_of, settings):
         validation = "SÉRIE INVÁLIDA"
     elif identical:
         validation = "VALIDADO"
-    elif counts["open"] or counts["close"]:
+    elif price_mismatch:
         validation = "PREÇO DIVERGENTE"
     elif volume_verified and indicators_compared:
         validation = "VALIDADO COM DIVERGÊNCIAS"
@@ -65,11 +63,13 @@ def candidate_status(native, raw, period, as_of, settings):
             "estado_paridade": "IDÊNTICA" if identical else "DIVERGENTE" if any(counts.values()) else "INSUFICIENTE",
             "volume_unidade": "ATIVO BASE" if volume_verified else "SEM CONFIRMAÇÃO DE UNIDADE",
             "volume_observacoes_identicas": identical_volume,
+            "volume_observacoes_ate_1_bps": compatible_volume,
+            "referencia_operacional": "OHLCV, volume e CVD operacionais usam o feed nativo do mercado.",
             "unidades_campos": {"bv": "MESMA UNIDADE DE v", "tx": "CONTAGEM DE TRADES", "btx": "CONTAGEM DE TRADES COMPRADORES"},
             "paridade_nativa": comparison, "paridade_campos_opcionais": aux_parity(native, bars)}
 
 
-def consolidate(native, coinalyze, catalog, receipts, as_of, settings, permissions):
+def consolidate(native, coinalyze, catalog, receipts, as_of, settings, permissions, ticks=None):
     report = {"finalidade": "HISTÓRICO OPERACIONAL RECENTE", "mercados": {}, "requisicoes_coinalyze": receipts,
               "atribuicao_coinalyze": "Dados fornecidos pela Coinalyze.com", "fechados_minimos": provider.MIN_CLOSED,
               "janela_consultada_coinalyze": provider.REQUESTED,
@@ -84,7 +84,8 @@ def consolidate(native, coinalyze, catalog, receipts, as_of, settings, permissio
                        "estado_validacao": "NORMALIZADO" if bars else "SEM CANDLES VÁLIDOS",
                        "autorizacao": "AUTORIZADA" if native_source in permissions else "PENDENTE"}
         candidate = coinalyze.get((market, period))
-        proof = (candidate_status(bars, candidate, period, as_of, settings) if candidate else
+        tick = (ticks or {}).get(market)
+        proof = (candidate_status(bars, candidate, period, as_of, settings, float(tick[0]) if tick else None) if candidate else
                  {"fonte": "Coinalyze", "estado_validacao": "CONSULTA NÃO NECESSÁRIA" if native_source in permissions and
                     len(bars) >= provider.MIN_CLOSED and not native_meta["atraso_fechamento_segundos"] else
                     "SEM CONTRATO VALIDADO" if market not in catalog else "SEM OBSERVAÇÕES"})
@@ -93,6 +94,8 @@ def consolidate(native, coinalyze, catalog, receipts, as_of, settings, permissio
             comparison = proof["paridade_nativa"]
             comparison["indicadores"] = {name: {"coincide": result["coincide"]}
                                         for name, result in comparison["indicadores"].items()}
+            for values in (*comparison["magnitude_por_campo"].values(), *proof["paridade_campos_opcionais"].values()):
+                values.pop("delta_maximo_absoluto")
         selected = None
         if native_source in permissions and len(bars) >= provider.MIN_CLOSED and not native_meta["atraso_fechamento_segundos"]:
             selected = bars, native_meta

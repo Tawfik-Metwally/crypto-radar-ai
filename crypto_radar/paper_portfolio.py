@@ -6,19 +6,41 @@ from math import fsum, isfinite
 
 from .market import BITSTAMP, floor_period, timestamp, utc_text
 from .paper import MINUTE, exit_fill, validate_decision
+from .providers.portfolio_spot import FX, USDT_MARKETS
 
 
 SIGNAL_MARKETS = {BITSTAMP: (BITSTAMP, "BINANCE:BTCUSDT"), "BITSTAMP:ETHUSD": ("BINANCE:ETHUSDT",),
-                  "BITSTAMP:FETUSD": ("BINANCE:FETUSDT",), "KRAKEN:PENDLEUSD": ("BINANCE:PENDLEUSDT",)}
+                  "BITSTAMP:FETUSD": ("BINANCE:FETUSDT",), "KRAKEN:PENDLEUSD": ("BINANCE:PENDLEUSDT",),
+                  **{market: (market,) for market in USDT_MARKETS}}
 OBSERVATIONS = {"ESPERA", "OPORTUNIDADE_PERDIDA"}
+LEVELS = ("entrada", "stop", "alvo_inicial", "alvo_estendido")
+
+
+def quote_levels(decision):
+    if decision["mercado"] not in USDT_MARKETS:
+        return decision
+    if any(f"{field}_usdt" not in decision or f"{field}_usd" in decision for field in LEVELS):
+        raise ValueError("No mercado Binance, informe entrada, stop e alvos em USDT.")
+    return {**decision, **{f"{field}_usd": decision[f"{field}_usdt"] for field in LEVELS}}
+
+
+def quote_fill(fill, fx):
+    if fx is not None:
+        fill.update(preco_usdt=fill["preco_usd"], preco_usd=fill["preco_usd"] * fx.open,
+                    fx_usdt_usd=fx.open, mercado_fx=FX)
+        if "abertura_usd" in fill:
+            fill.update(abertura_usdt=fill["abertura_usd"], abertura_usd=fill["abertura_usd"] * fx.open)
+    return fill
 
 
 def validate_instruction(decision, markets):
     side = decision["lado"]
     if side == "COMPRA_SPOT":
-        entry = validate_decision(decision, markets)
+        entry = validate_decision(quote_levels(decision), markets)
         if decision.get("execucao") not in (None, "ABERTURA_1M"):
             raise ValueError("Modo de execução desconhecido.")
+        if decision["mercado"] in USDT_MARKETS and not decision.get("execucao"):
+            raise ValueError("A execução Binance exige a abertura de um minuto e a cotação USDT/USD.")
     else:
         entry = timestamp(decision["decidido_utc"])
         if (side not in OBSERVATIONS | {"VENDA_SPOT"} or decision["mercado"] not in markets or entry <= 0
@@ -74,35 +96,41 @@ def pending_decisions(book, decisions, markets):
     return list(zip(times[len(receipts):], published[len(receipts):]))
 
 
-def buy(book, decision, candle):
+def buy(book, decision, candle, fx=None):
     amount, rate = decision["alocado_usd"], decision["taxa_pct"] / 100
     market = decision["mercado"]
     fee = amount * rate
-    if market in book["posicoes"]:
+    if any(set(SIGNAL_MARKETS.get(open_market, (open_market,))) & set(SIGNAL_MARKETS.get(market, (market,)))
+           for open_market in book["posicoes"]):
         return "Já existe posição aberta nesse mercado.", None
     if amount + fee > book["caixa_usd"]:
         return "Caixa insuficiente para a alocação e a taxa.", None
-    price = decision["entrada_usd"] if candle is None else candle.open * (1 + decision.get("slippage_bps", 0) / 10000)
-    stop, target = decision["stop_usd"], decision["alvo_inicial_usd"]
+    levels = quote_levels(decision)
+    price = levels["entrada_usd"] if candle is None else candle.open * (1 + decision.get("slippage_bps", 0) / 10000)
+    stop, target = levels["stop_usd"], levels["alvo_inicial_usd"]
     if not stop < price < target:
         return "Preço de abertura fora do intervalo de risco da compra.", None
     if candle is not None and "limite_desvio_pct" in decision:
-        if abs(price / decision["entrada_usd"] - 1) * 100 > decision["limite_desvio_pct"]:
-            return "Desvio do preço USD de referência excede o limite aprovado.", None
-    risk_usd = amount * (1 - stop / price * (1 - rate)) + fee
+        if abs(price / levels["entrada_usd"] - 1) * 100 > decision["limite_desvio_pct"]:
+            return "Desvio do preço de referência excede o limite aprovado.", None
+    slip_stop = 1 - decision.get("slippage_bps", 0) / 10000 if candle is not None else 1
+    risk_usd = amount * (1 - stop * slip_stop / price * (1 - rate)) + fee
     equity = book["caixa_usd"] + exposure(book)
     if "risco_max_pct" in decision and 100 * risk_usd / equity > decision["risco_max_pct"]:
         return "Risco até o stop excede o limite declarado.", None
     book["caixa_usd"] -= amount + fee
     book["taxas_usd"] += fee
-    position = {"decisao": deepcopy(decision), "quantidade": amount / price}
+    usd = price * (fx.open if fx is not None else 1)
+    position = {"decisao": deepcopy(decision), "quantidade": amount / usd}
+    if fx is not None:
+        position["fx_usdt_usd"] = fx.open
     book["posicoes"][market] = position
-    book["marcacoes_usd"][market] = price
+    book["marcacoes_usd"][market] = usd
     fill = None
     if candle is not None:
         fill = {"mercado": market, "preco_usd": price, "abertura_usd": candle.open, "risco_ate_stop_usd": risk_usd,
                 "inicio_candle_utc": utc_text(candle.start), "confirmado_em_utc": utc_text(candle.end)}
-        position["entrada_simulada"] = fill
+        position["entrada_simulada"] = quote_fill(fill, fx)
     return None, fill
 
 
@@ -122,11 +150,11 @@ def close_position(book, market, fill):
     book["operacoes_encerradas"].append(operation)
 
 
-def apply_decision(book, decision, reason=None, candle=None):
+def apply_decision(book, decision, reason=None, candle=None, fx=None):
     side, market = decision["lado"], decision["mercado"]
     fill = None
     if reason is None and side == "COMPRA_SPOT":
-        reason, fill = buy(book, decision, candle)
+        reason, fill = buy(book, decision, candle, fx)
     if reason is None and side == "VENDA_SPOT":
         if market not in book["posicoes"]:
             reason = "Sem posição comprada para encerrar."
@@ -135,7 +163,7 @@ def apply_decision(book, decision, reason=None, candle=None):
             fill = {"motivo": "VENDA DECLARADA", "preco_usd": price, "abertura_usd": candle.open,
                     "inicio_candle_utc": utc_text(candle.start), "confirmado_em_utc": utc_text(candle.end),
                     "decisao_id": decision["id"]}
-            close_position(book, market, fill)
+            close_position(book, market, quote_fill(fill, fx))
     state = "RECUSADA" if reason else "REGISTRADA" if side in OBSERVATIONS else "APLICADA"
     receipt = {"decisao": deepcopy(decision), "estado": state, "motivo": reason}
     if fill is not None:
@@ -145,16 +173,21 @@ def apply_decision(book, decision, reason=None, candle=None):
 
 def process_minute(book, candles):
     for market, candle in candles.items():
-        book["marcacoes_usd"][market] = candle.close
+        if market == FX:
+            continue
+        fx = candles[FX] if market in USDT_MARKETS else None
+        book["marcacoes_usd"][market] = candle.close * (fx.close if fx is not None else 1)
         book["candles_por_mercado"][market] = book["candles_por_mercado"].get(market, 0) + 1
         position = book["posicoes"].get(market)
         if position is None:
             continue
-        fill = exit_fill(position["decisao"], candle)
+        if fx is not None:
+            position["fx_usdt_usd"] = fx.close
+        fill = exit_fill(quote_levels(position["decisao"]), candle)
         if fill is not None:
             if fill["motivo"] == "STOP" and "entrada_simulada" in position:
                 fill["preco_usd"] *= 1 - position["decisao"].get("slippage_bps", 0) / 10000
-            close_position(book, market, fill)
+            close_position(book, market, quote_fill(fill, fx))
     book["candles_verificados"] += 1
     equity = book["caixa_usd"] + exposure(book)
     peak = max(book["pico_patrimonio_usd"], equity)
@@ -178,9 +211,10 @@ def valuation(book, cursor, end, missing):
     for market, position in book["posicoes"].items():
         decision = position["decisao"]
         value = position["quantidade"] * book["marcacoes_usd"][market]
+        stop_usd = quote_levels(decision)["stop_usd"] * position.get("fx_usdt_usd", 1)
         position.update(exposicao_usd=value,
                         resultado_nao_realizado_usd=value - decision["alocado_usd"] * (1 + decision["taxa_pct"] / 100),
-                        risco_ate_stop_usd=position["quantidade"] * max(0, book["marcacoes_usd"][market] - decision["stop_usd"]))
+                        risco_ate_stop_usd=position["quantidade"] * max(0, book["marcacoes_usd"][market] - stop_usd))
     book.update(referencia_utc=utc_text(cursor), ultimo_fechamento_usd=close, patrimonio_usd=equity,
                 exposicao_usd=exposure_usd, resultado_nao_realizado_usd=equity - capital - book["realizado_usd"],
                 retorno_pct=100 * (equity / capital - 1), buy_and_hold_usd=benchmark,
@@ -216,13 +250,17 @@ def advance(saved, series, as_of, decisions, markets):
                 break
             if needs_open(decision):
                 required.add(decision["mercado"])
+        if required.intersection(USDT_MARKETS):
+            required.add(FX)
         bars = {market: indexed.get(market, {}).get(cursor) for market in sorted(required)}
         missing = {market for market, bar in bars.items() if bar is None}
         if missing:
             break
         while pending and pending[0][0] == cursor:
             _, decision = pending.popleft()
-            apply_decision(book, decision, candle=bars[decision["mercado"]] if needs_open(decision) else None)
+            market = decision["mercado"]
+            apply_decision(book, decision, candle=bars[market] if needs_open(decision) else None,
+                           fx=bars.get(FX) if market in USDT_MARKETS else None)
         process_minute(book, bars)
         cursor += MINUTE
     return valuation(book, cursor, end, missing)
