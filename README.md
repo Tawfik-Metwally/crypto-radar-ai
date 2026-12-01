@@ -4,6 +4,8 @@ Radar técnico em Python para acompanhar o BTC de referência e medir a força r
 
 A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão da 2.2](docs/REVISAO_2_2.md) documenta caminho até alvos, risco por entrada, dominância local e estudo de repiques. A [revisão Open Source First](docs/architecture/open_source_assessment.md) explica as escolhas de reuso.
 
+O [guia de coleta para IA](docs/COLETA_PARA_IA.md) documenta o arquivo histórico compactado, a leitura de candles em formação, os retestes de 15min, 1h e 4h, os ciclos mensais e o acesso a cada fonte.
+
 ## Executar
 
 Use Python 3.11 ou superior e execute os comandos na raiz do repositório.
@@ -14,6 +16,9 @@ python -m crypto_radar --config config.exemplo.json relatorio --incluir-ohlcv --
 python -m crypto_radar relatorio --derivativos
 python -m crypto_radar relatorio --derivativos kraken
 python -m crypto_radar relatorio --dominancia
+python -m crypto_radar relatorio --exportar-series --derivativos kraken --dominancia
+python -m crypto_radar baixar-relatorio
+python -m crypto_radar pulso
 python -m crypto_radar repiques --dias 900 --corte-utc 2026-02-01T00:00:00Z
 python -m crypto_radar relatorio --estudo-repiques relatorios/estudo-repiques.json
 ```
@@ -27,16 +32,17 @@ python -m crypto_radar relatorio --estudo-repiques relatorios/estudo-repiques.js
 - `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
 - `swing_trade`, `rotacao_mercado` e `cenarios_btc` trazem a leitura adicional de swing. `schemas/radar.schema.json` valida o novo contrato, incluindo relatórios anteriores da versão de arquivo 1.
 - `--dominancia` habilita o snapshot CoinGecko e o histórico SQLite de uso local. O relatório público segue separado. A chave Demo opcional vai em `COINGECKO_DEMO_API_KEY`.
+- `--exportar-series` grava o histórico local `relatorios/market_data.json.gz` e seu manifesto com cobertura, qualidade e SHA-256. O JSON descompactado segue `schemas/market_data.schema.json`. O workflow distribui o manifesto e o relatório resumido.
 
 ## Mercados e metodologia
 
 | Fonte | Mercado | Períodos |
 | --- | --- | --- |
-| Bitstamp | `BITSTAMP:BTCUSD` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d` nativos, `1w` agregado de candles diários |
-| Binance Spot | `BINANCE:BTCUSDT`, `BINANCE:ETHUSDT`, `BINANCE:PENDLEUSDT`, `BINANCE:FETUSDT` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d`, `1w` nativos |
+| Bitstamp | `BITSTAMP:BTCUSD` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d` nativos, `1w` e `1M` agregados de candles diários |
+| Binance Spot | `BINANCE:BTCUSDT`, `BINANCE:ETHUSDT`, `BINANCE:PENDLEUSDT`, `BINANCE:FETUSDT` | `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d`, `1w`, `1M` nativos |
 
-- O início e o fim exclusivo de cada candle ficam em UTC. Semanas começam segunda-feira às 00:00 UTC. A agregação exige os sete dias consecutivos para uma semana fechada. Candles em formação têm OHLCV provisório observado durante a coleta e ficam fora dos indicadores e estados.
-- O RSI14 usa o preço de fechamento e RMA de Wilder com `α = 1/14`. A primeira média usa a SMA das 14 primeiras variações. A coleta pede 250 candles fechados por padrão. O RSI fica indisponível abaixo de 100 fechamentos consecutivos, um limite configurável. Séries planas retornam 100 quando a perda média é zero.
+- O início e o fim exclusivo de cada candle ficam em UTC. Semanas começam segunda-feira e meses no primeiro dia às 00:00 UTC. Uma semana ou um mês agregado e fechado exige todos os dias consecutivos. O OHLCV provisório alimenta o bloco intrabar. A classificação central usa candles fechados.
+- O RSI14 usa o preço de fechamento e RMA de Wilder com `α = 1/14`. A primeira média usa a SMA das 14 primeiras variações. A coleta pede 250 candles fechados por padrão. O relatório usa uma janela configurável de 100 fechamentos consecutivos. O RSI mensal indica quando foi possível calculá-lo com um aquecimento menor. Séries planas retornam 100 quando a perda média é zero.
 - O volume relativo divide o volume do candle fechado pela média dos 20 candles fechados anteriores. A força relativa divide o fechamento da altcoin pelo fechamento de `BINANCE:BTCUSDT` e informa a variação percentual dessa razão em 12 períodos. O cálculo exige timestamps e janelas contínuas coincidentes nas duas séries.
 - Um pivô precisa superar os dois vizinhos de cada lado para um topo, ou ficar abaixo deles para um fundo. A heurística projeta linhas pelos dois topos descendentes e pelos dois fundos ascendentes mais recentes da janela dos últimos 60 candles anteriores ao candle avaliado. As linhas precisam convergir e ainda manter a superior acima da inferior. O relatório informa a posição do fechamento em relação às linhas projetadas.
 - Quando a API falha ou o fechamento esperado está atrasado, o relatório registra o motivo e deixa os indicadores correspondentes vazios. Lacunas interrompem a janela de cálculo. A Binance pode retornar histórico semanal curto para mercados listados mais recentemente.
@@ -86,7 +92,7 @@ A execução manual em nuvem recuperou os 25 fechamentos esperados e gerou os do
 python -m unittest discover -s tests -v
 ```
 
-Os testes unitários cobrem seed e suavização do RSI, limites UTC, agregação com lacunas, força sincronizada, estados e geração de relatórios. As integrações opt-in verificam os últimos fechamentos dos 40 conjuntos e as fontes de funding, OI e CVD Futures.
+Os testes unitários cobrem seed e suavização do RSI, limites UTC, agregação com lacunas, força sincronizada, estados e geração de relatórios. As integrações opt-in verificam os últimos fechamentos dos 45 conjuntos e as fontes de funding, OI e CVD Futures.
 
 ```sh
 RUN_LIVE_TESTS=1 RUN_LIVE_FUTURES=1 python -m unittest discover -s tests -p test_live.py -v

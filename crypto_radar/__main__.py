@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -12,12 +13,13 @@ from pathlib import Path
 from .analysis import Settings, closed_tail, rsi_wilder
 from .derivatives import collect_derivatives
 from .dominance import collect_dominance, dominance_regime
+from .github import DEFAULT_REPO, latest_report
 from .history import record_report
 from .kraken import collect_kraken
-from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, timestamp, utc_text
+from .market import MARKETS, REPORT_PERIODS, MarketData, MarketError, period_boundary, timestamp, utc_text
 from .replay import replay
 from .rebounds import study, update_daily_cache
-from .report import build_report, consolidate, derivatives_status, module_quality, save_report
+from .report import build_pulse, build_report, consolidate, derivatives_status, module_quality, save_report
 from .swing import SWING_MARKETS
 
 LOG = logging.getLogger("crypto_radar")
@@ -34,10 +36,9 @@ def utc_argument(value):
 
 
 def comparison(args, client, settings, now):
-    seconds = PERIODS[args.periodo]
     start = args.inicio_utc
-    end = start + seconds
-    if start != floor_period(start, seconds) or end > now:
+    end = period_boundary(start, args.periodo, 1)
+    if start != period_boundary(start, args.periodo) or end > now:
         raise ValueError("Informe a abertura UTC alinhada de um candle já fechado.")
     for value, label, minimum, maximum in (
         (args.rsi_tv, "RSI do TradingView", 0, 100),
@@ -96,6 +97,8 @@ def parser():
     report = commands.add_parser("relatorio", help="Gera radar JSON e Markdown")
     report.add_argument("--saida", type=Path, default=Path("relatorios"))
     report.add_argument("--incluir-ohlcv", action="store_true", help="Inclui as séries OHLCV no JSON")
+    report.add_argument("--exportar-series", action="store_true", help="Gera market_data.json.gz para uso local autorizado")
+    report.add_argument("--publico", action="store_true", help="Restringe exportações e publica apenas a cobertura de derivativos")
     report.add_argument("--exigir-dados", action="store_true", help="Retorna erro se faltar um fechamento principal")
     report.add_argument("--historico", type=Path, help="Caminho do SQLite persistente (padrão: na pasta de saída)")
     report.add_argument("--historico-retencao-dias", type=int, help="Limita a retenção do SQLite quando definido")
@@ -108,9 +111,18 @@ def parser():
     report.add_argument("--historico-dominancia", type=Path, help="SQLite local opcional para o histórico da dominância")
     report.add_argument("--estudo-repiques", type=Path, help="Anexa o resumo de um estudo local de repiques")
 
+    pulse = commands.add_parser("pulso", help="Atualiza preço, reteste e CVD Spot em quatro períodos")
+    pulse.add_argument("--saida", type=Path, default=Path("relatorios/pulso.json"))
+
+    download = commands.add_parser("baixar-relatorio", help="Baixa o artefato recente do GitHub e verifica sua idade UTC")
+    download.add_argument("--repositorio", default=DEFAULT_REPO)
+    download.add_argument("--tipo", choices=("radar", "pulso"), default="radar")
+    download.add_argument("--max-idade-minutos", type=int)
+    download.add_argument("--saida", type=Path, default=Path("relatorios/do-github"))
+
     compare = commands.add_parser("validar-rsi", help="Compara um candle fechado com valores observados no TradingView")
     compare.add_argument("--mercado", choices=MARKETS, required=True)
-    compare.add_argument("--periodo", choices=PERIODS, required=True)
+    compare.add_argument("--periodo", choices=REPORT_PERIODS, required=True)
     compare.add_argument("--inicio-utc", type=utc_argument, required=True)
     compare.add_argument("--rsi-tv", type=float, required=True)
     compare.add_argument("--fechamento-tv", type=float, required=True)
@@ -155,6 +167,21 @@ def main():
         settings = Settings(**config)
         client = MarketData()
         as_of = int(time.time())
+        if args.command == "baixar-relatorio":
+            max_age = args.max_idade_minutos if args.max_idade_minutos is not None else (75 if args.tipo == "radar" else 25)
+            if max_age <= 0 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", args.repositorio):
+                raise ValueError("Informe um repositório dono/nome e um limite de idade positivo.")
+            status = latest_report(args.repositorio, args.tipo, args.saida, as_of, max_age)
+            print(json.dumps(status, ensure_ascii=False, indent=2, allow_nan=False))
+            return int(status["estado"] != "ATUALIZADO")
+        if args.command == "pulso":
+            pulse = build_pulse(client, as_of, settings)
+            args.saida.parent.mkdir(parents=True, exist_ok=True)
+            args.saida.write_text(json.dumps(pulse, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n",
+                                 encoding="utf-8")
+            coverage = pulse["cobertura"]
+            LOG.info("%s/%s fechamentos atualizados no pulso.", coverage["atualizados"], coverage["esperados"])
+            return int(coverage["atualizados"] != coverage["esperados"])
         if args.command == "validar-rsi":
             return comparison(args, client, settings, as_of)
         if args.command == "repiques":
@@ -169,8 +196,19 @@ def main():
             return int(not result["amostras"])
         if args.historico_retencao_dias is not None and args.historico_retencao_dias < 1:
             raise ValueError("--historico-retencao-dias precisa ser positivo.")
+        if args.publico and (args.exportar_series or args.incluir_ohlcv or args.dominancia or args.posicoes):
+            raise ValueError("--publico é incompatível com exportação de séries, dominância e posições locais.")
         positions = read_positions(args.posicoes, as_of) if args.posicoes else None
-        report = build_report(client, as_of, settings, args.incluir_ohlcv, positions)
+        derivatives = None
+        if args.derivativos:
+            derivatives = (collect_kraken(as_of, directional=not (args.somente_status_derivativos or args.publico))
+                           if args.derivativos == "kraken" else collect_derivatives(settings, as_of))
+            LOG.info("Derivativos %s. Estado da coleta %s.", args.derivativos, derivatives["estado"])
+            if args.somente_status_derivativos or args.publico:
+                derivatives = derivatives_status(derivatives)
+        report = build_report(client, as_of, settings, args.incluir_ohlcv, positions,
+                              archive_dir=args.saida if args.exportar_series else None, derivatives=derivatives,
+                              public=args.publico)
         if args.estudo_repiques:
             data = json.loads(args.estudo_repiques.read_text(encoding="utf-8"))
             if (not isinstance(data, dict) or data.get("versao_metodologia") != "1.0" or "estatisticas" not in data
@@ -190,10 +228,6 @@ def main():
                              "motivo": "Falha ao armazenar ou recuperar o histórico local."}
             report["rotacao_mercado"]["dominancia"] = dominance
             report["rotacao_mercado"]["regime_dominancia"] = dominance_regime(dominance, report["rotacao_mercado"]["regime_precos_7d"])
-        if args.derivativos:
-            derivatives = collect_kraken(as_of) if args.derivativos == "kraken" else collect_derivatives(settings, as_of)
-            LOG.info("Derivativos %s. Estado da coleta %s.", args.derivativos, derivatives["estado"])
-            report["derivativos"] = derivatives_status(derivatives) if args.somente_status_derivativos else derivatives
         try:
             report["comparacao"] = record_report(args.historico or args.saida / "historico.sqlite3", report,
                                                   args.historico_retencao_dias)

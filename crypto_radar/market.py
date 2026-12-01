@@ -12,7 +12,10 @@ from urllib.request import Request, urlopen
 INTRADAY_PERIODS = {"5m": 300, "15m": 900, "30m": 1800}
 PRIMARY_PERIODS = {"1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400, "1w": 604800}
 PERIODS = {**INTRADAY_PERIODS, **PRIMARY_PERIODS}
+MONTH = "1M"
+REPORT_PERIODS = (*PERIODS, MONTH)
 DAY = PERIODS["1d"]
+BITSTAMP_FIRST_MONTH = datetime(2011, 8, 1, tzinfo=timezone.utc)
 MARKETS = {
     "BITSTAMP:BTCUSD": ("Bitstamp", "BTC/USD"),
     "BINANCE:BTCUSDT": ("Binance Spot", "BTCUSDT"),
@@ -47,6 +50,19 @@ def timestamp(text):
 def floor_period(timestamp, seconds):
     anchor = -3 * DAY if seconds == PERIODS["1w"] else 0  # Segunda-feira UTC.
     return timestamp - (timestamp - anchor) % seconds
+
+
+def month_boundary(stamp, offset=0):
+    date = datetime.fromtimestamp(stamp, timezone.utc)
+    year, month = divmod(date.year * 12 + date.month - 1 + offset, 12)
+    return int(datetime(year, month + 1, 1, tzinfo=timezone.utc).timestamp())
+
+
+def period_boundary(stamp, period, offset=0):
+    if period == MONTH:
+        return month_boundary(stamp, offset)
+    seconds = PERIODS[period]
+    return floor_period(stamp, seconds) + offset * seconds
 
 
 @dataclass(frozen=True)
@@ -109,9 +125,12 @@ def get_json(url, params, headers=None):
 
 def normalize(candles, seconds, as_of):
     by_start = {}
-    current = floor_period(as_of, seconds)
+    monthly = seconds == MONTH
+    current = month_boundary(as_of) if monthly else floor_period(as_of, seconds)
     for candle in candles:
-        if candle.start != floor_period(candle.start, seconds) or candle.end != candle.start + seconds:
+        start = month_boundary(candle.start) if monthly else floor_period(candle.start, seconds)
+        end = month_boundary(start, 1) if monthly else start + seconds
+        if candle.start != start or candle.end != end or candle.closed != (end <= as_of):
             raise ValueError("Candle fora do alinhamento UTC")
         if candle.start > current:
             continue
@@ -135,6 +154,24 @@ def aggregate_daily(daily, as_of):
         if [day.start for day in days if day.closed] != expected:
             continue
         if days[0].start != start or [day.start for day in days] != list(range(start, days[-1].end, DAY)):
+            continue
+        yield Candle(start, end, days[0].open, max(day.high for day in days), min(day.low for day in days),
+                     days[-1].close, sum(day.volume for day in days), closed)
+
+
+def aggregate_months(daily, as_of):
+    buckets = {}
+    for bar in daily:
+        buckets.setdefault(month_boundary(bar.start), []).append(bar)
+    for start, days in sorted(buckets.items()):
+        end = month_boundary(start, 1)
+        closed = end <= as_of
+        observed = [bar.start for bar in days if bar.closed]
+        if observed != list(range(start, min(end, floor_period(as_of, DAY)), DAY)):
+            continue
+        if [bar.start for bar in days] != list(range(start, days[-1].end, DAY)):
+            continue
+        if not closed and days[-1].closed:  # O preço do mês precisa incluir o dia corrente.
             continue
         yield Candle(start, end, days[0].open, max(day.high for day in days), min(day.low for day in days),
                      days[-1].close, sum(day.volume for day in days), closed)
@@ -169,16 +206,22 @@ class MarketData:
 
     def candles(self, market, period, history, as_of, include_open=True):
         now = int(as_of)
-        seconds = PERIODS[period]
+        seconds = MONTH if period == MONTH else PERIODS[period]
         count = history + int(include_open)
         try:
             if market != BITSTAMP:
                 _, symbol = MARKETS[market]
                 rows = self.request(SPOT_KLINES, {
                     "symbol": symbol, "interval": period, "limit": count, "timeZone": "0",
-                    "endTime": now * 1000 + 999 if include_open else floor_period(now, seconds) * 1000 - 1,
+                    "endTime": now * 1000 + 999 if include_open else period_boundary(now, period) * 1000 - 1,
                 })
                 records = [self.binance_candle(row, now) for row in rows]
+            elif period == MONTH:
+                start = max(month_boundary(now, -history), int(BITSTAMP_FIRST_MONTH.timestamp()))
+                current = floor_period(now, DAY)
+                daily = normalize(self.bitstamp_range(DAY, start, current - (0 if include_open else DAY),
+                                                       now, include_open), DAY, now)
+                records = aggregate_months(daily, now)
             elif period == "1w":
                 days = self.bitstamp_daily(history, now, include_open)
                 records = aggregate_daily(days, now)

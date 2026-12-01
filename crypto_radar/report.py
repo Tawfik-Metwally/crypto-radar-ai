@@ -11,13 +11,17 @@ from .divergence import find_divergences
 from .flow import candle_delta, flow_report
 from .formatting import decimal, price_formatter
 from .indicators import atr_wilder, macd
-from .market import (BENCHMARK, BITSTAMP, BITSTAMP_OHLC, INTRADAY_PERIODS, MARKETS, PERIODS,
-                     PRIMARY_PERIODS, SPOT_KLINES, CandleSource, MarketError, floor_period, utc_text)
+from .kraken import compare_spot_futures
+from .market import (BENCHMARK, BITSTAMP, BITSTAMP_OHLC, INTRADAY_PERIODS, MARKETS, MONTH,
+                     PRIMARY_PERIODS, REPORT_PERIODS, SPOT_KLINES, CandleSource, MarketError, period_boundary, utc_text)
+from .operational import intrabar, operational_context
 from .price_volume import price_volume
 from .rotation import analyze_rotation, scenarios
+from .series import MANIFEST, archive_data, months_context, save_archive, series_manifest
 from .structure import price_pivots, swing_structure
 from .strength import daily_relationship, windows_against
-from .swing import analyze_swing
+from .swing import analyze_swing, split_levels
+from .trade_path import confirmed_levels
 
 LOG = logging.getLogger(__name__)
 RADAR_PERIOD = "1h"
@@ -42,7 +46,7 @@ def summarize(candles, market, period, as_of, settings, error):
     closed = closed_tail(candles)
     latest = closed[-1] if closed else None
     opened = next((candle for candle in candles if not candle.closed), None)
-    current_start = floor_period(as_of, PERIODS[period])
+    current_start = period_boundary(as_of, period)
     reasons = {}
     rsi = [None] * len(closed)
     volume = None
@@ -62,8 +66,10 @@ def summarize(candles, market, period, as_of, settings, error):
         state = "atualizado"
         quality = "CONFIRMADO"
         closes = [candle.close for candle in closed]
-        if len(closed) >= settings.minimo_rsi:
+        if len(closed) >= settings.minimo_rsi or period == MONTH and len(closed) >= 15:
             rsi = rsi_wilder(closes)
+            if len(closed) < settings.minimo_rsi:
+                reasons["aquecimento_rsi14"] = "RSI mensal calculado com histórico inferior à janela de estabilização configurada."
         else:
             reasons["rsi14"] = f"{len(closed)} fechados consecutivos de {settings.minimo_rsi} exigidos."
         volume = relative_volume(closed, settings.janela_volume)
@@ -87,12 +93,12 @@ def summarize(candles, market, period, as_of, settings, error):
                        for indicator in ("rsi14", "macd")}
     return {"situacao": state, "qualidade_dados": quality, "fechados_consecutivos": len(closed),
             "historico_solicitado": settings.historico, "fechados_recebidos": sum(bar.closed for bar in candles),
-            "inicio_fechado_esperado_utc": utc_text(current_start - PERIODS[period]),
+            "inicio_fechado_esperado_utc": utc_text(period_boundary(as_of, period, -1)),
             "ultimo_fechado": candle_data(latest), "em_formacao": candle_data(opened),
             "rsi14": rsi[-1] if rsi else None, "rsi14_anterior": rsi[-2] if len(rsi) >= 2 else None,
             "volume_relativo": volume, "atr14": atr[-1], "macd": macd_values, "divergencias": divergences,
             "estrutura": structure, "preco_volume": volume_patterns or {"estado": quality, "eventos": []},
-            "ausencias": reasons}, closed
+            "intrabar": intrabar(candles, closed, period, as_of, settings), "ausencias": reasons}, closed
 
 
 def dynamic_levels(pivots, candle, prior_atr, lookback):
@@ -131,10 +137,10 @@ def evaluate_btc(reference, settings, timestamp):
         reference, effective, timestamp)
 
 
-def collect_market(client, market, history, as_of):
+def collect_market(client, market, history, as_of, periods=REPORT_PERIODS):
     result = {}
     # Buscar 1w antes de 1d permite reaproveitar os candles diários da Bitstamp.
-    for period in reversed(PERIODS):
+    for period in reversed(periods):
         try:
             result[period] = (client.candles(market, period, history, as_of), None)
         except MarketError as error:
@@ -142,11 +148,12 @@ def collect_market(client, market, history, as_of):
     return market, result
 
 
-def build_report(client: CandleSource, as_of, settings, include_history=False, positions=None):
+def build_report(client: CandleSource, as_of, settings, include_history=False, positions=None, *,
+                 archive_dir=None, derivatives=None, public=False):
     instruments = {}
     benchmark = {}
     all_series = {}
-    updated = {period: 0 for period in PERIODS}
+    updated = {period: 0 for period in REPORT_PERIODS}
     with ThreadPoolExecutor(max_workers=len(MARKETS) + 1) as pool:
         futures = [pool.submit(collect_market, client, market, settings.historico, as_of) for market in MARKETS]
         price_ticks = getattr(client, "price_ticks", None)
@@ -157,7 +164,7 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
         periods = {}
         series = {}
         source = BITSTAMP_OHLC if market == BITSTAMP else SPOT_KLINES
-        for period in PERIODS:
+        for period in REPORT_PERIODS:
             candles, error = datasets[market][period]
             row, closed = summarize(candles, market, period, as_of, settings, error)
             if row["situacao"] == "atualizado":
@@ -176,6 +183,17 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
                     row["ausencias"]["forca_vs_btc"] = "Séries atuais, contínuas e sincronizadas da Binance necessárias."
             if include_history:
                 row["ohlcv"] = [candle_data(candle) for candle in candles]
+            if period == MONTH:
+                monthly = months_context(closed, market, settings)
+                if public:
+                    row["ciclos_mensais"] = {"estado": monthly["estado"], "historico_consecutivo": len(closed),
+                        "primeiro_mes_utc": monthly["primeiro_mes_utc"],
+                        "ultimo_retorno": next(iter(monthly["retornos"][-1:]), None),
+                        "sequencia_interna": monthly["interna"]["sequencia"],
+                        "sequencia_externa": monthly["externa"]["sequencia"],
+                        "escopo": "A série mensal e os eventos históricos ficam disponíveis na coleta local."}
+                else:
+                    row["ciclos_mensais"] = monthly
             periods[period] = row
         instruments[market] = {"exchange": exchange, "par": pair, "produto": "spot", "fonte_ohlcv": source,
                                "periodos": periods, "capacidades": {"ohlcv": True, "historico": True,
@@ -192,7 +210,8 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
     state, reason, levels, checklist = evaluate_btc(reference, settings, timestamp)
     modules = {name: {"atualizados": sum(updated[period] for period in periods),
                       "esperados": len(MARKETS) * len(periods)} for name, periods in
-               (("tecnico_principal", PRIMARY_PERIODS), ("tecnico_intradiario", INTRADAY_PERIODS))}
+               (("tecnico_principal", PRIMARY_PERIODS), ("tecnico_intradiario", INTRADAY_PERIODS),
+                ("tecnico_mensal", (MONTH,)))}
     ranking = []
     for market in MARKETS:
         if market in (BITSTAMP, BENCHMARK):
@@ -212,7 +231,7 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
             "versoes_metodologia": {"tecnico": "2.0", "ohlcv": "1.0", "rsi14": "1.0", "macd": "1.0", "atr14": "1.0",
                                      "estrutura": "1.0", "cvd_spot": "1.0", "swing_trade": "2.0",
                                      "rotacao_mercado": "2.0", "cenarios_btc": "2.0", "dominancia": "1.0"},
-            "cobertura": {"atualizados": sum(updated.values()), "esperados": len(MARKETS) * len(PERIODS)},
+            "cobertura": {"atualizados": sum(updated.values()), "esperados": len(MARKETS) * len(REPORT_PERIODS)},
             "cobertura_modulos": modules,
             "radar_btc": {"mercado": BITSTAMP, "periodo_base": RADAR_PERIOD,
                           "periodo_confirmacao": CONFIRMATION_PERIOD, "estado": state, "motivo": reason,
@@ -222,12 +241,59 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
             "derivativos": {"estado": "INCONCLUSIVO", "explicacao": "Consulta opcional nesta execução. Use --derivativos."},
             "contexto_institucional": {"estado": "NÃO IMPLEMENTADO", "explicacao": "Sem conector institucional validado."},
             "configuracao": asdict(settings), "mercados": instruments}
+    if derivatives is not None:
+        if derivatives.get("rede") == "Kraken Futures" and derivatives.get("modo") != "somente_status":
+            compare_spot_futures(derivatives, all_series)
+        report["derivativos"] = derivatives
     report["swing_trade"] = analyze_swing(report, all_series, settings, as_of, positions)
+    swing_markets = {item["mercado_tecnico"]: item for item in report["swing_trade"]["ativos"].values()}
+    for market, instrument in instruments.items():
+        swing = swing_markets.get(market)
+        instrument["operacional"] = operational_context(instrument, all_series[market], swing["niveis"] if swing else {},
+                                                       as_of, settings)
+        if swing:
+            swing["mapa_operacional"]["intrabar"] = instrument["operacional"]["avaliacao_preco"]
     report["rotacao_mercado"] = analyze_rotation(all_series, settings, as_of)
     report["cenarios_btc"] = scenarios(report["swing_trade"], report["rotacao_mercado"], settings, timestamp)
     report["qualidade"] = module_quality(report)
     report["sintese"] = consolidate(report)
+    manifest = series_manifest(report, datasets, archive_dir is not None)
+    if archive_dir is not None:
+        manifest.update(save_archive(archive_data(manifest, datasets, settings), archive_dir))
+    report["series_historicas"] = manifest
     return report
+
+
+def build_pulse(client, as_of, settings):
+    periods = ("5m", "15m", "1h", "4h")
+    history = min(settings.historico, max(settings.minimo_rsi, settings.janela_pivos + 1, settings.janela_volume + 1, 50))
+    with ThreadPoolExecutor(max_workers=len(MARKETS)) as pool:
+        datasets = dict(pool.map(lambda market: collect_market(client, market, history, as_of, periods), MARKETS))
+    markets = {}
+    for market, raw in datasets.items():
+        rows, series = {}, {}
+        for period, (bars, error) in raw.items():
+            row, closed = summarize(bars, market, period, as_of, settings, error)
+            row["historico_solicitado"] = history
+            rows[period] = row
+            series[period] = closed if row["situacao"] == "atualizado" else []
+        instrument = {"periodos": rows, "fonte_ohlcv": BITSTAMP_OHLC if market == BITSTAMP else SPOT_KLINES}
+        last = rows["1h"]["ultimo_fechado"]
+        levels = {}
+        if last and series["1h"]:
+            pivots = confirmed_levels({**series, "1d": [], "1w": []}, settings)
+            supports, resistances = split_levels(pivots, last["fechamento"])
+            levels = {"suportes": supports[:5], "resistencias": resistances[:5]}
+        instrument["operacional"] = operational_context(instrument, series, levels, as_of, settings)
+        if market != BITSTAMP:
+            flow = flow_report(market, SPOT_KLINES, "spot", series, settings, as_of)
+            instrument["cvd_spot"] = {name: flow["janelas"][name] for name in ("15m", "1h", "4h")}
+        markets[market] = instrument
+    return {"versao": 1, "tipo": "pulso_operacional", "referencia_utc": utc_text(as_of),
+            "escopo": "Atualiza preço, estrutura local, reteste e CVD Spot. Consulte o radar completo para o mapa de swing.",
+            "cobertura": {"atualizados": sum(row["situacao"] == "atualizado" for market in markets.values()
+                                            for row in market["periodos"].values()),
+                          "esperados": len(markets) * len(periods)}, "mercados": markets}
 
 
 def module_quality(report):
@@ -451,6 +517,18 @@ def markdown(report):
                           f"{len(swing_comparison['mudancas'])} mudanças de setup ou regime.", ""])
     if "swing_trade" in report:
         lines.extend(swing_markdown(report))
+    if "series_historicas" in report:
+        manifest = report["series_historicas"]
+        lines.extend(["## Séries para análise", "", f"**{manifest['estado']}**. "
+                      f"{manifest['arquivo'] or manifest['motivo']} Consulte `{MANIFEST}` para ver a cobertura.", "",
+                      "## Preço e reteste", ""])
+        for market, item in report["mercados"].items():
+            current = item["operacional"]
+            fmt = price_formatter([current["preco_recente"], current["fechamento_1h"]], item.get("tick_preco"))
+            lines.append(f"- **{market}** · preço preliminar {fmt(current['preco_recente'])} · "
+                         f"fechamento 1h {fmt(current['fechamento_1h'])} · {current['avaliacao_preco']['estado']} · "
+                         f"reteste {current['reteste_fechado']['estado']}.")
+        lines.append("")
     lines.extend(["## Checklist técnico", ""])
     for item in report["checklist"]:
         lines.append(f"- **{item['periodo']} · {item['condicao'].replace('_', ' ')} · {item['estado']}**. "
@@ -532,6 +610,8 @@ def save_report(report, directory):
     directory.mkdir(parents=True, exist_ok=True)
     outputs = {"radar.json": json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
                "radar.md": markdown(report)}
+    if "series_historicas" in report:
+        outputs[MANIFEST] = json.dumps(report["series_historicas"], ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     for name, content in outputs.items():
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=directory,
                                          prefix=f".{name}.", delete=False) as output:

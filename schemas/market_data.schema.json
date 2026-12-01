@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Crypto Radar AI / market_data.json.gz (JSON descompactado)",
+  "type": "object",
+  "required": ["versao", "referencia_utc", "arquivo", "metodologia", "mercados"],
+  "properties": {
+    "versao": {"const": 1},
+    "referencia_utc": {"$ref": "#/$defs/utc"},
+    "arquivo": {"const": "market_data.json.gz"},
+    "metodologia": {"type": "object"},
+    "mercados": {"type": "object", "additionalProperties": {
+      "type": "object",
+      "required": ["fonte", "produto", "agressao_nativa", "periodos"],
+      "properties": {
+        "fonte": {"type": "string"},
+        "produto": {"const": "spot"},
+        "agressao_nativa": {"type": "boolean"},
+        "periodos": {"type": "object", "additionalProperties": {
+          "type": "object",
+          "required": ["qualidade", "fechados", "lacunas", "candles", "pivos", "eventos", "rompimentos_por_pavio"],
+          "properties": {
+            "qualidade": {"type": "string"},
+            "fechados": {"type": "integer", "minimum": 0},
+            "lacunas": {"type": "integer", "minimum": 0},
+            "candles": {"type": "array", "items": {"$ref": "#/$defs/candle"}},
+            "pivos": {"type": "array", "items": {"type": "object", "required": ["inicio_utc", "confirmado_em_utc", "preco", "tipo"]}},
+            "eventos": {"type": "array", "items": {"type": "object", "required": ["id", "tipo", "ocorrido_em_utc", "confirmado_em_utc"]}},
+            "rompimentos_por_pavio": {"type": "array", "items": {"type": "object", "required": ["ocorrido_em_utc", "observado_no_fechamento_utc"]}}
+          }
+        }}
+      }
+    }}
+  },
+  "$defs": {
+    "utc": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "optionalNumber": {"type": ["number", "null"]},
+    "candle": {
+      "type": "object",
+      "required": ["inicio_utc", "fim_exclusivo_utc", "fechado", "abertura", "maxima", "minima", "fechamento", "volume_base",
+                   "rsi14", "rsi14_sma14", "macd_linha", "macd_sinal", "macd_histograma", "atr14", "volume_relativo",
+                   "sma20", "sma50", "sma200", "ema20", "ema50", "ema200", "fluxo", "cvd_base", "ancora_cvd_utc"],
+      "properties": {
+        "inicio_utc": {"$ref": "#/$defs/utc"},
+        "fim_exclusivo_utc": {"$ref": "#/$defs/utc"},
+        "fechado": {"type": "boolean"},
+        "abertura": {"type": "number", "exclusiveMinimum": 0},
+        "maxima": {"type": "number", "exclusiveMinimum": 0},
+        "minima": {"type": "number", "exclusiveMinimum": 0},
+        "fechamento": {"type": "number", "exclusiveMinimum": 0},
+        "volume_base": {"type": "number", "minimum": 0},
+        "rsi14": {"$ref": "#/$defs/optionalNumber"},
+        "rsi14_sma14": {"$ref": "#/$defs/optionalNumber"},
+        "macd_linha": {"$ref": "#/$defs/optionalNumber"},
+        "macd_sinal": {"$ref": "#/$defs/optionalNumber"},
+        "macd_histograma": {"$ref": "#/$defs/optionalNumber"},
+        "atr14": {"$ref": "#/$defs/optionalNumber"},
+        "volume_relativo": {"$ref": "#/$defs/optionalNumber"},
+        "fluxo": {"type": ["object", "null"]},
+        "cvd_base": {"$ref": "#/$defs/optionalNumber"},
+        "ancora_cvd_utc": {"anyOf": [{"$ref": "#/$defs/utc"}, {"type": "null"}]}
+      }
+    }
+  }
+}

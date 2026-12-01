@@ -72,7 +72,7 @@ def breakout_followup(event, index, closed, window):
     return outcome
 
 
-def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_window=12):
+def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_window=12, *, detailed=False):
     """Confirma quebras por fechamento e usa só pivôs disponíveis antes do fechamento."""
     confirmed_by_end = {}
     for pivot in pivots:
@@ -81,7 +81,11 @@ def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_w
     latest = {"topo": None, "fundo": None}
     relations = {"topo": None, "fundo": None}
     broken = set()
+    swept = set()
     events = []
+    wick_events = []
+    protected = None
+    protections = []
     for index, candle in enumerate(closed):
         trend = swing_trend(relations)
         prior_atr = atr[index - 1] if index else None
@@ -93,6 +97,12 @@ def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_w
                     continue
                 threshold = pivot.price + sign * margin
                 if sign * (candle.close - threshold) <= 0:
+                    extreme = candle.high if sign > 0 else candle.low
+                    if detailed and pivot not in swept and sign * (extreme - threshold) > 0:
+                        wick_events.append({"pivo": pivot.report(), "limiar": threshold, "extremo": extreme,
+                                            "direcao": direction, "ocorrido_em_utc": utc_text(candle.start),
+                                            "observado_no_fechamento_utc": utc_text(candle.end)})
+                        swept.add(pivot)
                     continue
                 event_type = "BOS" if trend == direction else "CHoCH" if trend in ("altista", "baixista") else "ROMPIMENTO"
                 event = {"id": f"{market}/{period}/estrutura/{kind}/{pivot.start}/{candle.start}",
@@ -103,12 +113,22 @@ def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_w
                 event["acompanhamento"] = breakout_followup(event, index, closed, retest_window)
                 events.append(event)
                 broken.add(pivot)
+                if detailed and kind == "topo" and latest["fundo"] is not None:
+                    protected = {"pivo": latest["fundo"].report(), "protegido_em_utc": utc_text(candle.end),
+                                 "rompimento_id": event["id"], "perdido_em_utc": None}
+                    protections.append(protected)
+        if protected and not protected["perdido_em_utc"] and candle.close < protected["pivo"]["preco"]:
+            protected["perdido_em_utc"] = utc_text(candle.end)
         for pivot in confirmed_by_end.get(candle.end, ()):
             previous = latest[pivot.kind]
             if previous is not None:
                 relations[pivot.kind] = pivot_relation(pivot, previous)
             latest[pivot.kind] = pivot
-    return {"tendencia": swing_trend(relations), "sequencia": relations,
+    result = {"tendencia": swing_trend(relations), "sequencia": relations,
             "resistencia": latest["topo"].report() if latest["topo"] else None,
             "suporte": latest["fundo"].report() if latest["fundo"] else None,
             "eventos": events[-5:], "tolerancia_atr": tolerance}
+    if detailed:
+        result.update(eventos=events, rompimentos_por_pavio=wick_events,
+                      fundos_protegidos=protections, ultimo_fundo_protegido=protected)
+    return result

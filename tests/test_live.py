@@ -5,7 +5,7 @@ import unittest
 from crypto_radar.analysis import Settings
 from crypto_radar.derivatives import collect_derivatives
 from crypto_radar.kraken import SYMBOLS, collect_kraken
-from crypto_radar.market import BITSTAMP, MARKETS, PERIODS, MarketData
+from crypto_radar.market import BITSTAMP, MARKETS, MONTH, REPORT_PERIODS, MarketData
 from crypto_radar.report import build_report
 
 
@@ -14,7 +14,7 @@ class PublicAPITests(unittest.TestCase):
     def test_report_uses_latest_closed_candles_from_public_apis(self):
         report = build_report(MarketData(), int(time.time()), Settings())
         for market in MARKETS:
-            for period in PERIODS:
+            for period in REPORT_PERIODS:
                 with self.subTest(mercado=market, periodo=period):
                     row = report["mercados"][market]["periodos"][period]
                     self.assertEqual(row["situacao"], "atualizado", row["ausencias"])
@@ -25,6 +25,9 @@ class PublicAPITests(unittest.TestCase):
         btc_hour = report["mercados"][BITSTAMP]["periodos"]["1h"]
         self.assertEqual(btc_hour["fechados_consecutivos"], 250)
         self.assertIsNotNone(btc_hour["rsi14"])
+        monthly = report["mercados"][BITSTAMP]["periodos"][MONTH]
+        self.assertGreaterEqual(monthly["fechados_consecutivos"], 120)
+        self.assertIsNotNone(monthly["rsi14"])
 
 
 @unittest.skipUnless(os.environ.get("RUN_LIVE_FUTURES") == "1", "Defina RUN_LIVE_FUTURES=1 para consultar Binance Futures")
@@ -51,5 +54,6 @@ class PublicKrakenTests(unittest.TestCase):
                 row = report["mercados"][symbol]
                 self.assertIsNotNone(row["funding"]["ultimo_liquidado"])
                 self.assertIsNotNone(row["open_interest"]["atual"])
+                self.assertEqual(row["open_interest"]["variacoes"]["7d"]["estado"], "CONFIRMADO")
                 self.assertEqual(row["fluxo_cvd"]["janelas"]["1h"]["estado"], "CONFIRMADO")
                 self.assertEqual(row["liquidacoes"]["janelas"]["1h"]["estado"], "CONFIRMADO")

@@ -53,16 +53,12 @@ jobs:
         env:
           RADAR_DERIVATIVOS: ${{ inputs.derivativos || (github.event_name == 'schedule' && vars.RADAR_DERIVATIVOS_ENABLED != 'false') }}
           RADAR_FONTE: ${{ inputs.fonte_derivativos || vars.RADAR_DERIVATIVOS_SOURCE || 'kraken' }}
-          RADAR_REPOSITORIO_PRIVADO: ${{ github.event.repository.private }}
         run: |
           extras=()
           if [[ "$RADAR_DERIVATIVOS" == 'true' ]]; then
             extras+=(--derivativos "$RADAR_FONTE")
-            if [[ "$RADAR_FONTE" == 'kraken' && "$RADAR_REPOSITORIO_PRIVADO" != 'true' ]]; then
-              extras+=(--somente-status-derivativos)
-            fi
           fi
-          python -m crypto_radar relatorio --exigir-dados --historico-retencao-dias 7 "${extras[@]}"
+          python -m crypto_radar relatorio --publico --exigir-dados --historico-retencao-dias 7 "${extras[@]}"
       - name: Anexar relatórios, inclusive se a cobertura for parcial
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -71,6 +67,7 @@ jobs:
           path: |
             relatorios/radar.json
             relatorios/radar.md
+            relatorios/market_data_manifest.json
           if-no-files-found: error
           retention-days: 7
       - name: Preservar comparação recente

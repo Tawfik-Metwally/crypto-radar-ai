@@ -13,7 +13,7 @@ def divergence_type(kind, before, after, earlier_indicator, indicator):
     return "baixista_classica" if price_change > 0 else "baixista_oculta"
 
 
-def find_divergences(closed, pivots, values, market, period, indicator, window, wings):
+def find_divergences(closed, pivots, values, market, period, indicator, window, wings, *, full=False):
     if not closed or values[-1] is None:
         return {"estado": "DADOS INSUFICIENTES", "pares_avaliados": 0, "eventos": [], "metodologia": METHOD}
     previous = {}
@@ -49,7 +49,7 @@ def find_divergences(closed, pivots, values, market, period, indicator, window, 
                                 "contraria": "Houve fechamento além do nível de invalidação." if invalidated_at
                                 else "Faltam candles à direita para confirmar o segundo pivô." if pivot.confirmed_at is None
                                 else None}, "metodologia": METHOD}
-        events[category, state] = event
+        events[event["id"] if full else (category, state)] = event
     states = {value["estado"] for value in events.values()}
     fallback = "NÃO ATINGIDO" if compared else "DADOS INSUFICIENTES"
     return {"estado": next((state for state in ("CONFIRMADO", "EM FORMAÇÃO", "INVALIDADO") if state in states), fallback),

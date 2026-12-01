@@ -1,0 +1,36 @@
+name: Pulso operacional do radar
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crypto-radar-pulse
+  cancel-in-progress: false
+
+jobs:
+  pulse:
+    if: github.event_name == 'workflow_dispatch' || vars.RADAR_PULSE_SCHEDULE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Atualizar a leitura operacional
+        run: python -m crypto_radar pulso
+      - name: Anexar o pulso com a cobertura disponível
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pulso-crypto-radar
+          path: relatorios/pulso.json
+          if-no-files-found: error
+          retention-days: 3

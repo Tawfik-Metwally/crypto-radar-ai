@@ -8,7 +8,7 @@ from pathlib import Path
 
 from crypto_radar.__main__ import comparison
 from crypto_radar.analysis import Settings
-from crypto_radar.market import BENCHMARK, BITSTAMP, PERIODS, Candle, MarketError, floor_period
+from crypto_radar.market import BENCHMARK, BITSTAMP, MONTH, PERIODS, Candle, MarketError, floor_period, period_boundary
 from crypto_radar.report import build_report, save_report
 
 NOW = 1704067200 + 300
@@ -20,6 +20,10 @@ class FakeMarket:
             raise MarketError("Fonte de teste indisponível")
         if market == BITSTAMP and period == "2h" and include_open:
             return []
+        if period == MONTH:
+            return [Candle(period_boundary(as_of, MONTH, offset), period_boundary(as_of, MONTH, offset + 1),
+                           60000, 61000, 59000, 60000, 2, offset < 0)
+                    for offset in range(-min(history, 130), int(include_open))]
         seconds = PERIODS[period]
         current = floor_period(as_of, seconds)
         if market == BENCHMARK and period == "4h":
@@ -35,7 +39,8 @@ class ReportTests(unittest.TestCase):
     def test_report_preserves_failure_staleness_and_open_bar(self):
         with self.assertLogs("crypto_radar.report", level="WARNING"):
             report = build_report(FakeMarket(), NOW, Settings(), include_history=True)
-        self.assertEqual(report["cobertura"], {"atualizados": 30, "esperados": 40})
+        self.assertEqual(report["cobertura"], {"atualizados": 34, "esperados": 45})
+        self.assertEqual(report["cobertura_modulos"]["tecnico_mensal"], {"atualizados": 4, "esperados": 5})
         self.assertEqual(report["cobertura_modulos"]["tecnico_principal"], {"atualizados": 18, "esperados": 25})
         self.assertEqual(report["cobertura_modulos"]["tecnico_intradiario"], {"atualizados": 12, "esperados": 15})
         self.assertEqual(report["radar_btc"]["estado"], "ESPERA")

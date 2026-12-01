@@ -396,5 +396,5 @@ def analyze_swing(report, series, settings, now, positions=None):
     status = "ATUALIZADO" if all(item["niveis"]["referencia"] is not None for item in assets.values()) else "PARCIAL"
     return {"versao_metodologia": "2.0", "estado": status, "referencia_utc": utc_text(now), "objetivo_pct": settings.swing_objetivo_pct,
             "escopo": "Swing spot de dias a semanas", "ativos": assets, "ranking": swing_ranking(assets, settings.swing_pesos),
-            "limitacoes": ["Score heurístico sem calibração fora da amostra.", "A análise usa apenas candles fechados.",
+            "limitacoes": ["Score heurístico sem calibração fora da amostra.", "A classificação central usa candles fechados.",
                            "Dominância, derivativos e dados institucionais ficam fora do score nesta versão."]}

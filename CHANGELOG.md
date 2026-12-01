@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2 · Coleta para análise por IA
+
+- Histórico compactado local com indicadores, fluxo e eventos, mais manifesto de cobertura no GitHub.
+- Indicadores intrabar, retestes 15min/1h/4h e análise de ciclos mensais.
+- Kraken com OI de sete dias e leitura sincronizada Spot/Futures. Histórico de dominância alimentado por observações de uso local.
+- Leitura automatizável dos artefatos com verificação de idade e piloto de coleta leve.
+
 ## 2.2 · Caminho até alvos e risco por entrada
 
 - Resistências agrupadas e avaliação do caminho até o objetivo líquido, com alvos matemáticos e técnicos separados.

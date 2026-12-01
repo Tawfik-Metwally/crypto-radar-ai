@@ -106,12 +106,18 @@ def collect_dominance(path, now, settings, key=None, request=get_json):
     stamp, current = history[-1] if using_cache else fresh
     state = "CALCULADO" if 0 <= now - stamp <= MAX_AGE else "DESATUALIZADO"
     changes = history_changes(history, stamp, current)
+    daily = {floor_period(observed, DAY): {"observado_em_utc": utc_text(observed), **row}
+             for observed, row in history if observed < floor_period(now, DAY)}
     return {**base, "estado": state, "observado_em_utc": utc_text(stamp), "dados": current,
             "motivo": "Snapshot validado." if state == "CALCULADO" else "Último snapshot está fora da janela de frescor.",
             "falha_na_consulta": source_error, "snapshot_de_cache": bool(using_cache),
             "lacuna_categoria": "Falta capitalização sincronizada da categoria stablecoins." if current["stablecoins_pct"] is None else None,
             "amostras": len(history), "primeira_amostra_utc": utc_text(history[0][0]) if history else None,
-            "mudancas": changes, "historico_diario": daily_context(history, now, settings)}
+            "mudancas": changes, "historico_diario": daily_context(history, now, settings),
+            "observacoes_diarias": list(daily.values()),
+            "observacoes_recentes": [{"observado_em_utc": utc_text(observed), **row}
+                                     for observed, row in history if observed >= stamp - 7 * DAY],
+            "origem_do_historico": "Último snapshot realmente observado por dia UTC. Lacunas permanecem sem preenchimento."}
 
 
 def dominance_regime(module, prices):

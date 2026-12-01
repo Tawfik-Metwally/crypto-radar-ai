@@ -10,3 +10,5 @@ dist/
 config.local.json
 posicoes.local.json
 relatorios/
+market_data.json.gz
+dominancia.sqlite3
