@@ -121,6 +121,6 @@ class CoinMarketCapTests(unittest.TestCase):
 
         payload = {"data": {"quotes": [{"timestamp": "2026-11-30T00:00:00Z"}]},
                    "status": {"error_code": 0, "credit_count": 1}}
-        data, status = coinmarketcap.sdk_request(method, SDKError, received=[payload])
+        data, status = coinmarketcap.sdk_request(method, SDKError, received=[(200, payload)])
         self.assertEqual(data, payload["data"])
         self.assertEqual((status["http"], status["creditos"], status["erro_modelo_sdk"]), (200, 1, "KeyError"))

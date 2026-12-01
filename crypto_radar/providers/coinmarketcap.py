@@ -59,7 +59,7 @@ def global_row(row, upper):
 
 def normalize(key, raw, upper):
     if key.startswith("global_"):
-        items = raw.get("quotes", []) if key.endswith("historico") else [raw]
+        items = (raw if isinstance(raw, list) else raw.get("quotes", [])) if key.endswith("historico") else [raw]
         return [value for row in items if (value := global_row(row, upper))]
     if key.startswith("altcoin_"):
         items = raw.get("points", []) if key.endswith("historico") else [raw]
@@ -90,11 +90,16 @@ def sdk_request(method, CMCError, *, received=None, **params):
         return None, {"http": error.status_code, "codigo_api": code if str(code).isdigit() else None,
                       "erro_tipo": type(error).__name__}
     except (AttributeError, KeyError, TypeError, ValueError, OSError) as error:
-        if received and isinstance(error, (KeyError, TypeError, ValueError)):
-            data, receipt = response_data(received[0])
-            if str(receipt["codigo_api"]) == "0" and isinstance(data, dict) and isinstance(data.get("quotes"), list):
-                return data, {**receipt, "leitura": "JSON DO MESMO PEDIDO SDK", "erro_modelo_sdk": type(error).__name__}
-        return None, {"http": None, "erro_tipo": type(error).__name__}
+        if not received:
+            return None, {"http": None, "erro_tipo": type(error).__name__}
+        http, payload = received[0]
+        data, receipt = response_data(payload)
+        shape = "data.quotes" if isinstance(data, dict) and isinstance(data.get("quotes"), list) else (
+            "data[]" if isinstance(data, list) else "AUSENTE OU INCOMPATÍVEL")
+        evidence = {**receipt, "http": http, "formato_resposta": shape, "erro_modelo_sdk": type(error).__name__}
+        if http == 200 and receipt["codigo_api"] in (0, "0", None) and shape != "AUSENTE OU INCOMPATÍVEL":
+            return data, {**evidence, "leitura": "JSON DO MESMO PEDIDO SDK"}
+        return None, evidence
 
 
 def quota(data):
@@ -114,14 +119,17 @@ def collect(as_of, secret, allowed):
 
     def remember_history(response):
         # O SDK v6 exige campos que podem faltar na resposta 200 desta rota.
-        if response.status_code == 200 and response.request.url.path == ENDPOINTS["global_historico"][0]:
+        if response.request.url.path.rstrip("/").endswith(ENDPOINTS["global_historico"][0]):
             response.read()
             try:
                 payload = response.json()
             except ValueError:
-                return
-            if isinstance(payload, dict) and isinstance(payload.get("status"), dict):
-                wire_history[:] = [payload]
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            if not isinstance(payload.get("status", {}), dict):
+                payload = {**payload, "status": {}}
+            wire_history[:] = [(response.status_code, payload)]
 
     try:
         from coinmarketcap import CMCError, CoinMarketCap
@@ -144,8 +152,7 @@ def collect(as_of, secret, allowed):
             if any(not nonnegative(left) or left < len(ENDPOINTS) for left in needed) or (
                     daily is not None and (not nonnegative(daily) or daily < len(ENDPOINTS))):
                 return {**report, "motivo": "COTA DISPONÍVEL INSUFICIENTE"}
-        params = {"global_historico": {"count": 90, "interval": "daily", "convert": "USD",
-                        "time_end": utc_text(floor_period(as_of, DAY) - 1)}, "altcoin_season_historico": {"timeframe": "90d"},
+        params = {"global_historico": {"count": 91, "interval": "daily"}, "altcoin_season_historico": {"timeframe": "90d"},
                   "fear_greed_historico": {"limit": 90}}
         halted = None
         for key, (route, method) in ENDPOINTS.items():
@@ -161,11 +168,14 @@ def collect(as_of, secret, allowed):
                 if receipt.get("http") in (401, 429, 451):
                     halted = receipt["http"]
             try:
-                points = normalize(key, data, max(as_of, int(time()))) if data is not None else []
+                upper = floor_period(as_of, DAY) - 1 if key == "global_historico" else max(as_of, int(time()))
+                points = normalize(key, data, upper) if data is not None else []
             except (AttributeError, KeyError, TypeError, ValueError):
                 points = []
                 receipt["motivo"] = "RESPOSTA INCOMPATÍVEL"
             points.sort(key=lambda row: row["observado_utc"])
+            if key == "global_historico":
+                points = points[-90:]
             entry = {"endpoint": route, **receipt, "coletado": data is not None, "validado": bool(points),
                      "observacoes_validadas": len(points), "exportado": bool(points and allowed),
                      "primeiro_utc": points[0]["observado_utc"] if points else None,
