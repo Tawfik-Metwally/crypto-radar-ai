@@ -1,8 +1,6 @@
 import gzip
 import hashlib
 import json
-import os
-import tempfile
 from statistics import fmean
 
 from .analysis import rsi_wilder
@@ -10,6 +8,7 @@ from .divergence import find_divergences
 from .flow import candle_delta
 from .indicators import atr_wilder, ema, macd
 from .market import BITSTAMP, MONTH, utc_text
+from .storage import write_bytes
 from .structure import price_pivots, swing_structure
 
 
@@ -158,16 +157,7 @@ def archive_data(manifest, datasets, settings):
 
 
 def save_archive(data, directory):
-    directory.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     packed = gzip.compress(raw, compresslevel=6, mtime=0)
-    with tempfile.NamedTemporaryFile(dir=directory, prefix=f".{ARCHIVE}.", delete=False) as tmp:
-        path = tmp.name
-    try:
-        with open(path, "wb") as output:
-            output.write(packed)
-        os.replace(path, directory / ARCHIVE)
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
+    write_bytes(directory / ARCHIVE, packed)
     return {"bytes_json": len(raw), "bytes_gzip": len(packed), "sha256_gzip": hashlib.sha256(packed).hexdigest()}

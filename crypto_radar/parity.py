@@ -1,0 +1,74 @@
+"""Compara o arquivo licenciado ao operacional sem exportar a série de origem."""
+
+import gzip
+import json
+from math import isclose
+
+from .market import Candle, timestamp, utc_text
+from .series import ARCHIVE, indicator_series, split_contiguous
+
+
+KEYS = ("rsi14", "macd_linha", "macd_sinal", "macd_histograma", "atr14", "volume_relativo")
+PRICE_FIELDS = ("open", "high", "low", "close", "volume")
+
+
+class ObservedSpot:
+    def __init__(self, source):
+        self.source = source
+        self.observed = {}
+
+    def price_ticks(self):
+        ticks = getattr(self.source, 'price_ticks', None)
+        return ticks() if ticks else {}
+
+    def candles(self, market, period, history, as_of, include_open=True):
+        rows = self.source.candles(market, period, history, as_of, include_open)
+        self.observed[market, period] = rows
+        return rows
+
+
+def same(left, right):
+    return left == right or (left is not None and right is not None and isclose(left, right, rel_tol=1e-9, abs_tol=1e-9))
+
+
+def compare(local, exported, settings):
+    closed = {bar.start: bar for bar in local if bar.closed}
+    exported_closed = [row for row in exported if row["fechado"]]
+    file_rows = [Candle(timestamp(row["inicio_utc"]), timestamp(row["fim_exclusivo_utc"]),
+                        row["abertura"], row["maxima"], row["minima"], row["fechamento"], row["volume_base"], True)
+                 for row in exported_closed]
+    intact = {}
+    if file_rows:
+        tail = list(split_contiguous(file_rows))[-1]
+        rebuilt = indicator_series(tail, settings.janela_volume)
+        intact = {key: same(rebuilt[key][-1], exported_closed[-1][key]) for key in KEYS}
+    intersect = [bar for bar in file_rows if bar.start in closed and bar.end == closed[bar.start].end]
+    counts = {field: sum(not same(getattr(bar, field), getattr(closed[bar.start], field)) for bar in intersect)
+              for field in PRICE_FIELDS}
+    spine = list(split_contiguous(intersect))
+    recent = spine[-1] if spine else []
+    common = next((segment for segment in reversed(spine) if len(segment) >= settings.minimo_rsi), recent)
+    indicated = {}
+    if len(common) >= settings.minimo_rsi:
+        historical = indicator_series(common, settings.janela_volume)
+        operational = indicator_series([closed[bar.start] for bar in common], settings.janela_volume)
+        indicated = {key: {"coincide": same(historical[key][-1], operational[key][-1]),
+                           "delta_absoluto": abs(historical[key][-1] - operational[key][-1])
+                           if historical[key][-1] is not None and operational[key][-1] is not None else None}
+                     for key in KEYS}
+    return {"sobreposicao_ohlcv": len(intersect), "divergencias": counts,
+            "aquecimento_comum": len(common), "candles_contiguos_mais_recentes": len(recent),
+            "fim_paridade_utc": utc_text(common[-1].end) if common else None,
+            "indicadores_no_arquivo_conferem": intact,
+            "estado_indicadores": "COMPARADO" if indicated else "JANELA COMUM INSUFICIENTE", "indicadores": indicated,
+            "ultimo_historico_utc": utc_text(file_rows[-1].end) if file_rows else None,
+            "ultimo_operacional_utc": utc_text(max(bar.end for bar in closed.values())) if closed else None}
+
+
+def check_archive(directory, spot, settings):
+    with gzip.open(directory / ARCHIVE, "rt", encoding="utf-8") as stream:
+        archive = json.load(stream)
+    checks = {market: {period: compare(spot.observed.get((market, period), ()), data["candles"], settings)
+                       for period, data in row["periodos"].items()} for market, row in archive["mercados"].items()}
+    return {"metodologia": "Compara OHLCV no timestamp e recalcula indicadores com o mesmo intervalo contíguo e o mesmo motor.",
+            "mercados": checks}

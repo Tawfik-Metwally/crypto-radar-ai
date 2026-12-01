@@ -1,24 +1,21 @@
-import json
 import logging
-import os
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
-from math import isfinite
 
 from .analysis import classify, closed_tail, market_structure, relative_strength, relative_volume, rsi_wilder
 from .checklist import btc_checklist
 from .divergence import find_divergences
 from .flow import candle_delta, flow_report
-from .formatting import decimal, price_formatter
 from .indicators import atr_wilder, macd
 from .kraken import compare_spot_futures
 from .market import (BENCHMARK, BITSTAMP, BITSTAMP_OHLC, INTRADAY_PERIODS, MARKETS, MONTH,
                      PRIMARY_PERIODS, REPORT_PERIODS, SPOT_KLINES, CandleSource, MarketError, period_boundary, utc_text)
 from .operational import intrabar, operational_context
+from .report_export import LEVEL_FIELDS, markdown, save_report
+from .report_quality import derivative_availability, derivatives_status, has_derivative_value, module_quality
 from .price_volume import price_volume
 from .rotation import analyze_rotation, scenarios
-from .series import MANIFEST, archive_data, months_context, save_archive, series_manifest
+from .series import archive_data, months_context, save_archive, series_manifest
 from .structure import price_pivots, swing_structure
 from .strength import daily_relationship, windows_against
 from .swing import analyze_swing, split_levels
@@ -27,7 +24,6 @@ from .trade_path import confirmed_levels
 LOG = logging.getLogger(__name__)
 RADAR_PERIOD = "1h"
 CONFIRMATION_PERIOD = "4h"
-LEVEL_FIELDS = ("resistencia_usd", "suporte_inferior_usd", "suporte_superior_usd", "invalidacao_usd")
 
 
 def candle_data(candle):
@@ -297,71 +293,6 @@ def build_pulse(client, as_of, settings):
                           "esperados": len(markets) * len(periods)}, "mercados": markets}
 
 
-def module_quality(report):
-    rows = [row for market in report["mercados"].values() for row in market["periodos"].values()]
-    flows = [market["fluxo_cvd"]["janelas"]["4h"] for market in report["mercados"].values() if "fluxo_cvd" in market]
-    count = len(rows)
-    derivatives = report["derivativos"]
-    comparison = report.get("comparacao", {})
-    return {"referencia_utc": report["referencia_utc"], "ohlcv": report["cobertura"],
-            "rsi14": {"disponiveis": sum(row["rsi14"] is not None for row in rows), "esperados": count},
-            "estrutura": {"disponiveis": sum(row["estrutura"] is not None for row in rows), "esperados": count},
-            "divergencia_rsi14": {"pares_avaliados": sum(row["divergencias"]["rsi14"].get("pares_avaliados", 0) for row in rows),
-                                  "periodos_avaliados": sum(row["divergencias"]["rsi14"].get("pares_avaliados", 0) > 0 for row in rows),
-                                  "esperados": count},
-            "cvd_spot_4h": {"disponiveis": sum(row["estado"] == "CONFIRMADO" for row in flows), "esperados": len(flows)},
-            "forca_relativa": {"pares": len(report["rotacao_mercado"]["pares_relativos"]), "fonte": "Binance Spot"},
-            "derivativos": derivative_availability(derivatives),
-            "comparacao": comparison.get("estado", "NÃO VERIFICADO"),
-            "dominancia": report["rotacao_mercado"]["dominancia"]["estado"],
-            "etfs_macro_noticias": report["contexto_institucional"]["estado"],
-            "backtest_de_swing": "NÃO VERIFICADO FORA DA AMOSTRA"}
-
-
-def has_derivative_value(market):
-    funding = market.get("funding", {})
-    oi = market.get("open_interest", {})
-    flow = market.get("fluxo_cvd", {})
-    liquidations = market.get("liquidacoes", {})
-    values = ((funding.get("ultimo_liquidado") or {}).get("taxa"),
-              (funding.get("previsto") or {}).get("taxa"),
-              (funding.get("referencia_mark_price") or {}).get("taxa_referencia"),
-              (oi.get("atual") or {}).get("base"),
-              *(row.get("base_pct") for row in oi.get("variacoes", {}).values()),
-              *(row.get("cvd_base") for row in flow.get("janelas", {}).values()),
-              *(row.get("volume_base") for row in liquidations.get("janelas", {}).values()))
-    return any(type(value) in (int, float) and isfinite(value) for value in values)
-
-
-def derivative_availability(derivatives):
-    markets = derivatives.get("mercados", {})
-    numeric = sum(has_derivative_value(row) for row in markets.values())
-    masked = derivatives.get("modo") == "somente_status"
-    checks = derivatives.get("validacao_por_mercado", {})
-    reachable = bool(numeric or any("fontes" in row for row in markets.values())
-                     or any(row.get("estado") != "FONTE INDISPONÍVEL" for row in checks.values()))
-    if derivatives["estado"] == "FONTE INDISPONÍVEL":
-        access = "INDISPONÍVEL"
-    else:
-        access = "RESPONDEU" if reachable else "NÃO VERIFICADO"
-    retrieved = any("CONFIRMADO" in row.values() for row in checks.values()) if masked else bool(numeric)
-    return {"estado_coleta": derivatives["estado"], "modo": derivatives.get("modo"), "acesso_api": access,
-            "indicadores_validados": derivatives["estado"] == "CONFIRMADO" if reachable else None,
-            "valores_recuperados": retrieved,
-            "armazenamento_operacional": "SOMENTE COBERTURA" if masked else "CONFORME CONFIGURAÇÃO E TERMOS DA FONTE",
-            "escopo_publicacao": "SOMENTE COBERTURA" if masked else "PROVENIÊNCIA DO PROVEDOR",
-            "analise_numerica": "DISPONÍVEL POR MERCADO" if numeric else "INDISPONÍVEL",
-            "mercados_com_metricas_publicadas": numeric,
-            "entrega": {"coletado": retrieved, "validado": derivatives["estado"] == "CONFIRMADO" if reachable else None,
-                        "valores_no_relatorio": bool(numeric), "armazenado_remotamente": None if numeric else False,
-                        "acessivel_ia": None if numeric else False,
-                        "evidencia_acesso": "A descoberta e a leitura pelo consumidor ocorrem depois da coleta."},
-            "capacidades_fonte": ({"funding": True, "open_interest": True, "cvd_de_agressao": True, "historico": True,
-                                    "ohlcv": derivatives.get("rede") != "Kraken Futures",
-                                    "liquidacoes": derivatives.get("rede") == "Kraken Futures"}
-                                   if derivatives.get("rede") in ("Kraken Futures", "Binance USDⓈ-M Futures") else None)}
-
-
 def consolidate(report):
     """Destaca a evidência técnica e indica onde encontrar o contexto independente."""
     rows = report["mercados"][BITSTAMP]["periodos"]
@@ -398,252 +329,3 @@ def consolidate(report):
                 if comparison.get("estado") == "CONFIRMADO" else "DADOS INSUFICIENTES",
                 "mudanca_de_classificacao": changed if comparison.get("estado") == "CONFIRMADO" else None,
                 "evento_estrutural_1h_novo": new_structure if comparison.get("estado") == "CONFIRMADO" else None}}
-
-
-def derivatives_status(derivatives):
-    """Descreve validação pública sem incluir valores de mercado do provedor."""
-    markets = {}
-    for symbol, entry in derivatives.get("mercados", {}).items():
-        if "fontes" not in entry:
-            markets[symbol] = {"mercado": entry.get("mercado", symbol), "estado": entry["estado"]}
-            continue
-        markets[symbol] = {name: entry[name]["estado"] for name in ("funding", "open_interest", "fluxo_cvd", "liquidacoes")
-                           if name in entry}
-    return {"estado": derivatives["estado"], "rede": derivatives.get("rede"),
-            "referencia_utc": derivatives.get("referencia_utc"), "modo": "somente_status",
-            "validacao_por_mercado": markets,
-            "explicacao": "O relatório público apresenta o resultado da coleta, sem os valores de mercado dos derivativos."}
-
-
-def swing_prices(item):
-    levels = item["niveis"]
-    out = [levels["referencia"], (levels["stop_operacional"] or {}).get("preco"),
-           (levels["invalidacao_estrutural"] or {}).get("preco"), (levels["barreira_tecnica"] or {}).get("preco")]
-    out.extend(target["preco"] for target in levels["alvos_matematicos"])
-    out.extend(value for area in levels["entradas"].values() if area for value in (area["de"], area["ate"]))
-    path = levels.get("caminho_alvos") or {}
-    target = path.get("objetivo_configurado", {}).get("alvo_tecnico") or {}
-    out.append(target.get("preco"))
-    out.extend(row["preco"] for row in path.get("resistencias_agrupadas", ())[:3])
-    for scenario in levels.get("cenarios_entrada", {}).values():
-        out.extend((scenario.get(key) or {}).get("preco") for key in ("stop_operacional", "invalidacao_estrutural"))
-    return out
-
-
-def swing_markdown(report):
-    swing = report["swing_trade"]
-    ranking = swing["ranking"]
-    candidate = ranking["melhor_candidato"]
-    price_text = {asset: price_formatter(swing_prices(item), report["mercados"][item["mercado_tecnico"]].get("tick_preco"))
-                  for asset, item in swing["ativos"].items()}
-    intro = (f"{candidate} atende aos critérios técnicos deste ciclo." if candidate else
-             f"Nenhum ativo atende ao conjunto de critérios para buscar {swing['objetivo_pct']:g}% nesta coleta.")
-    lines = ["## Swing spot · dias a semanas", "", intro, "",
-             "| Ativo | Regime macro | Leitura do setup | Referência 1h | Stop técnico | Invalidação | Espaço técnico | Score |",
-             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"]
-    for item in ranking["qualidade_setup"]:
-        current = swing["ativos"][item["ativo"]]
-        fmt = price_text[item["ativo"]]
-        levels = current["niveis"]
-        stop = (levels["stop_operacional"] or {}).get("preco")
-        invalidation = (levels["invalidacao_estrutural"] or {}).get("preco")
-        lines.append(f"| {item['ativo']} | {current['regime_macro']} | {current['estado']} | "
-                     f"{fmt(levels['referencia'])} | {fmt(stop)} | {fmt(invalidation)} | "
-                     f"{decimal(levels['espaco_ate_barreira_pct'])}% | {decimal(item['score'])} |")
-    lines.append("")
-    for label, key in (("Potencial até o alvo técnico", "potencial_tecnico"),
-                       ("Entrada ajustada ao risco", "entrada_ajustada_ao_risco"), ("Força relativa de 7 e 30 dias", "forca_relativa")):
-        ordered = [row["ativo"] for row in ranking[key] if row["valor"] is not None]
-        lines.append(f"- **{label}** · {' → '.join(ordered) or 'dados insuficientes'}.")
-    for name, item in swing["ativos"].items():
-        fmt = price_text[name]
-        levels = item["niveis"]
-        lines.extend(["", f"### {name} · {item['mercado_tecnico']}", "", item["gatilho_mudanca"]])
-        operational = item.get("mapa_operacional", {})
-        if operational:
-            lines.append(f"- **Estrutura** · 4h {operational['estado_tecnico_4h'] or '—'} e diário "
-                         f"{operational['estado_tecnico_diario'] or '—'}. Cenário em foco {operational['cenario_em_foco'] or '—'}.")
-        if levels["lacuna"]:
-            lines.append(levels["lacuna"])
-        entries = [f"{label} {fmt(area['de'])}–{fmt(area['ate'])} ({area['gatilho']})"
-                   for label, area in levels["entradas"].items() if area is not None]
-        if entries:
-            lines.extend(["", "- **Entradas condicionais** · " + " | ".join(entries)])
-        if levels["alvos_matematicos"]:
-            targets = ", ".join(f"{target['pct']}% em {fmt(target['preco'])}" for target in levels["alvos_matematicos"])
-            lines.append(f"- **Alvos matemáticos** · {targets}.")
-        if levels["barreira_tecnica"]:
-            barrier = levels["barreira_tecnica"]
-            lines.append(f"- **Primeira barreira de swing** · {fmt(barrier['preco'])} em {barrier['periodo']}.")
-        if levels.get("caminho_alvos"):
-            path = levels["caminho_alvos"]
-            goal = path["objetivo_configurado"]
-            target = goal["alvo_tecnico"]
-            label = f"Alvo técnico {fmt(target['preco'])} em {target['periodo']}." if target else "Alvo técnico indisponível."
-            obstacles = ", ".join(f"{fmt(row['preco'])} ({row['relevancia'].lower()})" for row in path["resistencias_agrupadas"][:3])
-            lines.append(f"- **Caminho até {goal['objetivo_pct']:g}%** · {goal['estado']}. {label} "
-                         f"Obstáculos até o objetivo {goal['obstaculos_ate_objetivo']}. Primeiras faixas {obstacles or '—'}.")
-        for key, scenario in levels.get("cenarios_entrada", {}).items():
-            points = scenario.get("pontos")
-            if not points:
-                continue
-            risks = " / ".join(decimal(points[p]["risco_pct"]) for p in ("inferior", "medio", "superior"))
-            stop = fmt((scenario.get("stop_operacional") or {}).get("preco"))
-            invalidation = fmt((scenario.get("invalidacao_estrutural") or {}).get("preco"))
-            goal = next((row for row in points["medio"]["alvos"] if row["objetivo_pct"] == swing["objetivo_pct"]), {})
-            lines.append(f"- **Cenário {key}** · stop {stop}, invalidação {invalidation}, "
-                         f"risco líquido na zona {risks}% e R/R técnico no ponto médio {decimal(goal.get('rr_tecnico'))}.")
-        for check in item["evidencias"]:
-            lines.append(f"- **{check['criterio']} · {check['estado']}**. {check['explicacao']}")
-        position = item.get("posicao_informada")
-        if position:
-            lines.append(f"- **Posição informada** · {position['estado_manutencao']}. Retorno no fechamento "
-                         f"{decimal(position['retorno_nao_realizado_pct'])}%.")
-    rotation = report["rotacao_mercado"]
-    dominance = rotation["dominancia"]
-    lines.extend(["", "## Rotação no universo monitorado", "", rotation["regime_precos_7d"] + ".",
-                  dominance["motivo"], "",
-                  "Pontuações descritivas. O detalhamento dos componentes, da cobertura e dos pares relativos está no JSON.", ""])
-    if dominance.get("dados"):
-        row = dominance["dados"]
-        scope = dominance.get("escopo", "Mercado global")
-        lines.extend([f"**Dominância · {dominance['estado']}** · BTC {decimal(row['btc_pct'])}%, ETH {decimal(row['eth_pct'])}%, "
-                      f"USDT {decimal(row['usdt_pct'])}% e stablecoins {decimal(row['stablecoins_pct'])}%.",
-                      f"{scope}. Observação {dominance['observado_em_utc']}. "
-                      f"Fonte [{dominance['fonte']}]({dominance['link_fonte']}).", ""])
-    return lines
-
-
-def markdown(report):
-    radar, coverage = report["radar_btc"], report["cobertura"]
-    levels = radar["niveis"]
-    lines = ["# Crypto Radar AI", "", f"Referência UTC **{report['referencia_utc']}**",
-             f"Cobertura de candles fechados **{coverage['atualizados']}/{coverage['esperados']}**", "",
-             f"## {radar['estado']}", "", radar["motivo"], "",
-             f"Período base **{radar['periodo_base']}** e confirmação altista **{radar['periodo_confirmacao']}**.", ""]
-    lines.extend([f"Níveis do BTC na Bitstamp em USD · modo {levels['modo']} · {levels['estado']}.", ""])
-    if levels["estado"] == "CONFIRMADO":
-        fmt = price_formatter([levels[k] for k in LEVEL_FIELDS], report["mercados"][BITSTAMP].get("tick_preco"))
-        lines.extend([f"Resistência {fmt(levels['resistencia_usd'])}, "
-                      f"suporte {fmt(levels['suporte_inferior_usd'])}–{fmt(levels['suporte_superior_usd'])} "
-                      f"e invalidação {fmt(levels['invalidacao_usd'])}.", ""])
-    comparison = report.get("comparacao")
-    if comparison:
-        message = comparison.get("explicacao") or (
-            f"Referência anterior **{comparison['referencia_anterior_utc']}**, "
-            f"{comparison['candles_repetidos']} fechamentos repetidos, "
-            f"{len(comparison['mudancas'])} atualizados e {len(comparison['eventos'])} mudanças de eventos."
-        )
-        lines.extend(["## Comparação com a coleta anterior", "", message, ""])
-        swing_comparison = comparison.get("swing_trade", {})
-        if swing_comparison.get("estado") == "CONFIRMADO":
-            lines.extend([f"Swing spot comparado com **{swing_comparison['referencia_anterior_utc']}**. "
-                          f"{len(swing_comparison['mudancas'])} mudanças de setup ou regime.", ""])
-    if "swing_trade" in report:
-        lines.extend(swing_markdown(report))
-    if "series_historicas" in report:
-        manifest = report["series_historicas"]
-        lines.extend(["## Séries para análise", "", f"**{manifest['estado']}**. "
-                      f"{manifest['arquivo'] or manifest['motivo']} Consulte `{MANIFEST}` para ver a cobertura.", "",
-                      "## Preço e reteste", ""])
-        for market, item in report["mercados"].items():
-            current = item["operacional"]
-            fmt = price_formatter([current["preco_recente"], current["fechamento_1h"]], item.get("tick_preco"))
-            lines.append(f"- **{market}** · preço preliminar {fmt(current['preco_recente'])} · "
-                         f"fechamento 1h {fmt(current['fechamento_1h'])} · {current['avaliacao_preco']['estado']} · "
-                         f"reteste {current['reteste_fechado']['estado']}.")
-        lines.append("")
-    lines.extend(["## Checklist técnico", ""])
-    for item in report["checklist"]:
-        lines.append(f"- **{item['periodo']} · {item['condicao'].replace('_', ' ')} · {item['estado']}**. "
-                     f"Observado {decimal(item['valor'])}. Critério {item['criterio']['operador']} "
-                     f"{decimal(item['criterio']['valor'])}. {item['explicacao']}")
-    lines.append("")
-    ranking = report["ranking_altcoins"]
-    if ranking["ativos"]:
-        lines.extend(["## Força das altcoins em 24h contra BTC Spot", ""])
-        for asset in ranking["ativos"]:
-            lines.append(f"- **{asset['mercado']}**. Variação relativa {decimal(asset['variacao_relativa_pct'])}% e "
-                         f"retorno absoluto {decimal(asset['retorno_absoluto_pct'])}% até {asset['fim_utc']}.")
-        lines.append("")
-    futures = report["derivativos"]
-    provider = f" · {futures['rede']}" if futures.get("rede") else ""
-    lines.extend([f"## Derivativos{provider}", "", f"**{futures['estado']}**. {futures.get('explicacao', '')}", ""])
-    for symbol, metrics in futures.get("validacao_por_mercado", {}).items():
-        labels = ", ".join(f"{name.replace('_', ' ')} {state}" for name, state in metrics.items() if name != "mercado")
-        lines.append(f"- **{symbol}**. {labels}.")
-    for symbol, entry in futures.get("mercados", {}).items():
-        if "funding" in entry:
-            funding_rate = (entry["funding"]["ultimo_liquidado"] or {}).get("taxa")
-            open_interest = entry["open_interest"]["variacoes"]["1h"]
-            futures_cvd = entry["fluxo_cvd"]["janelas"]["1h"]
-            lines.append(f"- **{symbol}**. Funding {entry['funding']['estado']}, "
-                         f"taxa liquidada {decimal(funding_rate * 100 if funding_rate is not None else None, 4)}%. "
-                         f"OI 1h {open_interest['estado']} com variação em base {decimal(open_interest.get('base_pct'))}%. "
-                         f"CVD 1h {futures_cvd['estado']} em {decimal(futures_cvd.get('cvd_base'))} {entry['fluxo_cvd']['unidade_base']}.")
-            if "janelas" in entry.get("liquidacoes", {}):
-                liquidation = entry["liquidacoes"]["janelas"]["1h"]
-                lines.append(f"  - Liquidações 1h {liquidation['estado']} em {decimal(liquidation['volume_base'])} "
-                             f"{entry['liquidacoes']['unidade_base']}.")
-        else:
-            lines.append(f"- **{symbol}**. {entry['estado']}. {entry['explicacao']}")
-    lines.append("")
-    for market, data in report["mercados"].items():
-        visible_prices = [candle["fechamento"] for row in data["periodos"].values()
-                          for key in ("ultimo_fechado", "em_formacao") if (candle := row[key])]
-        fmt = price_formatter(visible_prices, data.get("tick_preco"))
-        lines.extend([f"## {data['exchange']} · {data['par']}", "",
-                      "| Período | Abertura → fim UTC do fechado | Fechamento | RSI14 | Volume relativo | Δ vs. BTC | Em formação (UTC) |",
-                      "|---|---|---:|---:|---:|---:|---|"])
-        notes = []
-        for period, row in data["periodos"].items():
-            candle, opened = row["ultimo_fechado"], row["em_formacao"]
-            strength = row.get("forca_vs_btc")
-            span = f"{candle['inicio_utc']} → {candle['fim_exclusivo_utc']}" if candle else "—"
-            close = fmt(candle["fechamento"]) if candle else "—"
-            live = f"{opened['inicio_utc']} · {fmt(opened['fechamento'])}" if opened else "—"
-            change = f"{decimal(strength['variacao_pct'])}%" if strength else "—"
-            lines.append(f"| {period} | {span} | {close} | {decimal(row['rsi14'])} | "
-                         f"{decimal(row['volume_relativo'])} | {change} | {live} |")
-            for field, reason in row["ausencias"].items():
-                notes.append(f"- **{period} · {field.replace('_', ' ')}**. {reason}")
-            if market == BITSTAMP and row["estrutura"]:
-                structure = row["estrutura"]
-                trend = structure["estrutura_pivos"]["tendencia"]
-                triangle = structure["triangulo"]
-                description = structure["situacao"]
-                if triangle:
-                    description += (f". Linhas em USD: {decimal(triangle['linha_inferior'])} / "
-                                    f"{decimal(triangle['linha_superior'])}. Fechamento {triangle['fechamento']}")
-                notes.append(f"- **{period} · estrutura**. Tendência por pivôs {trend}. {description}.")
-                for name, divergence in row["divergencias"].items():
-                    notes.append(f"- **{period} · divergência {name}**. {divergence['estado']}.")
-            for pattern in row["preco_volume"]["eventos"]:
-                notes.append(f"- **{period} · {pattern['tipo']} · {pattern['estado']}**. "
-                             f"Candle fechado em {pattern['observado_em_utc']}.")
-        spot = data.get("fluxo_cvd")
-        if spot:
-            window = spot["janelas"]["1h"]
-            notes.append(f"- **CVD spot 1h · {window['estado']}**. "
-                         f"{decimal(window.get('cvd_base'))} {spot['unidade_base']} até {window.get('fim_utc', '—')}.")
-        lines.extend(["", *notes, ""])
-    return "\n".join(lines)
-
-
-def save_report(report, directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    outputs = {"radar.json": json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-               "radar.md": markdown(report)}
-    if "series_historicas" in report:
-        outputs[MANIFEST] = json.dumps(report["series_historicas"], ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    for name, content in outputs.items():
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=directory,
-                                         prefix=f".{name}.", delete=False) as output:
-            temp_path = output.name
-            try:
-                output.write(content)
-                output.close()
-                os.replace(temp_path, directory / name)
-            finally:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)

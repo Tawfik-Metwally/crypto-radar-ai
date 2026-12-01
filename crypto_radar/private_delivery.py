@@ -1,0 +1,102 @@
+"""Compõe a entrega privada. Autorização, credenciais e caminhos ficam no acionador."""
+
+import logging
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+
+from .coinalyze_aggregate import collect as collect_coinalyze
+from .dominance_basket import dominance
+from .flow_comparison import spot_futures_comparison
+from .historical_archive import collect_archive
+from .history import record_report
+from .kraken import SYMBOLS, collect_kraken
+from .market import BITSTAMP, floor_period, utc_text
+from .parity import ObservedSpot, check_archive
+from .providers.context import collect_context
+from .report import build_report, consolidate
+from .report_export import save_report
+from .report_quality import has_derivative_value, module_quality
+from .storage import write_json
+
+
+LOG = logging.getLogger(__name__)
+
+
+def optional_result(future, failed):
+    try:
+        return future.result()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        LOG.warning("%s (%s)", failed.get("motivo", "Fonte indisponível"), type(exc).__name__)
+        return failed
+
+
+def timeline(report, kraken, shares, paper, as_of):
+    hour = report["mercados"][BITSTAMP]["periodos"]["1h"]["ultimo_fechado"] or {}
+    return {"spot_1h_esperado_utc": utc_text(floor_period(as_of, 3600)),
+            "bitstamp_1h_fim_utc": hour.get("fim_exclusivo_utc"),
+            "kraken_4h_fim_utc": {symbol: row.get("fluxo_cvd", {}).get("janelas", {}).get("4h", {}).get("fim_utc")
+                                  for symbol, row in kraken["mercados"].items()},
+            "coinalyze_15m_esperado_utc": utc_text(floor_period(as_of, 900)),
+            "dominancia_dia_utc": shares.get("observado_em_utc"), "carteira_1m_fim_utc": paper.get("referencia_utc")}
+
+
+def record_comparison(path, report):
+    try:
+        return record_report(path, report, retention_days=7)
+    except (OSError, sqlite3.Error, ValueError):
+        return {"estado": "FONTE INDISPONÍVEL", "explicacao": "Falha ao gravar a comparação."}
+
+
+def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, revisions=None):
+    spot = ObservedSpot(source)
+    directory.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        kraken_job = pool.submit(collect_kraken, as_of)
+        dominance_job = pool.submit(dominance, as_of)
+        archive_job = pool.submit(collect_archive, directory, as_of, settings)
+        coinalyze_job = pool.submit(collect_coinalyze, as_of, coinalyze_key)
+        paper_job = pool.submit(portfolio, as_of)
+        context_job = pool.submit(collect_context, as_of)
+        kraken = kraken_job.result()
+        covered = [symbol for symbol in SYMBOLS.values() if has_derivative_value(kraken["mercados"].get(symbol, {}))]
+        kraken.update(versao=1, modo="numerico_privado", mercados_com_valores=covered,
+                      escopo="Perpétuos lineares da Kraken Futures.")
+        report = build_report(spot, as_of, settings, derivatives=kraken, public=True)
+        shares = dominance_job.result()
+        manifest = archive_job.result()
+        coinalyze = optional_result(coinalyze_job, {"fonte": "Coinalyze", "estado": "FONTE INDISPONÍVEL", "ativos": {},
+            "escopo": "Indicadores agregados sem cobertura nesta execução.", "referencia_utc": utc_text(as_of)})
+        paper = optional_result(paper_job, {"estado_dados": "FONTE INDISPONÍVEL",
+            "motivo": "Estado da carteira não pôde ser validado."})
+        context = context_job.result()
+
+    report["rotacao_mercado"]["dominancia"] = shares
+    report["versoes_metodologia"]["dominancia"] = shares["metodologia"]
+    report["series_historicas"] = manifest
+    report["revisoes"] = revisions or {}
+    try:
+        report["paridade_spot"] = check_archive(directory, spot, settings)
+    except (OSError, ValueError, KeyError):
+        report["paridade_spot"] = {"estado": "FONTE INDISPONÍVEL", "motivo": "Falha ao comparar as séries."}
+    report["derivativos_agregados"] = {key: coinalyze[key] for key in ("fonte", "estado", "escopo", "referencia_utc")}
+    report["derivativos_agregados"]["arquivo"] = "coinalyze.json"
+    report["derivativos_agregados"]["comparacao_cvd_spot_futures_1h"] = spot_futures_comparison(spot.observed, coinalyze)
+    report["carteira_simulada"] = paper
+    report["contexto_institucional"] = context
+    report["sincronizacao_fontes"] = timeline(report, kraken, shares, paper, as_of)
+    report["comparacao"] = record_comparison(directory / "historico.sqlite3", report)
+    report["qualidade"] = module_quality(report)
+    report["sintese"] = consolidate(report)
+    save_report(report, directory)
+    write_json(directory / "kraken.json", kraken, indent=None)
+    write_json(directory / "coinalyze.json", coinalyze, indent=None)
+    write_json(directory / "carteira.json", paper)
+
+    technical = report["cobertura_modulos"]["tecnico_principal"]
+    history_ok = all(row["periodos"][period]["fechados"] for row in manifest["mercados"].values()
+                     for period in ("1h", "1d"))
+    dominance_ok = shares["estado"] == "CALCULADO" and shares["amostras"] >= 90
+    coverage = {"spot": technical["atualizados"], "spot_esperado": technical["esperados"], "kraken": len(covered),
+                "dominancia_dias": shares["amostras"], "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"]}
+    return coverage, int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
+                         or not dominance_ok or not history_ok)

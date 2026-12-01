@@ -263,14 +263,18 @@ class MarketData:
         self.daily_cache = (history, now, include_open, days)
         return days
 
-    def bitstamp_range(self, seconds, start, end, as_of, include_open):
+    def bitstamp_range(self, seconds, start, end, as_of, include_open, *, market_symbol="btcusd"):
+        if market_symbol not in ("btcusd", "ethusd", "fetusd"):
+            raise ValueError("Mercado Bitstamp sem suporte nesta coleta.")
+        endpoint = BITSTAMP_OHLC if market_symbol == "btcusd" else f"https://www.bitstamp.net/api/v2/ohlc/{market_symbol}/"
+        pair = f"{market_symbol[:-3].upper()}/USD"
         for batch_start in range(start, end + 1, 1000 * seconds):
             batch_end = min(end, batch_start + 999 * seconds)
-            payload = self.request(BITSTAMP_OHLC, {
+            payload = self.request(endpoint, {
                 "step": seconds, "limit": (batch_end - batch_start) // seconds + 1,
                 "start": batch_start, "end": batch_end, "exclude_current_candle": str(not include_open).lower(),
             })
-            if payload["data"]["pair"] != "BTC/USD":
+            if payload["data"]["pair"] != pair:
                 raise ValueError("Par inesperado na resposta da Bitstamp")
             for row in payload["data"]["ohlc"]:
                 opened = int(row["timestamp"])

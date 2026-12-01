@@ -9,11 +9,11 @@ from .market import BITSTAMP, timestamp, utc_text
 MINUTE = 60
 
 
-def validate_decision(decision):
-    if (decision["mercado"] != BITSTAMP or decision["lado"] != "COMPRA_SPOT"
+def validate_decision(decision, markets=(BITSTAMP,)):
+    if (decision["mercado"] not in markets or decision["lado"] != "COMPRA_SPOT"
             or not isinstance(decision["id"], str) or not decision["id"].strip()
             or not isinstance(decision["justificativa"], str) or not decision["justificativa"].strip()):
-        raise ValueError("Informe uma decisão spot BTC/USD Bitstamp identificada e justificada.")
+        raise ValueError("Informe uma decisão spot em mercado USD habilitado, com ID e justificativa.")
     fields = ("entrada_usd", "alocado_usd", "taxa_pct", "stop_usd", "alvo_inicial_usd", "alvo_estendido_usd")
     if any(type(decision[key]) not in (int, float) or not isfinite(decision[key]) for key in fields):
         raise ValueError("Parâmetros financeiros devem ser números finitos.")
@@ -24,6 +24,16 @@ def validate_decision(decision):
     if entry <= 0 or entry % MINUTE:
         raise ValueError("A entrada declarada precisa estar alinhada ao minuto UTC.")
     return entry
+
+
+def exit_fill(decision, candle):
+    stop, target = decision["stop_usd"], decision["alvo_inicial_usd"]
+    stopped, reached = candle.low <= stop, candle.high >= target
+    if not stopped and not reached:
+        return None
+    return {"motivo": "STOP" if stopped else "ALVO INICIAL", "preco_usd": min(stop, candle.open) if stopped else target,
+            "inicio_candle_utc": utc_text(candle.start), "confirmado_em_utc": utc_text(candle.end),
+            "ambiguidade_intrabar": stopped and reached}
 
 
 def start_book(capital, decision):
@@ -61,19 +71,15 @@ def simulate(book, candles, as_of):
             break
         close = candle.close
         quantity = book["quantidade_btc"]
-        if quantity:
-            stop, target = decision["stop_usd"], decision["alvo_inicial_usd"]
-            if candle.low <= stop or candle.high >= target:
-                stopped = candle.low <= stop
-                price = min(stop, candle.open) if stopped else target
-                gross, fee = price * quantity, price * quantity * rate
-                book["caixa_usd"] += gross - fee
-                book["taxas_usd"] += fee
-                book["realizado_usd"] = book["caixa_usd"] - book["capital_inicial_usd"]
-                book["quantidade_btc"] = 0.0
-                book["saida"] = {"motivo": "STOP" if stopped else "ALVO INICIAL", "preco_usd": price,
-                                 "inicio_candle_utc": utc_text(candle.start), "confirmado_em_utc": utc_text(candle.end),
-                                 "ambiguidade_intrabar": candle.low <= stop and candle.high >= target}
+        fill = exit_fill(decision, candle) if quantity else None
+        if fill:
+            gross = fill["preco_usd"] * quantity
+            fee = gross * rate
+            book["caixa_usd"] += gross - fee
+            book["taxas_usd"] += fee
+            book["realizado_usd"] = book["caixa_usd"] - book["capital_inicial_usd"]
+            book["quantidade_btc"] = 0.0
+            book["saida"] = fill
         equity = book["caixa_usd"] + book["quantidade_btc"] * close
         peak = max(book["pico_patrimonio_usd"], equity)
         book["pico_patrimonio_usd"] = peak

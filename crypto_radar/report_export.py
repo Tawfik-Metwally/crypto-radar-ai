@@ -1,0 +1,232 @@
+"""Renderização e persistência atômica dos relatórios."""
+
+from .formatting import decimal, price_formatter
+from .market import BITSTAMP
+from .series import MANIFEST
+from .storage import write_bytes, write_json
+
+
+LEVEL_FIELDS = ("resistencia_usd", "suporte_inferior_usd", "suporte_superior_usd", "invalidacao_usd")
+
+
+def swing_prices(item):
+    levels = item["niveis"]
+    out = [levels["referencia"], (levels["stop_operacional"] or {}).get("preco"),
+           (levels["invalidacao_estrutural"] or {}).get("preco"), (levels["barreira_tecnica"] or {}).get("preco")]
+    out.extend(target["preco"] for target in levels["alvos_matematicos"])
+    out.extend(value for area in levels["entradas"].values() if area for value in (area["de"], area["ate"]))
+    path = levels.get("caminho_alvos") or {}
+    target = path.get("objetivo_configurado", {}).get("alvo_tecnico") or {}
+    out.append(target.get("preco"))
+    out.extend(row["preco"] for row in path.get("resistencias_agrupadas", ())[:3])
+    for scenario in levels.get("cenarios_entrada", {}).values():
+        out.extend((scenario.get(key) or {}).get("preco") for key in ("stop_operacional", "invalidacao_estrutural"))
+    return out
+
+
+def swing_markdown(report):
+    swing = report["swing_trade"]
+    ranking = swing["ranking"]
+    candidate = ranking["melhor_candidato"]
+    price_text = {asset: price_formatter(swing_prices(item), report["mercados"][item["mercado_tecnico"]].get("tick_preco"))
+                  for asset, item in swing["ativos"].items()}
+    intro = (f"{candidate} atende aos critérios técnicos deste ciclo." if candidate else
+             f"Nenhum ativo atende ao conjunto de critérios para buscar {swing['objetivo_pct']:g}% nesta coleta.")
+    lines = ["## Swing spot · dias a semanas", "", intro, "",
+             "| Ativo | Regime macro | Leitura do setup | Referência 1h | Stop técnico | Invalidação | Espaço técnico | Score |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+    for item in ranking["qualidade_setup"]:
+        current = swing["ativos"][item["ativo"]]
+        fmt = price_text[item["ativo"]]
+        levels = current["niveis"]
+        stop = (levels["stop_operacional"] or {}).get("preco")
+        invalidation = (levels["invalidacao_estrutural"] or {}).get("preco")
+        lines.append(f"| {item['ativo']} | {current['regime_macro']} | {current['estado']} | "
+                     f"{fmt(levels['referencia'])} | {fmt(stop)} | {fmt(invalidation)} | "
+                     f"{decimal(levels['espaco_ate_barreira_pct'])}% | {decimal(item['score'])} |")
+    lines.append("")
+    for label, key in (("Potencial até o alvo técnico", "potencial_tecnico"),
+                       ("Entrada ajustada ao risco", "entrada_ajustada_ao_risco"), ("Força relativa de 7 e 30 dias", "forca_relativa")):
+        ordered = [row["ativo"] for row in ranking[key] if row["valor"] is not None]
+        lines.append(f"- **{label}** · {' → '.join(ordered) or 'dados insuficientes'}.")
+    for name, item in swing["ativos"].items():
+        fmt = price_text[name]
+        levels = item["niveis"]
+        lines.extend(["", f"### {name} · {item['mercado_tecnico']}", "", item["gatilho_mudanca"]])
+        operational = item.get("mapa_operacional", {})
+        if operational:
+            lines.append(f"- **Estrutura** · 4h {operational['estado_tecnico_4h'] or '—'} e diário "
+                         f"{operational['estado_tecnico_diario'] or '—'}. Cenário em foco {operational['cenario_em_foco'] or '—'}.")
+        if levels["lacuna"]:
+            lines.append(levels["lacuna"])
+        entries = [f"{label} {fmt(area['de'])}–{fmt(area['ate'])} ({area['gatilho']})"
+                   for label, area in levels["entradas"].items() if area is not None]
+        if entries:
+            lines.extend(["", "- **Entradas condicionais** · " + " | ".join(entries)])
+        if levels["alvos_matematicos"]:
+            targets = ", ".join(f"{target['pct']}% em {fmt(target['preco'])}" for target in levels["alvos_matematicos"])
+            lines.append(f"- **Alvos matemáticos** · {targets}.")
+        if levels["barreira_tecnica"]:
+            barrier = levels["barreira_tecnica"]
+            lines.append(f"- **Primeira barreira de swing** · {fmt(barrier['preco'])} em {barrier['periodo']}.")
+        if levels.get("caminho_alvos"):
+            path = levels["caminho_alvos"]
+            goal = path["objetivo_configurado"]
+            target = goal["alvo_tecnico"]
+            label = f"Alvo técnico {fmt(target['preco'])} em {target['periodo']}." if target else "Alvo técnico indisponível."
+            obstacles = ", ".join(f"{fmt(row['preco'])} ({row['relevancia'].lower()})" for row in path["resistencias_agrupadas"][:3])
+            lines.append(f"- **Caminho até {goal['objetivo_pct']:g}%** · {goal['estado']}. {label} "
+                         f"Obstáculos até o objetivo {goal['obstaculos_ate_objetivo']}. Primeiras faixas {obstacles or '—'}.")
+        for key, scenario in levels.get("cenarios_entrada", {}).items():
+            points = scenario.get("pontos")
+            if not points:
+                continue
+            risks = " / ".join(decimal(points[p]["risco_pct"]) for p in ("inferior", "medio", "superior"))
+            stop = fmt((scenario.get("stop_operacional") or {}).get("preco"))
+            invalidation = fmt((scenario.get("invalidacao_estrutural") or {}).get("preco"))
+            goal = next((row for row in points["medio"]["alvos"] if row["objetivo_pct"] == swing["objetivo_pct"]), {})
+            lines.append(f"- **Cenário {key}** · stop {stop}, invalidação {invalidation}, "
+                         f"risco líquido na zona {risks}% e R/R técnico no ponto médio {decimal(goal.get('rr_tecnico'))}.")
+        for check in item["evidencias"]:
+            lines.append(f"- **{check['criterio']} · {check['estado']}**. {check['explicacao']}")
+        position = item.get("posicao_informada")
+        if position:
+            lines.append(f"- **Posição informada** · {position['estado_manutencao']}. Retorno no fechamento "
+                         f"{decimal(position['retorno_nao_realizado_pct'])}%.")
+    rotation = report["rotacao_mercado"]
+    dominance = rotation["dominancia"]
+    lines.extend(["", "## Rotação no universo monitorado", "", rotation["regime_precos_7d"] + ".",
+                  dominance["motivo"], "",
+                  "Pontuações descritivas. O detalhamento dos componentes, da cobertura e dos pares relativos está no JSON.", ""])
+    if dominance.get("dados"):
+        row = dominance["dados"]
+        scope = dominance.get("escopo", "Mercado global")
+        lines.extend([f"**Dominância · {dominance['estado']}** · BTC {decimal(row['btc_pct'])}%, ETH {decimal(row['eth_pct'])}%, "
+                      f"USDT {decimal(row['usdt_pct'])}% e stablecoins {decimal(row['stablecoins_pct'])}%.",
+                      f"{scope}. Observação {dominance['observado_em_utc']}. "
+                      f"Fonte [{dominance['fonte']}]({dominance['link_fonte']}).", ""])
+    return lines
+
+
+def markdown(report):
+    radar, coverage = report["radar_btc"], report["cobertura"]
+    levels = radar["niveis"]
+    lines = ["# Crypto Radar AI", "", f"Referência UTC **{report['referencia_utc']}**",
+             f"Cobertura de candles fechados **{coverage['atualizados']}/{coverage['esperados']}**", "",
+             f"## {radar['estado']}", "", radar["motivo"], "",
+             f"Período base **{radar['periodo_base']}** e confirmação altista **{radar['periodo_confirmacao']}**.", ""]
+    lines.extend([f"Níveis do BTC na Bitstamp em USD · modo {levels['modo']} · {levels['estado']}.", ""])
+    if levels["estado"] == "CONFIRMADO":
+        fmt = price_formatter([levels[k] for k in LEVEL_FIELDS], report["mercados"][BITSTAMP].get("tick_preco"))
+        lines.extend([f"Resistência {fmt(levels['resistencia_usd'])}, "
+                      f"suporte {fmt(levels['suporte_inferior_usd'])}–{fmt(levels['suporte_superior_usd'])} "
+                      f"e invalidação {fmt(levels['invalidacao_usd'])}.", ""])
+    comparison = report.get("comparacao")
+    if comparison:
+        message = comparison.get("explicacao") or (
+            f"Referência anterior **{comparison['referencia_anterior_utc']}**, "
+            f"{comparison['candles_repetidos']} fechamentos repetidos, "
+            f"{len(comparison['mudancas'])} atualizados e {len(comparison['eventos'])} mudanças de eventos."
+        )
+        lines.extend(["## Comparação com a coleta anterior", "", message, ""])
+        swing_comparison = comparison.get("swing_trade", {})
+        if swing_comparison.get("estado") == "CONFIRMADO":
+            lines.extend([f"Swing spot comparado com **{swing_comparison['referencia_anterior_utc']}**. "
+                          f"{len(swing_comparison['mudancas'])} mudanças de setup ou regime.", ""])
+    if "swing_trade" in report:
+        lines.extend(swing_markdown(report))
+    if "series_historicas" in report:
+        manifest = report["series_historicas"]
+        lines.extend(["## Séries para análise", "", f"**{manifest['estado']}**. "
+                      f"{manifest['arquivo'] or manifest['motivo']} Consulte `{MANIFEST}` para ver a cobertura.", "",
+                      "## Preço e reteste", ""])
+        for market, item in report["mercados"].items():
+            current = item["operacional"]
+            fmt = price_formatter([current["preco_recente"], current["fechamento_1h"]], item.get("tick_preco"))
+            lines.append(f"- **{market}** · preço preliminar {fmt(current['preco_recente'])} · "
+                         f"fechamento 1h {fmt(current['fechamento_1h'])} · {current['avaliacao_preco']['estado']} · "
+                         f"reteste {current['reteste_fechado']['estado']}.")
+        lines.append("")
+    lines.extend(["## Checklist técnico", ""])
+    for item in report["checklist"]:
+        lines.append(f"- **{item['periodo']} · {item['condicao'].replace('_', ' ')} · {item['estado']}**. "
+                     f"Observado {decimal(item['valor'])}. Critério {item['criterio']['operador']} "
+                     f"{decimal(item['criterio']['valor'])}. {item['explicacao']}")
+    lines.append("")
+    ranking = report["ranking_altcoins"]
+    if ranking["ativos"]:
+        lines.extend(["## Força das altcoins em 24h contra BTC Spot", ""])
+        for asset in ranking["ativos"]:
+            lines.append(f"- **{asset['mercado']}**. Variação relativa {decimal(asset['variacao_relativa_pct'])}% e "
+                         f"retorno absoluto {decimal(asset['retorno_absoluto_pct'])}% até {asset['fim_utc']}.")
+        lines.append("")
+    futures = report["derivativos"]
+    provider = f" · {futures['rede']}" if futures.get("rede") else ""
+    lines.extend([f"## Derivativos{provider}", "", f"**{futures['estado']}**. {futures.get('explicacao', '')}", ""])
+    for symbol, metrics in futures.get("validacao_por_mercado", {}).items():
+        labels = ", ".join(f"{name.replace('_', ' ')} {state}" for name, state in metrics.items() if name != "mercado")
+        lines.append(f"- **{symbol}**. {labels}.")
+    for symbol, entry in futures.get("mercados", {}).items():
+        if "funding" in entry:
+            funding_rate = (entry["funding"]["ultimo_liquidado"] or {}).get("taxa")
+            open_interest = entry["open_interest"]["variacoes"]["1h"]
+            futures_cvd = entry["fluxo_cvd"]["janelas"]["1h"]
+            lines.append(f"- **{symbol}**. Funding {entry['funding']['estado']}, "
+                         f"taxa liquidada {decimal(funding_rate * 100 if funding_rate is not None else None, 4)}%. "
+                         f"OI 1h {open_interest['estado']} com variação em base {decimal(open_interest.get('base_pct'))}%. "
+                         f"CVD 1h {futures_cvd['estado']} em {decimal(futures_cvd.get('cvd_base'))} {entry['fluxo_cvd']['unidade_base']}.")
+            if "janelas" in entry.get("liquidacoes", {}):
+                liquidation = entry["liquidacoes"]["janelas"]["1h"]
+                lines.append(f"  - Liquidações 1h {liquidation['estado']} em {decimal(liquidation['volume_base'])} "
+                             f"{entry['liquidacoes']['unidade_base']}.")
+        else:
+            lines.append(f"- **{symbol}**. {entry['estado']}. {entry['explicacao']}")
+    lines.append("")
+    for market, data in report["mercados"].items():
+        visible_prices = [candle["fechamento"] for row in data["periodos"].values()
+                          for key in ("ultimo_fechado", "em_formacao") if (candle := row[key])]
+        fmt = price_formatter(visible_prices, data.get("tick_preco"))
+        lines.extend([f"## {data['exchange']} · {data['par']}", "",
+                      "| Período | Abertura → fim UTC do fechado | Fechamento | RSI14 | Volume relativo | Δ vs. BTC | Em formação (UTC) |",
+                      "|---|---|---:|---:|---:|---:|---|"])
+        notes = []
+        for period, row in data["periodos"].items():
+            candle, opened = row["ultimo_fechado"], row["em_formacao"]
+            strength = row.get("forca_vs_btc")
+            span = f"{candle['inicio_utc']} → {candle['fim_exclusivo_utc']}" if candle else "—"
+            close = fmt(candle["fechamento"]) if candle else "—"
+            live = f"{opened['inicio_utc']} · {fmt(opened['fechamento'])}" if opened else "—"
+            change = f"{decimal(strength['variacao_pct'])}%" if strength else "—"
+            lines.append(f"| {period} | {span} | {close} | {decimal(row['rsi14'])} | "
+                         f"{decimal(row['volume_relativo'])} | {change} | {live} |")
+            for field, reason in row["ausencias"].items():
+                notes.append(f"- **{period} · {field.replace('_', ' ')}**. {reason}")
+            if market == BITSTAMP and row["estrutura"]:
+                structure = row["estrutura"]
+                trend = structure["estrutura_pivos"]["tendencia"]
+                triangle = structure["triangulo"]
+                description = structure["situacao"]
+                if triangle:
+                    description += (f". Linhas em USD: {decimal(triangle['linha_inferior'])} / "
+                                    f"{decimal(triangle['linha_superior'])}. Fechamento {triangle['fechamento']}")
+                notes.append(f"- **{period} · estrutura**. Tendência por pivôs {trend}. {description}.")
+                for name, divergence in row["divergencias"].items():
+                    notes.append(f"- **{period} · divergência {name}**. {divergence['estado']}.")
+            for pattern in row["preco_volume"]["eventos"]:
+                notes.append(f"- **{period} · {pattern['tipo']} · {pattern['estado']}**. "
+                             f"Candle fechado em {pattern['observado_em_utc']}.")
+        spot = data.get("fluxo_cvd")
+        if spot:
+            window = spot["janelas"]["1h"]
+            notes.append(f"- **CVD spot 1h · {window['estado']}**. "
+                         f"{decimal(window.get('cvd_base'))} {spot['unidade_base']} até {window.get('fim_utc', '—')}.")
+        lines.extend(["", *notes, ""])
+    return "\n".join(lines)
+
+
+def save_report(report, directory):
+    rendered = markdown(report)
+    write_json(directory / "radar.json", report)
+    write_bytes(directory / "radar.md", rendered.encode("utf-8"))
+    if "series_historicas" in report:
+        write_json(directory / MANIFEST, report["series_historicas"])
