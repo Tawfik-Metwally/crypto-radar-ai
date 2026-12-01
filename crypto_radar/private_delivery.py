@@ -3,15 +3,19 @@
 import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 
+from .coinalyze import Client
 from .coinalyze_aggregate import collect as collect_coinalyze
 from .dominance_basket import dominance
 from .flow_comparison import spot_futures_comparison
-from .historical_archive import collect_archive
+from .historical_archive import research_archive, save_private_archive
 from .history import record_report
 from .kraken import SYMBOLS, collect_kraken
 from .market import BITSTAMP, floor_period, utc_text
+from .operational_archive import consolidate as consolidate_history, selection_plan
 from .parity import ObservedSpot, check_archive
+from .providers import coinalyze_spot, coinmarketcap
 from .providers.context import collect_context
 from .report import build_report, consolidate
 from .report_export import save_report
@@ -26,7 +30,8 @@ def optional_result(future, failed):
     try:
         return future.result()
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        LOG.warning("%s (%s)", failed.get("motivo", "Fonte indisponível"), type(exc).__name__)
+        reason = failed.get("motivo") if isinstance(failed, dict) else None
+        LOG.warning("%s (%s)", reason or "Fonte indisponível", type(exc).__name__)
         return failed
 
 
@@ -47,41 +52,55 @@ def record_comparison(path, report):
         return {"estado": "FONTE INDISPONÍVEL", "explicacao": "Falha ao gravar a comparação."}
 
 
-def availability(spot, manifest, kraken, coinalyze, context):
+def availability(spot, manifest, kraken, coinalyze, context, cmc):
     return {"leitura_chat_destino": "Requer abrir o artefato desta execução com acesso à conta privada.",
             "spot_operacional": {"arquivo": "radar.json", "validado": dict(spot)},
             "ohlcv_licenciado": {"arquivo": "market_data.json.gz", "estado": manifest["estado"],
                                  "sha256_gzip": manifest.get("sha256_gzip"), "ausencias": manifest["lacunas"]},
+            "ohlcv_operacional_exportado": manifest["historico_operacional"]["exportados"],
+            "coinmarketcap": {"autorizacao": cmc["autorizacao"], "estado": cmc["estado"],
+                              "series_exportadas": sum(row["exportado"] for row in cmc["series"].values())},
             "kraken": {"arquivo": "kraken.json", "contratos_com_valores": kraken["mercados_com_valores"]},
             "coinalyze": {"arquivo": "coinalyze.json", "estado": coinalyze["estado"],
                           "cobertura_por_contrato": "qualidade_por_contrato"},
             "contexto": {key: value["estado"] for key, value in context.items() if isinstance(value, dict)}}
 
 
-def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, revisions=None):
+def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
+                   permissions=(), revisions=None):
     spot = ObservedSpot(source)
+    shared = Client(coinalyze_key) if coinalyze_key else None
+    probe_deadline = monotonic() + 238
     directory.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         kraken_job = pool.submit(collect_kraken, as_of)
         dominance_job = pool.submit(dominance, as_of)
-        archive_job = pool.submit(collect_archive, directory, as_of, settings)
-        coinalyze_job = pool.submit(collect_coinalyze, as_of, coinalyze_key)
+        archive_job = pool.submit(research_archive, as_of, settings)
+        coinalyze_job = pool.submit(collect_coinalyze, as_of, coinalyze_key, client=shared)
         paper_job = pool.submit(portfolio, as_of)
         context_job = pool.submit(collect_context, as_of)
+        cmc_job = pool.submit(coinmarketcap.collect, as_of, cmc_key, "coinmarketcap" in permissions)
         kraken = kraken_job.result()
         covered = [symbol for symbol in SYMBOLS.values() if has_derivative_value(kraken["mercados"].get(symbol, {}))]
         kraken.update(versao=1, modo="numerico_privado", mercados_com_valores=covered,
                       escopo="Perpétuos lineares da Kraken Futures.")
         report = build_report(spot, as_of, settings, derivatives=kraken, public=True)
         shares = dominance_job.result()
-        manifest = archive_job.result()
         coinalyze = optional_result(coinalyze_job, {"fonte": "Coinalyze", "estado": "FONTE INDISPONÍVEL", "ativos": {},
             "escopo": "Indicadores agregados sem cobertura nesta execução.", "referencia_utc": utc_text(as_of)})
+        native, wanted = selection_plan(spot.observed, as_of, permissions)
+        history_job = pool.submit(coinalyze_spot.collect, shared, as_of, wanted, probe_deadline)
         paper = optional_result(paper_job, {"estado_dados": "FONTE INDISPONÍVEL",
             "motivo": "Estado da carteira não pôde ser validado."})
         context = context_job.result()
+        cmc = optional_result(cmc_job, {"fonte": "CoinMarketCap", "autorizacao": "PENDENTE", "series": {},
+                                       "estado": "FONTE INDISPONÍVEL", "motivo": "Não foi possível validar a resposta."})
+        history, catalog, receipts = optional_result(history_job, ({}, {}, []))
+        operating = consolidate_history(native, history, catalog, receipts, as_of, settings, permissions)
+        manifest = save_private_archive(directory, archive_job.result(), operating, settings)
 
     report["rotacao_mercado"]["dominancia"] = shares
+    report["rotacao_mercado"]["mercado_global_coinmarketcap"] = cmc
     report["versoes_metodologia"]["dominancia"] = shares["metodologia"]
     report["series_historicas"] = manifest
     report["revisoes"] = revisions or {}
@@ -95,7 +114,7 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     report["carteira_simulada"] = paper
     report["contexto_institucional"] = context
     technical = report["cobertura_modulos"]["tecnico_principal"]
-    report["entrega_operacional"] = availability(technical, manifest, kraken, coinalyze, context)
+    report["entrega_operacional"] = availability(technical, manifest, kraken, coinalyze, context, cmc)
     report["sincronizacao_fontes"] = timeline(report, kraken, shares, paper, as_of)
     report["comparacao"] = record_comparison(directory / "historico.sqlite3", report)
     report["qualidade"] = module_quality(report)
@@ -110,6 +129,7 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     sample_days = shares.get("amostras", 0)
     dominance_ok = shares["estado"] == "CALCULADO" and sample_days >= 90
     coverage = {"spot": technical["atualizados"], "spot_esperado": technical["esperados"], "kraken": len(covered),
-                "dominancia_dias": sample_days, "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"]}
+                "dominancia_dias": sample_days, "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"],
+                "historico_operacional_exportados": operating[0]["exportados"], "coinmarketcap": cmc["estado"]}
     return coverage, int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
                          or not dominance_ok or not history_ok)

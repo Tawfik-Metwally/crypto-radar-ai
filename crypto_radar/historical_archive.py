@@ -38,7 +38,7 @@ def gap_metrics(candles, period, as_of):
             "atraso_fechamento_segundos": period_boundary(as_of, period) - candles[-1].end if candles else None}
 
 
-def collect_archive(directory, as_of, settings):
+def research_archive(as_of, settings):
     inputs = [(market, period, f"{CDD_CSV}{prefix}_{suffix}.csv", symbol, base, quote)
               for market, (prefix, symbol, base, quote) in CDD_MARKETS.items()
               for period, suffix in (("1h", "1h"), ("1d", "d"))]
@@ -55,7 +55,7 @@ def collect_archive(directory, as_of, settings):
                 "estado": "EXPORTAÇÃO PRIVADA", "janela_volume": settings.janela_volume,
                 "metodologia": "Candles fechados da CryptoDataDownload em UTC. Agregações usam intervalos completos.",
                 "lacunas": {"BINANCE:PENDLEUSDT": "CSV licenciado indisponível no catálogo verificado.",
-                            "5m/15m/30m": "Sem CSV validado nesta entrega. Consulte o relatório para leitura intrabar."}}
+                        "5m/15m/30m": "Sem CSV validado no histórico de pesquisa. Consulte o histórico operacional."}}
     datasets = {market: {} for market in CDD_MARKETS}
     with ThreadPoolExecutor(max_workers=4) as pool:
         for market, period, url, bars, publication, error in pool.map(fetch, inputs):
@@ -76,5 +76,16 @@ def collect_archive(directory, as_of, settings):
                     **publication,
                     "motivo": error or ("Sem candles completos." if not selected else None)}
                 datasets[market][name] = (selected, error)
-    manifest.update(save_archive(archive_data(manifest, datasets, settings), directory))
+    return manifest, datasets
+
+
+def save_private_archive(directory, research, operational, settings):
+    manifest, datasets = research
+    status, markets, operational_datasets = operational
+    manifest["finalidade"] = "HISTÓRICO DE PESQUISA LICENCIADO"
+    manifest["historico_operacional"] = status
+    content = archive_data(manifest, datasets, settings)
+    content["operacional"] = archive_data({"mercados": markets, "finalidade": status["finalidade"]},
+                                          operational_datasets, settings)
+    manifest.update(save_archive(content, directory))
     return manifest

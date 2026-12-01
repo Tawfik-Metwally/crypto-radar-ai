@@ -1,0 +1,1 @@
+coinmarketcap-sdk==6.0.0

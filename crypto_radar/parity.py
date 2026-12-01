@@ -32,7 +32,6 @@ def same(left, right):
 
 
 def compare(local, exported, settings):
-    closed = {bar.start: bar for bar in local if bar.closed}
     exported_closed = [row for row in exported if row["fechado"]]
     file_rows = [Candle(timestamp(row["inicio_utc"]), timestamp(row["fim_exclusivo_utc"]),
                         row["abertura"], row["maxima"], row["minima"], row["fechamento"], row["volume_base"], True)
@@ -42,6 +41,11 @@ def compare(local, exported, settings):
         tail = list(split_contiguous(file_rows))[-1]
         rebuilt = indicator_series(tail, settings.janela_volume)
         intact = {key: same(rebuilt[key][-1], exported_closed[-1][key]) for key in KEYS}
+    return {**compare_candles(local, file_rows, settings), "indicadores_no_arquivo_conferem": intact}
+
+
+def compare_candles(local, file_rows, settings):
+    closed = {bar.start: bar for bar in local if bar.closed}
     intersect = [bar for bar in file_rows if bar.start in closed and bar.end == closed[bar.start].end]
     counts = {field: sum(not same(getattr(bar, field), getattr(closed[bar.start], field)) for bar in intersect)
               for field in PRICE_FIELDS}
@@ -59,7 +63,6 @@ def compare(local, exported, settings):
     return {"sobreposicao_ohlcv": len(intersect), "divergencias": counts,
             "aquecimento_comum": len(common), "candles_contiguos_mais_recentes": len(recent),
             "fim_paridade_utc": utc_text(common[-1].end) if common else None,
-            "indicadores_no_arquivo_conferem": intact,
             "estado_indicadores": "COMPARADO" if indicated else "JANELA COMUM INSUFICIENTE", "indicadores": indicated,
             "ultimo_historico_utc": utc_text(file_rows[-1].end) if file_rows else None,
             "ultimo_operacional_utc": utc_text(max(bar.end for bar in closed.values())) if closed else None}

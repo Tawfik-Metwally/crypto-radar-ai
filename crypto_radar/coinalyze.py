@@ -34,34 +34,48 @@ class Client:
         self.slots = deque()
         self.cooldown = 0.0
         self.stop_status = None
+        self.exchanges = None
 
-    def reserve(self, cost):
+    def reserve(self, cost, deadline=None):
         # Um símbolo equivale a uma consulta. Os 4 slots restantes são margem para jitter.
+        if deadline is not None and monotonic() >= deadline:
+            return False
         while self.slots and len(self.slots) + cost > 36:
             delay = self.slots[0] + 60.1 - monotonic()
+            if deadline is not None and monotonic() + max(delay, 0) >= deadline:
+                return False
             if delay > 0:
                 sleep(delay)
             while self.slots and monotonic() - self.slots[0] >= 60:
                 self.slots.popleft()
         self.slots.extend([monotonic()] * cost)
+        return True
 
-    def __call__(self, endpoint, query):
+    def __call__(self, endpoint, query, *, deadline=None):
+        if endpoint == "exchanges" and self.exchanges is not None:
+            return {"endpoint": endpoint, "http": 200, "custo_em_simbolos": 0, "cache_execucao": True}, self.exchanges
         cost = len(query["symbols"].split(",")) if "symbols" in query else 1
         if self.stop_status is not None:
             return {"endpoint": endpoint, "http": None, "custo_em_simbolos": 0,
                     "interrompido_apos_http": self.stop_status, "latencia_ms": None, "retry_after_s": None}, None
         remaining = self.cooldown - monotonic()
+        if deadline is not None and monotonic() + max(remaining, 0) >= deadline:
+            return {"endpoint": endpoint, "http": None, "custo_em_simbolos": 0, "motivo": "ORÇAMENTO DE TEMPO"}, None
         if remaining > 0:
             sleep(remaining)
-        self.reserve(cost)
+        if not self.reserve(cost, deadline):
+            return {"endpoint": endpoint, "http": None, "custo_em_simbolos": 0, "motivo": "ORÇAMENTO DE TEMPO"}, None
         start = monotonic()
         address = f"{BASE}/{endpoint}" + ("?" + urlencode(query) if query else "")
         req = Request(address, headers={"api_key": self.secret, "Accept": "application/json"})
         code, payload, retry_after = None, None, None
         try:
-            with self.opener.open(req, timeout=12) as response:
+            timeout = 12 if deadline is None else max(0.1, min(12, deadline - start))
+            with self.opener.open(req, timeout=timeout) as response:
                 code = response.status
                 payload = json.load(response)
+                if endpoint == "exchanges" and isinstance(payload, list):
+                    self.exchanges = payload
         except HTTPError as error:
             code = error.code
             retry = error.headers.get("Retry-After", "") if error.headers else ""

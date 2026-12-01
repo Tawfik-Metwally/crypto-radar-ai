@@ -1,0 +1,101 @@
+import gzip
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+from crypto_radar.analysis import Settings
+from crypto_radar.coinalyze import Client
+from crypto_radar.historical_archive import save_private_archive
+from crypto_radar.market import BITSTAMP, Candle, timestamp
+from crypto_radar.operational_archive import consolidate, selection_plan
+from crypto_radar.providers import coinalyze_spot, coinmarketcap
+
+
+MARKET = "BINANCE:PENDLEUSDT"
+SPOT = {"symbol": "id.catalogado", "exchange": "code-from-api", "base_asset": "PENDLE",
+        "quote_asset": "USDT", "has_buy_sell_data": True}
+EXCHANGES = [{"code": "code-from-api", "name": "Binance"}]
+STOP = timestamp("2026-12-01T18:00:00Z")
+
+
+class SpotHistoryTests(unittest.TestCase):
+    def fixture(self, future=True):
+        raw = [{"t": at, "o": 100 + i / 100, "h": 110, "l": 90, "c": 101, "v": 23,
+                "bv": 10, "tx": 20, "btx": 6} for i, at in enumerate(range(STOP - 250 * 300, STOP, 300))]
+        payload = raw + [{**raw[-1], "t": STOP}] if future else raw
+
+        def client(endpoint, query, *, deadline):
+            if endpoint == "ohlcv-history":
+                self.assertEqual(query["symbols"], "id.catalogado")
+                self.assertEqual(query["interval"], "5min")
+                self.assertEqual(query["to"], STOP - 1)
+            response = {"spot-markets": [SPOT], "exchanges": EXCHANGES,
+                        "ohlcv-history": [{"symbol": SPOT["symbol"], "history": payload}]}
+            return {"http": 200, "custo_em_simbolos": 1}, response[endpoint]
+
+        native = [Candle(row["t"], row["t"]+300, row["o"], row["h"], row["l"], row["c"], row["v"], True,
+                         taker_buy_base=10, trades=20) for row in raw]
+        datasets, names, receipts = coinalyze_spot.collect(client, STOP, {(MARKET, "5m")}, monotonic()+5)
+        return native, datasets, names, receipts
+
+    def test_resolves_unique_catalog_market_and_ignores_future_candles(self):
+        native, datasets, keys, _ = self.fixture()
+        candles, _ = datasets[MARKET, "5m"]
+        self.assertEqual(len(native), len(candles))
+        self.assertEqual(candles[-1].end, STOP)
+        self.assertEqual((candles[-1].taker_buy_base, candles[-1].trades, candles[-1].taker_buy_trades), (10, 20, 6))
+        self.assertEqual(keys[MARKET]["symbol"], "id.catalogado")
+        self.assertNotIn(BITSTAMP, keys)
+        self.assertNotIn(MARKET, coinalyze_spot.spot_catalog([SPOT, {**SPOT, "symbol": "outro"}], EXCHANGES))
+
+    def test_archive_requires_specific_authorization_and_exports_only_closed_validated_series(self):
+        native, dataset, names, receipts = self.fixture()
+        config = Settings()
+        for flags, exported in (((), False), (("coinalyze_spot",), True)):
+            with self.subTest(flags=flags), TemporaryDirectory() as temp:
+                path = Path(temp)
+                mapped, wanted = selection_plan({(MARKET, "5m"): native}, STOP, flags)
+                self.assertIn((MARKET, "5m"), wanted)
+                ops = consolidate(mapped, dataset, names, receipts, STOP, config, flags)
+                state = ops[0]["mercados"][MARKET]["periodos"]["5m"]
+                self.assertEqual(state["coinalyze"]["estado_validacao"], "VALIDADO")
+                self.assertEqual(state["exportado"], exported)
+                save_private_archive(path, ({"mercados": {}}, {}), ops, config)
+                with gzip.open(path / "market_data.json.gz", "rt", encoding="utf-8") as stream:
+                    data = json.load(stream)
+                self.assertEqual(MARKET in data["operacional"]["mercados"], exported)
+                if exported:
+                    candles = data["operacional"]["mercados"][MARKET]["periodos"]["5m"]["candles"]
+                    self.assertEqual(candles[-1]["transacoes_compra_agressora"], 6)
+                else:
+                    self.assertNotIn("delta_absoluto", str(data))
+        _, wanted = selection_plan({(MARKET, "5m"): native}, STOP, ("binance_spot",))
+        self.assertNotIn((MARKET, "5m"), wanted)
+
+    def test_quota_expires_without_reservation(self):
+        client = Client("fixture")
+        client.slots.extend([monotonic()] * 36)
+        receipt, _ = client("ohlcv-history", {"symbols": "a,b"}, deadline=monotonic() + 0.1)
+        self.assertEqual(receipt["custo_em_simbolos"], 0)
+        self.assertEqual(len(client.slots), 36)
+
+
+class CoinMarketCapTests(unittest.TestCase):
+    def test_requires_matching_timestamp_for_stablecoin_percentage(self):
+        data = {"btc_dominance": 55, "eth_dominance": 15, "last_updated": "2026-12-01T10:00:00.123Z",
+                "quote": {"USD": {"total_market_cap": 1000, "altcoin_market_cap": 450,
+                                  "last_updated": "2026-12-01T10:00:01Z", "total_volume_24h": 51}},
+                "stablecoin_market_cap": 50}
+        point = coinmarketcap.normalize("global_atual", data, STOP)[0]
+        self.assertEqual(point["btc_pct"], 55)
+        self.assertEqual(point["altcoins_pct"], 45)
+        self.assertIsNone(point["stablecoins_pct"])
+        self.assertEqual(point["capitalizacao_stablecoins_observada_utc"], "2026-12-01T10:00:00.123Z")
+        self.assertEqual(coinmarketcap.normalize("global_atual", data, STOP - 36000), [])
+
+    def test_fear_greed_historic_supports_unix_string(self):
+        data = [{"timestamp": str(STOP - 60), "value": 52}, {"timestamp": str(STOP+1), "value": 53}]
+        result = coinmarketcap.normalize("fear_greed_historico", data, STOP)
+        self.assertEqual([row["indice"] for row in result], [52])

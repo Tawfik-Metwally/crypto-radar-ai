@@ -159,19 +159,19 @@ def describe_asset(rows, catalog, now):
             "por_exchange": exchange_details(rows, current_oi, total)}
 
 
-def collect(as_of, secret):
+def collect(as_of, secret, *, client=None):
     base = {"fonte": "Coinalyze", "documentacao": DOCS, "referencia_utc": utc_text(as_of),
             "atribuicao": "Dados fornecidos pela Coinalyze", "referencia_normalizacao_funding": CALIBRATION,
             "metodologia_funding": "Estimativa em % por 8h para contratos com intervalo confirmado ou calibrado. Histórico usa a interseção dos fechamentos diários de funding e OI.",
             "escopo": "Um perpétuo por exchange e ativo. Kraken é fornecida separadamente. Lacunas de liquidação não viram zeros."}
-    if not secret:
+    if not secret and client is None:
         return {**base, "estado": "CHAVE AUSENTE", "ativos": {}}
     contracts = []
 
     def receive(contract, quality, series, payloads, stop):
         contracts.append((contract["ativo"], store_contract(contract, quality, series, payloads, stop)))
 
-    proof = verify(Client(secret), as_of, 3, numeric_contract=receive)
+    proof = verify(client or Client(secret), as_of, 3, numeric_contract=receive)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for (_, row), interval in zip(contracts, pool.map(partial(funding_interval, as_of=as_of), [row for _, row in contracts])):
             row["intervalo_funding"] = interval

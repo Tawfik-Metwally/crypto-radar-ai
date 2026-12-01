@@ -78,6 +78,8 @@ class Candle:
     volume_quote: Optional[float] = None
     taker_buy_base: Optional[float] = None
     taker_buy_quote: Optional[float] = None
+    trades: Optional[int] = None
+    taker_buy_trades: Optional[int] = None
 
     def __post_init__(self):
         prices = (self.open, self.high, self.low, self.close)
@@ -254,7 +256,9 @@ class MarketData:
                     amounts = (quote, bought, bought_quote)
             except (ValueError, TypeError, OverflowError):
                 pass  # Uma lacuna de fluxo não invalida o OHLCV spot.
-        return Candle(start_ms // 1000, end, *map(float, row[1:6]), end <= as_of, *amounts)
+        count = row[8] if len(row) > 8 and type(row[8]) is int and row[8] >= 0 else None
+        quote, bought, bought_quote = amounts if amounts else (None, None, None)
+        return Candle(start_ms // 1000, end, *map(float, row[1:6]), end <= as_of, quote, bought, bought_quote, count)
 
     def bitstamp_daily(self, history, now, include_open):
         start = floor_period(now, PERIODS["1w"]) - history * PERIODS["1w"]

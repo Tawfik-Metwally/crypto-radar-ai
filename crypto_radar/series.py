@@ -107,6 +107,8 @@ def series_data(candles, market, period, settings):
                          "fechamento": bar.close, "volume_base": bar.volume, "volume_cotacao": bar.volume_quote,
                          "volume_compra_agressora_base": bar.taker_buy_base,
                          "volume_compra_agressora_cotacao": bar.taker_buy_quote, "fluxo": delta,
+                         **({"transacoes": bar.trades} if bar.trades is not None else {}),
+                         **({"transacoes_compra_agressora": bar.taker_buy_trades} if bar.taker_buy_trades is not None else {}),
                          "cvd_base": cumulative, "ancora_cvd_utc": anchor,
                          **{name: values[i] for name, values in indicators.items()}})
         closed = [bar for bar in segment if bar.closed]

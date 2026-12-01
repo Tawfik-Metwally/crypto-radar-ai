@@ -1,6 +1,7 @@
 """Fontes de contexto com data da observação, cadência e atribuição."""
 
 import csv
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -115,16 +116,19 @@ def press_references(as_of):
 def news(as_of):
     links = []
     try:
-        payload = get_json(GDELT, {"query": "(bitcoin OR ethereum)", "mode": "artlist", "timespan": "48h",
-                                  "maxrecords": 8, "format": "json"})
+        payload = json.loads(get_text(GDELT, {"query": "(bitcoin OR ethereum)", "mode": "artlist", "timespan": "48h",
+                                                   "maxrecords": 8, "format": "json"}))
         for row in payload.get("articles", ()):
             seen = datetime.strptime(row["seendate"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
             url = urlsplit(row["url"])
             if url.scheme in ("https", "http") and url.hostname and not url.username and seen <= as_of:
                 links.append({"url": url.geturl(), "dominio": url.hostname, "indexado_utc": utc_text(seen)})
     except (MarketError, OSError, ValueError, KeyError, TypeError):
-        result = press_references(as_of)
-        return {**result, "busca_gdelt": "FONTE INDISPONÍVEL"}
+        try:
+            return {**press_references(as_of), "busca_gdelt": "FONTE INDISPONÍVEL"}
+        except (OSError, ValueError, TypeError, ElementTree.ParseError):
+            return {"estado": "FONTE INDISPONÍVEL", "busca_gdelt": "FONTE INDISPONÍVEL",
+                    "comunicados_fed": "FONTE INDISPONÍVEL", "links": []}
     return {"estado": "DISPONÍVEL" if links else "DADOS INSUFICIENTES", "fonte": "GDELT DOC 2.0",
             "escopo": "Links de descoberta com horário de indexação", "links": links}
 
