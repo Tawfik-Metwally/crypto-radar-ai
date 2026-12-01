@@ -62,7 +62,7 @@ jobs:
       - name: Medir cobertura sem gravar os valores da fonte
         env:
           COINALYZE_API_KEY: ${{ secrets.COINALYZE_API_KEY }}
-        run: python -I experiments/open_source/coinalyze_probe.py --saida relatorios/coinalyze-cobertura.json
+        run: python -m crypto_radar.coinalyze --saida relatorios/coinalyze-cobertura.json
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

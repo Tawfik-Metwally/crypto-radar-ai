@@ -216,7 +216,7 @@ def by_symbol(data):
     return {key: item for key, item in seen.items() if key not in duplicate}
 
 
-def verify(client, now, count):
+def verify(client, now, count, *, numeric_contract=None):
     result = {"versao": 1, "fonte": DOCS, "referencia_utc_epoch": now, "estado": "INCONCLUSIVO",
               "modo": "SOMENTE METADADOS", "contratos": {}, "catalogo": {}, "requisicoes": []}
 
@@ -232,6 +232,10 @@ def verify(client, now, count):
     if not isinstance(exchanges, list):
         return result
     result["catalogo"], selected = catalog(markets, exchanges, count)
+    if not selected:
+        return result
+    if numeric_contract is not None:
+        selected = [row for row in selected if row["exchange"].lower() != "kraken"]
     if not selected:
         return result
     symbols = ",".join(row["id"] for row in selected)
@@ -252,6 +256,10 @@ def verify(client, now, count):
         "liquidacoes": ("liquidation-history", intraday),
         "long_short": ("long-short-ratio-history", intraday),
         "ohlcv": ("ohlcv-history", intraday)}
+    if numeric_contract is not None:
+        queries["liquidacoes"] = ("liquidation-history", {**intraday, "convert_to_usd": "true"})
+        for probe_only in ("oi_atual", "oi_15m", "funding_previsto_historico"):
+            del queries[probe_only]
     payloads = {}
     for key, (endpoint, params) in queries.items():
         payloads[key] = (by_symbol(fetch(endpoint, **params)), int(time()))
@@ -260,6 +268,8 @@ def verify(client, now, count):
         unit = contract["unidade_oi_liq_vol"]
         measurements = {}
         for name in ("funding_atual", "funding_previsto", "oi_atual", "oi_atual_usd"):
+            if name not in payloads:
+                continue
             data, observed = payloads[name]
             funding = name.startswith("funding")
             measurements[name] = current(data.get(key, {}), observed,
@@ -268,13 +278,16 @@ def verify(client, now, count):
         specs = {
             "oi_15m": (lambda row: unit in UNITS and candle_values(row, nonnegative), unit),
             "oi_usd_15m": (lambda row: candle_values(row, nonnegative), "USD"),
-            "liquidacoes": (lambda row: unit in UNITS and all(nonnegative(row.get(k)) for k in ("l", "s")), unit),
+            "liquidacoes": (lambda row: unit in UNITS and all(nonnegative(row.get(k)) for k in ("l", "s")),
+                            "USD" if numeric_contract else unit),
             "long_short": (ratio_fields, "razão e %"),
             "ohlcv": (lambda row: candle_values(row, lambda v: finite(v) and v > 0) and nonnegative(row.get("v")), unit),
             "funding_historico": (lambda row: candle_values(row, finite), "taxa nativa, escala histórica pendente"),
             "funding_previsto_historico": (lambda row: candle_values(row, finite), "taxa nativa, escala histórica pendente")}
         accepted = {}
         for name, (predicate, dimension) in specs.items():
+            if name not in payloads:
+                continue
             historical_funding = name.startswith("funding")
             lower, upper, step = (daily["from"], today, DAY) if historical_funding else (start, stop, STEP)
             raw = payloads[name][0].get(key, {}).get("history")
@@ -282,10 +295,12 @@ def verify(client, now, count):
                 [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else [],
                 lower, upper, step, predicate, dimension)
         for series in ("oi_15m", "oi_usd_15m"):
+            if series not in accepted:
+                continue
             measurements[series]["variacoes"] = {label: variations(accepted[series], stop, hours,
                                                                      measurements[series]["unidade"])
                                                     for label, hours in (("1h", 1), ("4h", 4), ("24h", 24), ("7d", 168))}
-        synced = accepted["oi_15m"].keys() & accepted["oi_usd_15m"].keys()
+        synced = accepted.get("oi_15m", {}).keys() & accepted["oi_usd_15m"].keys()
         comparable = sorted(synced & accepted["ohlcv"].keys())[-4:]
         checks = []
         if unit == "BASE_ASSET" and contract["cotacao"] in ("USD", "USDT", "USDC"):
@@ -304,6 +319,8 @@ def verify(client, now, count):
             any("bv" in row for row in accepted["ohlcv"].values()),
             contract["agressor_anunciado"] and bool(accepted["ohlcv"]) and
             all(aggression(row) for row in accepted["ohlcv"].values()), unidade=unit)
+        if numeric_contract is not None:
+            numeric_contract(contract, measurements, accepted, payloads, stop)
         result["contratos"][key] = {**contract, "metricas": measurements}
     tested = {row["ativo"] for row in result["contratos"].values()
               if any(measurement.get("validado") for measurement in row["metricas"].values())}

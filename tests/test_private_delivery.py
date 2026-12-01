@@ -4,7 +4,7 @@ from pathlib import Path
 
 from crypto_radar.delivery import ARCHIVE, check, generate
 from crypto_radar.report import derivative_availability
-from experiments.open_source.coinalyze_probe import STEP, aggression, catalog, cvd, history, variations
+from crypto_radar.coinalyze import STEP, aggression, catalog, cvd, history, variations
 
 
 class DeliveryTests(unittest.TestCase):
