@@ -1,5 +1,13 @@
 # Validação
 
+## Swing spot 2.2
+
+As coletas manuais de **21h00min39s** e **21h02min08s** em São Paulo em 30/11/2026 entregaram **40/40 séries**. Os dois `radar.json` e o artefato 2.1 passaram pelo mesmo schema. O Markdown 2.2 distinguiu preços próximos de FET e apresentou risco por zona. O primeiro ciclo recuperou a comparação técnica do SQLite sem atribuir a mudança de metodologia ao mercado. O segundo recuperou a comparação de swing 2.2 com **40 fechamentos repetidos** e nenhum candidato operacional. [Primeira coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46541544599) · [Segunda coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46541745617).
+
+O reprocessamento da coleta de 20h32 usou somente candles fechados e encontrou os mesmos quatro preços de referência. A FET tinha primeira resistência a 1,05%, mas na 2.2 aparecem três faixas antes de 10% e alvo técnico no topo de `0,1544`. O estado de avaliação agressiva nesse recorte decorre das regras da nova versão. O relatório real de 21h02 não apontou candidato. [Coleta 2.1 usada como referência](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46537490006).
+
+A validação local gerou valores Kraken para uso pessoal, dois snapshots de dominância e o estudo com cinco episódios em oito janelas deslizantes. Quatro episódios couberam nos blocos de teste da análise deslizante; três couberam na partição fixa de teste. As duas análises usam fronteiras distintas. Os 53 testes passaram com as integrações públicas e o schema. [CI do código validado](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46541545430).
+
 ## Swing spot 2.1
 
 Em 30/11/2026 foram validadas duas coletas manuais publicadas no GitHub, às 20h20min46s e 20h21min18s em São Paulo. Ambas recuperaram 40/40 séries. Os dois relatórios 2.1 e o relatório 2.0 de referência passaram pelo mesmo JSON Schema. A segunda coleta restaurou o SQLite da primeira, comparou as assinaturas técnica e swing e contou 40 fechamentos repetidos. O banco tinha dois snapshots por assinatura. [Primeira coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46535739524) · [Segunda coleta](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/46535820569).

@@ -1,5 +1,7 @@
 # Revisão Open Source First do Crypto Radar AI
 
+A atualização 2.2 conserva as escolhas de integração. A [revisão 2.2](../REVISAO_2_2.md) registra o uso opcional de CoinGecko, o acesso Coinalyze ainda não autenticado e a prova de estudo observacional com o histórico dos mercados existentes.
+
 Revisão de 30/11/2026. Base de código `15a5e3e`. O projeto continua gratuito, para análise de swing spot e sem execução de ordens. A decisão sobre cada fonte separa acesso à API, uso de dados, retenção e publicação.
 
 ## Auditoria do radar em produção
