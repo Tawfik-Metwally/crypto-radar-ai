@@ -12,9 +12,6 @@ on:
         type: choice
         options: [kraken, binance]
         default: kraken
-  schedule:
-    # Aguarda o primeiro minuto após o fechamento do candle de 1h.
-    - cron: '1 * * * *'
 
 permissions:
   contents: read
@@ -26,7 +23,6 @@ concurrency:
 
 jobs:
   report:
-    if: github.event_name == 'workflow_dispatch' || vars.RADAR_SCHEDULE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,8 +47,8 @@ jobs:
           done
       - name: Gerar relatórios com dados públicos
         env:
-          RADAR_DERIVATIVOS: ${{ inputs.derivativos || (github.event_name == 'schedule' && vars.RADAR_DERIVATIVOS_ENABLED != 'false') }}
-          RADAR_FONTE: ${{ inputs.fonte_derivativos || vars.RADAR_DERIVATIVOS_SOURCE || 'kraken' }}
+          RADAR_DERIVATIVOS: ${{ inputs.derivativos }}
+          RADAR_FONTE: ${{ inputs.fonte_derivativos }}
         run: |
           extras=()
           if [[ "$RADAR_DERIVATIVOS" == 'true' ]]; then

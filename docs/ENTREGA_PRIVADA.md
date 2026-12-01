@@ -2,7 +2,7 @@
 
 ## Repositórios e custódia
 
-O [crypto-radar-ai](https://github.com/Tawfik-Metwally/crypto-radar-ai) abriga o motor, os testes e a documentação do portfólio. O [crypto-radar-data](https://github.com/Tawfik-Metwally/crypto-radar-data) é privado. Nele, **Coleta privada do radar** usa o mesmo motor fixado por SHA para gerar Spot e Kraken Futures na mesma execução, no minuto 03 de cada hora UTC ou em disparo manual. **Prova privada do radar** é o workflow manual para testes de fontes e de acesso.
+O [crypto-radar-ai](https://github.com/Tawfik-Metwally/crypto-radar-ai) abriga o motor, os testes e a documentação do portfólio. O [crypto-radar-data](https://github.com/Tawfik-Metwally/crypto-radar-data) é privado. Nele, **Coleta privada do radar → Run workflow** usa o motor fixado por SHA para reunir Spot, Kraken Futures, Coinalyze, contexto e carteira na mesma execução manual. **Prova privada do radar** é o workflow manual para testes de fontes e de acesso.
 
 Na prova privada, `sintetico` usa candles e números fictícios, `coinalyze` mede cobertura autenticada e `fontes` verifica a disponibilidade nas fontes alternativas.
 
@@ -51,11 +51,11 @@ O texto da API Coinalyze descreve consulta gratuita e pede atribuição ao usar 
 
 O ZIP inclui `carteira.json` com decisões, taxas, caixa, patrimônio, exposição, drawdown e Buy and Hold. O motor espera fechar o minuto Bitstamp seguinte à entrada. Em candle ambíguo, prioriza o stop. Executa a saída simulada no alvo inicial e conserva o alvo estendido na decisão original. O estado segue nos artefatos e no checkpoint privado gravado diariamente, quando uma decisão é registrada ou quando há uma saída.
 
-As decisões adicionais entram no arquivo privado de decisões com ID, timestamp UTC, preço declarado, alocação, taxa, stop, alvos e justificativa. O simulador admite uma posição spot de BTC/USD por vez e registra recusas. O backtest reproduzível usa um benchmark de médias móveis no Freqtrade e três janelas fora da amostra. [Comando de pesquisa e limites](../experiments/open_source/README.md).
+As decisões adicionais entram no arquivo privado de decisões com ID, timestamp UTC, mercado, preço declarado, alocação, taxa, stop, alvos e justificativa. A carteira compartilha caixa em USD entre até quatro posições simultâneas, uma por mercado. BTC/USD, ETH/USD e FET/USD usam Bitstamp e PENDLE/USD usa Kraken Spot. O simulador registra recusas e interrompe o avanço no minuto com lacunas em uma posição ativa. O backtest reproduzível usa um benchmark de médias móveis no Freqtrade e três janelas fora da amostra. [Comando de pesquisa e limites](../experiments/open_source/README.md).
 
 ## Custo e retenção
 
-O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. A coleta privada usa um job em `ubuntu-slim` e retenção de um dia. A execução integrada com Coinalyze levou 2min29s e os dois artefatos somaram cerca de 1,44 MB. Para 24 coletas por dia, essa amostra projeta cerca de 35 MB simultâneos e US$ 4,46 de uso incluído em um mês de 31 dias, contando três minutos arredondados por execução. O teto de US$ 0,00 no Actions bloqueia excedentes. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions) e [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing).
+A coleta privada é manual, usa um job em `ubuntu-slim` e retém os artefatos por um dia. O consumo depende de quantas vezes a coleta é acionada e da franquia compartilhada na conta. O teto de US$ 0,00 no Actions bloqueia excedentes. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions) e [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing).
 
 ## Fontes redundantes por indicador
 
