@@ -4,9 +4,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from crypto_radar.coinalyze_aggregate import cvd_window
+from crypto_radar.dominance_basket import dominance
 from crypto_radar.flow_comparison import spot_futures_comparison
 from crypto_radar.historical_archive import gap_metrics
-from crypto_radar.market import BITSTAMP, Candle, timestamp, utc_text
+from crypto_radar.market import BITSTAMP, Candle, MarketError, timestamp, utc_text
 from crypto_radar.paper import start_book
 from crypto_radar.paper_portfolio import advance, migrate_book
 from crypto_radar.providers import context
@@ -63,6 +64,12 @@ class PortfolioTests(unittest.TestCase):
 
 
 class DeliveryRegressions(unittest.TestCase):
+    def test_unavailable_dominance_still_reports_coverage(self):
+        with patch("crypto_radar.dominance_basket.daily_rows", side_effect=MarketError("indisponível")):
+            result = dominance(START)
+        self.assertEqual(result["amostras"], 0)
+        self.assertEqual(result["estado"], "FONTE INDISPONÍVEL")
+
     def test_flow_only_compares_the_same_four_closed_intervals(self):
         start = timestamp("2026-12-01T18:00:00Z")
         end = start + 3600

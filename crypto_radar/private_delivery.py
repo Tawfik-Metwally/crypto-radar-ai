@@ -95,8 +95,9 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     technical = report["cobertura_modulos"]["tecnico_principal"]
     history_ok = all(row["periodos"][period]["fechados"] for row in manifest["mercados"].values()
                      for period in ("1h", "1d"))
-    dominance_ok = shares["estado"] == "CALCULADO" and shares["amostras"] >= 90
+    sample_days = shares.get("amostras", 0)
+    dominance_ok = shares["estado"] == "CALCULADO" and sample_days >= 90
     coverage = {"spot": technical["atualizados"], "spot_esperado": technical["esperados"], "kraken": len(covered),
-                "dominancia_dias": shares["amostras"], "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"]}
+                "dominancia_dias": sample_days, "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"]}
     return coverage, int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
                          or not dominance_ok or not history_ok)

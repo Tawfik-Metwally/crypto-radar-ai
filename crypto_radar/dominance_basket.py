@@ -18,6 +18,7 @@ def dominance(as_of):
         "metrica_fonte": "CapMrktEstUSD", "referencia_utc": utc_text(as_of), "metodologia": "cesta-coin-metrics-1.0",
         "escopo": "CESTA FIXA DE 10 ATIVOS", "ativos": [asset.upper() for asset in ASSETS],
         "limite": "Participação sobre a soma da cesta em USD. Stablecoins nesta cesta incluem USDT e USDC.",
+        "amostras": 0,
         "dominancia_global": {"estado": "FONTE INDISPONÍVEL", "dados": None},
     }
     try:
