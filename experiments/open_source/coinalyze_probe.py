@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from collections import deque
 from math import fsum, isclose, isfinite
 from pathlib import Path
@@ -31,6 +32,8 @@ class Client:
         self.opener = build_opener(NoRedirect())
         self.secret = secret
         self.slots = deque()
+        self.cooldown = 0.0
+        self.stop_status = None
 
     def reserve(self, cost):
         # Um símbolo equivale a uma consulta. Os 4 slots restantes são margem para jitter.
@@ -44,6 +47,12 @@ class Client:
 
     def __call__(self, endpoint, query):
         cost = len(query["symbols"].split(",")) if "symbols" in query else 1
+        if self.stop_status is not None:
+            return {"endpoint": endpoint, "http": None, "custo_em_simbolos": 0,
+                    "interrompido_apos_http": self.stop_status, "latencia_ms": None, "retry_after_s": None}, None
+        remaining = self.cooldown - monotonic()
+        if remaining > 0:
+            sleep(remaining)
         self.reserve(cost)
         start = monotonic()
         address = f"{BASE}/{endpoint}" + ("?" + urlencode(query) if query else "")
@@ -58,6 +67,13 @@ class Client:
             retry = error.headers.get("Retry-After", "") if error.headers else ""
             if retry.isdecimal() and len(retry) <= 5:
                 retry_after = int(retry)
+            if code == 429:
+                if retry_after is not None and retry_after > 60:
+                    self.stop_status = code
+                else:
+                    self.cooldown = monotonic() + (retry_after if retry_after is not None else 60)
+            elif code in (401, 403, 451):
+                self.stop_status = code
         except (OSError, ValueError, URLError):
             pass  # Corpos de erro, query, cabeçalhos e credenciais ficam fora dos logs.
         return {"endpoint": endpoint, "http": code, "custo_em_simbolos": cost,
@@ -163,6 +179,7 @@ def catalog(markets, exchanges, count):
     for asset in ASSETS:
         candidates = [row for row in markets if isinstance(row, dict) and row.get("base_asset") == asset
                       and row.get("is_perpetual") is True and isinstance(row.get("symbol"), str)
+                      and re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", row["symbol"])
                       and isinstance(row.get("exchange"), str)]
         by_asset[asset] = []
 
