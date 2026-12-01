@@ -36,12 +36,22 @@ O GitHub permite limitar o aplicativo ao repositório previsto. Essa permissão 
 
 ## Coinalyze autenticada
 
+A [prova autenticada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46716239269) verificou os contratos de BTC, ETH, PENDLE e FET. A [coleta integrada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46717796474) entrega `coinalyze.json` com OI em USD, participação no OI observado, funding por exchange, estimativas ponderadas elegíveis, delta, liquidações por lado e long/short por contrato. Um perpétuo por exchange entra na amostra. A Kraken fornece uma leitura complementar no mesmo ZIP.
+
+Cada ponto identifica as exchanges que contribuíram. Mudanças de OI usam a mesma seleção nos dois fechamentos. As estimativas de funding por 8h identificam a origem do intervalo. CVD exige agressão na unidade do ativo base e janelas contíguas. Dados ausentes de liquidação ficam marcados. Sem denominadores comparáveis de contas, long/short fica por exchange. [Coinalyze API](https://api.coinalyze.net/v1/doc/) e [calibração independente de funding](https://github.com/tarikcaykara/predicted-funding-aggregator#methodology).
+
 1. Entre ou crie conta no site da Coinalyze e, com a sessão aberta, volte à [documentação oficial da API](https://api.coinalyze.net/v1/doc/) para gerar a chave gratuita.
 2. Abra a [página de segredos do repositório privado](https://github.com/Tawfik-Metwally/crypto-radar-data/settings/secrets/actions). Escolha **New repository secret**, use `COINALYZE_API_KEY` em **Name**, cole a chave em **Secret** e salve. A prova passa a chave apenas para o passo de consulta, no cabeçalho HTTP `api_key`. URLs, cabeçalhos e respostas de erro com corpo ficam fora dos logs. [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 3. O modo `coinalyze` confirma o catálogo de perpétuos por ativo e exchange e consulta por padrão até duas exchanges por ativo. Testa funding atual, previsto e histórico de ambos, OI nativo e em USD, variações de 1h, 4h, 24h e 7d, OHLCV, volume comprador, lado das liquidações e long/short ratio. A consulta histórica usa a abertura UTC documentada e exclui o bucket ainda aberto. A prova de CVD exige 16 candles de 15min contíguos com `has_buy_sell_data` e `0 ≤ bv ≤ v`; calcula a soma de `2 × bv − v` na unidade declarada pelo mercado. Não interpreta essa unidade como unidades do ativo quando o catálogo diz contratos ou cotação.
 4. O relatório registra duração e código HTTP por chamada e idade do último valor. A faixa de atualidade adotada é de até 15 minutos para o snapshot e até o último bucket fechado no histórico. A prova limita seu tráfego a 36 unidades por minuto, com folga em relação às 40 disponíveis, e respeita o custo de um por símbolo. Após 429, aplica `Retry-After` quando a espera cabe na janela da prova. Encerrará as chamadas restantes diante de espera maior ou bloqueio de acesso. Um teste pontual não estabelece SLA. A documentação informa retenção de cerca de 1.500–2.000 observações intradiárias e sem expiração diária configurada. [Contrato de campos e unidades](https://api.coinalyze.net/v1/doc/api-spec.json).
 
-O texto público da Coinalyze confirma consulta gratuita e pede atribuição para usos públicos. O escopo de armazenar valores privados no GitHub e transferi-los à OpenAI ainda requer esclarecimento. [Matriz por fonte](PERMISSOES_DADOS.md).
+O texto da API Coinalyze descreve consulta gratuita e pede atribuição ao usar dados em gráficos e outros usos públicos. As séries nesta entrega têm atribuição, retenção de um dia e acesso privado. A matriz registra as permissões que exigem validação adicional para uso como feed ou espelhamento. [Matriz por fonte](PERMISSOES_DADOS.md).
+
+## Carteira spot simulada e pesquisa
+
+O ZIP inclui `carteira.json` com decisões, taxas, caixa, patrimônio, exposição, drawdown e Buy and Hold. O motor espera fechar o minuto Bitstamp seguinte à entrada. Em candle ambíguo, prioriza o stop. Executa a saída simulada no alvo inicial e conserva o alvo estendido na decisão original. O estado segue nos artefatos e no checkpoint privado gravado diariamente, quando uma decisão é registrada ou quando há uma saída.
+
+As decisões adicionais entram no arquivo privado de decisões com ID, timestamp UTC, preço declarado, alocação, taxa, stop, alvos e justificativa. O simulador admite uma posição spot de BTC/USD por vez e registra recusas. O backtest reproduzível usa um benchmark de médias móveis no Freqtrade e três janelas fora da amostra. [Comando de pesquisa e limites](../experiments/open_source/README.md).
 
 ## Custo e retenção
 
@@ -59,6 +69,18 @@ O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal**
 | Dominância e capitalização | CoinGecko traz as participações do radar. CoinPaprika traz capitalização global e dominância BTC atuais. Coin Metrics libera métricas históricas por ativo em CSV com licença não comercial. DefiLlama é candidato para stablecoins on-chain. | Fontes têm universos distintos. Sem denominador equivalente, capitalização on-chain não substitui o total global e a dominância de ETH ou stablecoins. O arquivo Coin Metrics é útil como validação cruzada, não como série global pronta. DefiLlama restringe espelhamento e republicação. |
 
 Referências de campo e qualidade: [Coinalyze](https://api.coinalyze.net/v1/doc/), [OKX v5](https://www.okx.com/docs-v5/en/), [funding da Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding), [dados de mercado da Bybit](https://bybit-exchange.github.io/docs/api-explorer/v5/market/market), [liquidações Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/all-liquidation), [CoinPaprika Global](https://docs.coinpaprika.com/api-reference/global/get-market-overview-data), [CSV comunitário Coin Metrics](https://github.com/coinmetrics/data) e [termos da DefiLlama](https://defillama.com/terms).
+
+## Fontes candidatas para contexto
+
+| Módulo | Fonte e condição de uso |
+| --- | --- |
+| ETFs | TFTC oferece JSON de ETFs spot BTC dos EUA e declara CC BY 4.0. As séries agregadas e por fundo têm proveniências distintas. Dia sem divulgação fica pendente. Conferir as condições das fontes subjacentes para o formato reutilizável. [Metodologia e licença](https://www.tftc.io/bitcoin-etf-flows/methodology). |
+| Macro | FRED permite acesso pessoal gratuito e exige atribuição. O uso de cada série considera o produtor e a revisão publicada. [Termos do FRED](https://fred.stlouisfed.org/legal/terms/) e [dados do Federal Reserve](https://www.federalreserve.gov/data/data-download-fred-information.htm). |
+| Notícias | GDELT serve como índice para descobrir notícias por URL e data. Os direitos sobre o texto das reportagens dependem do veículo. [Dados GDELT](https://gdeltproject.org/data.html). |
+| Desbloqueios | Tokenomist oferece calendário autenticado. Franquia e permissão para reter séries precisam ser verificadas antes da integração. Documentos e contratos de vesting de cada projeto permitem verificações pontuais. [Tokenomist](https://docs.tokenomist.ai/overview). |
+| On-chain | CSVs comunitários da Coin Metrics sob CC BY-NC 4.0 cobrem métricas por ativo. Verificar indicador, ativo e frequência no catálogo. [Dados e licença](https://github.com/coinmetrics/data). |
+
+Para completar PENDLE e 5m/15m/30m em `market_data.json.gz`, a fonte precisa oferecer a mesma entidade spot, publicação recente e permissão de retenção no fluxo privado. Os arquivos públicos de minuto testados em CryptoDataDownload começavam por dados de 2021 ou 2022. PENDLE retornou 404 nos caminhos públicos consultados. Os termos do Binance Vision limitam o uso operacional hospedado. Para dominância global, Coinranking oferece estatísticas atuais em plano gratuito com chave e trata histórico completo como recurso de plano superior. [CryptoDataDownload](https://www.cryptodatadownload.com/data/), [Binance Vision §§ 3–4](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md#4-scope-of-non-commercial-use-and-express-prohibitions) e [Coinranking Global Market Stats](https://coinranking.com/api/features/global-market-stats).
 
 ## Evidência da prova
 

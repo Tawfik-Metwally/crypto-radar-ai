@@ -37,7 +37,9 @@ def start_book(capital, decision):
     return {"versao": 1, "moeda": "USD", "capital_inicial_usd": capital, "caixa_usd": capital - amount - fee,
             "quantidade_btc": amount / price, "taxas_usd": fee, "realizado_usd": 0.0,
             "referencia_utc": utc_text(entry), "pico_patrimonio_usd": capital, "drawdown_max_pct": 0.0,
-            "decisao": deepcopy(decision), "saida": None, "candles_verificados": 0,
+            "decisao": deepcopy(decision), "decisao_inicial": deepcopy(decision), "saida": None, "candles_verificados": 0,
+            "decisoes_processadas": [{"decisao": deepcopy(decision), "estado": "IMPORTADA"}],
+            "operacoes_encerradas": [],
             "criterios": {"periodo": "1m", "entrada": "Preço da decisão histórica. Quantidade é alocação dividida pelo preço. Taxa debita o caixa.",
                           "alvo": "Fecha a posição no alvo inicial. O alvo estendido permanece como referência da decisão.",
                           "stop": "Stop tem precedência em candle ambíguo. Abertura abaixo do stop usa o preço de abertura.",
@@ -81,7 +83,8 @@ def simulate(book, candles, as_of):
     capital = book["capital_inicial_usd"]
     exposure = book["quantidade_btc"] * close
     equity = book["caixa_usd"] + exposure
-    benchmark = capital / (1 + rate) / decision["entrada_usd"] * close
+    initial = book.get("decisao_inicial", decision)
+    benchmark = capital / (1 + initial["taxa_pct"] / 100) / initial["entrada_usd"] * close
     book.update(referencia_utc=utc_text(start), ultimo_fechamento_usd=close, patrimonio_usd=equity,
                 exposicao_usd=exposure, resultado_nao_realizado_usd=equity - capital - book["realizado_usd"],
                 retorno_pct=100 * (equity / capital - 1), buy_and_hold_usd=benchmark,
@@ -90,3 +93,41 @@ def simulate(book, candles, as_of):
                 estado_dados="ATUALIZADO" if start == end else "COBERTURA INCOMPLETA",
                 candle_faltante_utc=utc_text(start) if start < end else None)
     return book
+
+
+def advance_book(book, candles, as_of, decisions):
+    """Aceita novas decisões em ordem temporal e registra recusas sem modificar o histórico."""
+    book = deepcopy(book)
+    book.setdefault("decisao_inicial", deepcopy(book["decisao"]))
+    book.setdefault("decisoes_processadas", [{"decisao": deepcopy(book["decisao_inicial"]), "estado": "IMPORTADA"}])
+    book.setdefault("operacoes_encerradas", [])
+    published = [book["decisao_inicial"], *decisions]
+    times = [validate_decision(item) for item in published]
+    processed = [receipt["decisao"] for receipt in book["decisoes_processadas"]]
+    count = len(processed)
+    if processed != published[:count] or times != sorted(set(times)) or len({row["id"] for row in published}) != len(published):
+        raise ValueError("Histórico de decisões deve ser somente aditivo e manter IDs e horários distintos.")
+    for decision, entry in zip(published[count:], times[count:]):
+        if entry > as_of - as_of % MINUTE:
+            break
+        reason = None
+        if entry < timestamp(book["referencia_utc"]):
+            reason = "A decisão chegou após o fechamento já processado."
+        else:
+            book = simulate(book, candles, entry)
+            if timestamp(book["referencia_utc"]) != entry:
+                break
+            amount = decision["alocado_usd"]
+            fee = amount * decision["taxa_pct"] / 100
+            if book["quantidade_btc"]:
+                reason = "A carteira admite uma posição spot aberta por vez."
+            elif amount + fee > book["caixa_usd"]:
+                reason = "Caixa insuficiente para a alocação e a taxa."
+            else:
+                book["operacoes_encerradas"].append({"decisao": book["decisao"], "saida": book["saida"]})
+                book.update(decisao=deepcopy(decision), caixa_usd=book["caixa_usd"] - amount - fee,
+                            taxas_usd=book["taxas_usd"] + fee, quantidade_btc=amount / decision["entrada_usd"],
+                            ultimo_fechamento_usd=decision["entrada_usd"], saida=None)
+        book["decisoes_processadas"].append({"decisao": deepcopy(decision), "estado": "RECUSADA" if reason else "APLICADA",
+                                            "motivo": reason})
+    return simulate(book, candles, as_of)

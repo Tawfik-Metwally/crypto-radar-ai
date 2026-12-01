@@ -1,7 +1,7 @@
 import unittest
 
 from crypto_radar.market import BITSTAMP, Candle, timestamp
-from crypto_radar.paper import simulate, start_book
+from crypto_radar.paper import advance_book, simulate, start_book
 
 
 ENTRY = "2026-12-01T18:01:00Z"
@@ -34,3 +34,17 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(result["taxas_usd"], 2)
         self.assertIsNone(result["saida"])
         self.assertEqual(result, simulate(result, [first, later], START + 180))
+
+    def test_records_next_decision_in_order_and_preserves_original(self):
+        book = start_book(10000, DECISION)
+        stop = Candle(START, START + 60, 100, 103, 89, 92, 1, True)
+        new = {**DECISION, "id": "teste-2", "entrada_utc": "2026-12-01T18:02:00Z"}
+        next_candle = Candle(START + 60, START + 120, 100, 104, 95, 98, 1, True)
+        updated = advance_book(book, [stop, next_candle], START + 120, [new])
+        self.assertEqual(updated["decisao"], new)
+        self.assertEqual(updated["operacoes_encerradas"][0]["decisao"], DECISION)
+        self.assertEqual(updated["decisoes_processadas"][-1]["estado"], "APLICADA")
+        self.assertAlmostEqual(updated["taxas_usd"], 5.8)
+        self.assertAlmostEqual(updated["realizado_usd"], -203.8)
+        with self.assertRaisesRegex(ValueError, "somente aditivo"):
+            advance_book(updated, [], START + 120, [{**new, "alocado_usd": 1000}])

@@ -1,5 +1,16 @@
 # Revisão Open Source First do Crypto Radar AI
 
+## Integrações da etapa de dezembro
+
+| Componente | Uso verificado e decisão |
+| --- | --- |
+| [Freqtrade](https://github.com/freqtrade/freqtrade) e [CCXT](https://github.com/ccxt/ccxt) | A rotina de pesquisa chama Freqtrade 2026.11 para treinos, testes fora da amostra e auditoria de lookahead. CCXT 4.5.95 atende às consultas de metadados do Freqtrade. O adaptador atual do radar mantém os campos de agressão nativos necessários ao CVD Spot. |
+| [Predicted Funding Aggregator](https://github.com/tarikcaykara/predicted-funding-aggregator) | A calibração publicada de intervalos e o método de ponderação por OI estão referenciados no relatório privado. O cliente autenticado e o cálculo em Python rodam no job horário existente. |
+| [Cryptofeed](https://github.com/bmoscon/cryptofeed) e [Cryptostore](https://github.com/bmoscon/cryptostore) | São voltados a streams e conexões persistentes. O job horário usa consultas curtas e o estado necessário já cabe no GitHub. |
+| [Binance Public Data](https://github.com/binance/binance-public-data) | A evidência técnica é aproveitável para pesquisa local. As restrições de hospedagem e de uso operacional continuam aplicáveis à entrega privada. |
+| [DaruFinance](https://github.com/DaruFinance/crypto-data-aggregator) e [MarketBridge](https://github.com/tianrking/MarketBridge) | Servem de referência para proveniência, consultas point-in-time e normalização. Parquet e o serviço em Rust só justificam adoção se reduzirem o custo ou resolverem uma lacuna de fonte ou retenção. |
+| [TA-Lib](https://github.com/TA-Lib/ta-lib-python) e [pandas-ta-classic](https://github.com/xgboosted/pandas-ta-classic) | Podem atuar como referências independentes para indicadores e candles. O cálculo em produção usa regras verificadas no TradingView e timestamps próprios de confirmação de pivôs. Substituição depende de paridade de seed, lookback e confirmação temporal. |
+
 A atualização 2.2 conserva as escolhas de integração. A [revisão 2.2](../REVISAO_2_2.md) registra o uso opcional de CoinGecko, o acesso Coinalyze ainda não autenticado e a prova de estudo observacional com o histórico dos mercados existentes.
 
 Revisão de 30/11/2026. Base de código `15a5e3e`. O projeto continua gratuito, para análise de swing spot e sem execução de ordens. A decisão sobre cada fonte separa acesso à API, uso de dados, retenção e publicação.
