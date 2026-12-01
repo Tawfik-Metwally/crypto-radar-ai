@@ -4,6 +4,8 @@ Radar técnico em Python para acompanhar o BTC de referência e medir a força r
 
 A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão da 2.2](docs/REVISAO_2_2.md) documenta caminho até alvos, risco por entrada, dominância local e estudo de repiques. A [auditoria de refatoração](docs/REFATORACAO.md) reúne a arquitetura, as escolhas de reuso e as medições antes e depois.
 
+A [validação operacional](docs/VALIDACAO_OPERACIONAL.md) reúne a matriz de cobertura analítica, o backtest dos sinais reais e a avaliação de fontes e bibliotecas.
+
 O [guia de coleta para IA](docs/COLETA_PARA_IA.md) documenta o arquivo histórico compactado, a leitura de candles em formação, os retestes de 15min, 1h e 4h, os ciclos mensais e o acesso a cada fonte.
 
 A [entrega privada](docs/ENTREGA_PRIVADA.md) documenta a coleta sincronizada de Spot e Kraken Futures, a dominância da cesta, as séries licenciadas e as provas pelo conector. Consulte a [matriz de permissões](docs/PERMISSOES_DADOS.md) ao avaliar novas fontes.

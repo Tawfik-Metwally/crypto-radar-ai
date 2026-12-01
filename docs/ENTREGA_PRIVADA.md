@@ -49,9 +49,9 @@ O texto da API Coinalyze descreve consulta gratuita e pede atribuição ao usar 
 
 ## Carteira spot simulada e pesquisa
 
-O ZIP inclui `carteira.json` com decisões, taxas, caixa, patrimônio, exposição, drawdown e Buy and Hold. O motor espera fechar o minuto Bitstamp seguinte à entrada. Em candle ambíguo, prioriza o stop. Executa a saída simulada no alvo inicial e conserva o alvo estendido na decisão original. O estado segue nos artefatos e no checkpoint privado gravado diariamente, quando uma decisão é registrada ou quando há uma saída.
+O ZIP inclui `carteira.json` com decisões, taxas, caixa, patrimônio, exposição, drawdown e Buy and Hold. O motor usa candles fechados de um minuto. Em candle ambíguo, prioriza o stop. Executa a saída simulada no alvo inicial e conserva o alvo estendido na decisão original. O estado atualizado segue nos artefatos e no checkpoint privado, persistido em Git quando muda.
 
-As decisões adicionais entram no arquivo privado de decisões com ID, timestamp UTC, mercado, preço declarado, alocação, taxa, stop, alvos e justificativa. A carteira compartilha caixa em USD entre até quatro posições simultâneas, uma por mercado. BTC/USD, ETH/USD e FET/USD usam Bitstamp e PENDLE/USD usa Kraken Spot. O simulador registra recusas e interrompe o avanço no minuto com lacunas em uma posição ativa. O backtest reproduzível usa um benchmark de médias móveis no Freqtrade e três janelas fora da amostra. [Comando de pesquisa e limites](../experiments/open_source/README.md).
+As decisões adicionais entram no arquivo privado de decisões com ID, timestamp UTC, mercado e justificativa. A carteira compartilha caixa em USD entre até quatro posições simultâneas, uma por mercado. BTC/USD, ETH/USD e FET/USD usam Bitstamp e PENDLE/USD usa Kraken Spot. O simulador registra recusas e interrompe o avanço no minuto com lacunas em uma posição ativa. O [formato da carteira](https://github.com/Tawfik-Metwally/crypto-radar-data#registrar-uma-decis%C3%A3o) descreve compra, venda, espera e oportunidade perdida. [Estudo dos sinais reais](VALIDACAO_OPERACIONAL.md).
 
 ## Custo e retenção
 

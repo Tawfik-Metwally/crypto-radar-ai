@@ -1,5 +1,7 @@
 # Revisão Open Source First do Crypto Radar AI
 
+A [matriz Build vs. Reuse e o estudo de sinais reais](../VALIDACAO_OPERACIONAL.md) registram as decisões e a medição mais recentes. As rotinas de coleta passaram a ter acionamento manual.
+
 ## Integrações da etapa de dezembro
 
 | Componente | Uso verificado e decisão |
