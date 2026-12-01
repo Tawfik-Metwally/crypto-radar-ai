@@ -506,9 +506,11 @@ def swing_markdown(report):
                   "Pontuações descritivas. O detalhamento dos componentes, da cobertura e dos pares relativos está no JSON.", ""])
     if dominance.get("dados"):
         row = dominance["dados"]
+        scope = dominance.get("escopo", "Mercado global")
         lines.extend([f"**Dominância · {dominance['estado']}** · BTC {decimal(row['btc_pct'])}%, ETH {decimal(row['eth_pct'])}%, "
-                      f"USDT {decimal(row['usdt_pct'])}% e categoria de stablecoins {decimal(row['stablecoins_pct'])}%.",
-                      f"Observação {dominance['observado_em_utc']}. Fonte [CoinGecko]({dominance['link_fonte']}).", ""])
+                      f"USDT {decimal(row['usdt_pct'])}% e stablecoins {decimal(row['stablecoins_pct'])}%.",
+                      f"{scope}. Observação {dominance['observado_em_utc']}. "
+                      f"Fonte [{dominance['fonte']}]({dominance['link_fonte']}).", ""])
     return lines
 
 
