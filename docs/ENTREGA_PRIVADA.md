@@ -26,6 +26,8 @@ Se o modelo do SDK recusar uma resposta HTTP 200 do histórico global por campos
 
 As variáveis `RADAR_EXPORT_COINALYZE_SPOT`, `RADAR_EXPORT_COINMARKETCAP`, `RADAR_EXPORT_BINANCE_SPOT` e `RADAR_EXPORT_BITSTAMP_SPOT` ficam desligadas por padrão. Ative cada uma somente após confirmar o escopo descrito na matriz. Enquanto pendentes, o radar preserva metadados de cobertura e paridade, sem os novos valores nessas séries. A prova do conector verifica o arquivo que a execução realmente enviou. [Matriz de permissões](PERMISSOES_DADOS.md).
 
+Na prova autenticada de 1º de dezembro de 2026, a Coinalyze devolveu 500 candles fechados em cada uma das 35 combinações de mercado e período. RSI e MACD coincidiram nas 35 janelas comuns, ATR em 31 e volume relativo em 16. A CoinMarketCap respondeu nos seis endpoints, com 90 pontos de histórico global e seis créditos do Basic. O job levou quatro minutos. Os dois ZIPs foram abertos pelo conector, o SHA-256 do gzip conferiu e o SQLite entregou 22 snapshots. O checkpoint da carteira foi gravado em Git. As novas séries numéricas permaneceram bloqueadas. [Execução privada validada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46747391086).
+
 O conector GitHub da conta recuperou e leu o ZIP real da execução de 1º de dezembro de 2026, com 25/25 fechamentos técnicos, CVD Spot e Futures sincronizado em 1h nos quatro contratos, 120 observações diárias de dominância e 5.440 candles fechados no gzip. [Execução privada validada](https://github.com/Tawfik-Metwally/crypto-radar-data/actions/runs/46714609968).
 
 ## Prova sintética e interpretação dos arquivos
