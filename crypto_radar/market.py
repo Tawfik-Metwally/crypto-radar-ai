@@ -23,7 +23,9 @@ MARKETS = {
 BITSTAMP = "BITSTAMP:BTCUSD"
 BENCHMARK = "BINANCE:BTCUSDT"
 SPOT_KLINES = "https://data-api.binance.vision/api/v3/klines"
+SPOT_MARKETS = "https://data-api.binance.vision/api/v3/exchangeInfo"
 BITSTAMP_OHLC = "https://www.bitstamp.net/api/v2/ohlc/btcusd/"
+BITSTAMP_MARKETS = "https://www.bitstamp.net/api/v2/markets/"
 LOG = logging.getLogger(__name__)
 
 
@@ -78,9 +80,9 @@ class CandleSource(Protocol):
         ...
 
 
-def get_json(url, params):
+def get_json(url, params, headers=None):
     query = urlencode(params)
-    request = Request(f"{url}?{query}" if query else url, headers={"User-Agent": "CryptoRadarAI/0.1"})
+    request = Request(f"{url}?{query}" if query else url, headers={"User-Agent": "CryptoRadarAI/0.1", **(headers or {})})
     for attempt in range(1, 4):
         delay = 2 ** (attempt - 1)
         try:
@@ -142,6 +144,28 @@ class MarketData:
     def __init__(self, request=get_json):
         self.request = request
         self.daily_cache = None
+
+    def price_ticks(self):
+        ticks = {}
+        try:
+            rows = self.request(BITSTAMP_MARKETS, {})
+            decimals = next(row["counter_decimals"] for row in rows if row["market_symbol"].lower() == "btcusd")
+            if type(decimals) is int and 0 <= decimals <= 12:
+                ticks[BITSTAMP] = (f"1e-{decimals}", BITSTAMP_MARKETS)
+        except (MarketError, KeyError, ValueError, TypeError, AttributeError, StopIteration) as error:
+            LOG.debug("Metadados de precisão Bitstamp indisponíveis: %s", error)
+        symbols = [symbol for market, (_, symbol) in MARKETS.items() if market != BITSTAMP]
+        try:
+            data = self.request(SPOT_MARKETS, {"symbols": json.dumps(symbols, separators=(",", ":"))})
+            for row in data["symbols"]:
+                key = f"BINANCE:{row['symbol']}"
+                tick = next((item.get("tickSize") for item in row.get("filters", ())
+                             if item.get("filterType") == "PRICE_FILTER"), None)
+                if key in MARKETS and tick and math.isfinite(float(tick)) and float(tick) > 0:
+                    ticks[key] = (tick, SPOT_MARKETS)
+        except (MarketError, KeyError, ValueError, TypeError, AttributeError) as error:
+            LOG.debug("Metadados de precisão Binance indisponíveis: %s", error)
+        return ticks
 
     def candles(self, market, period, history, as_of, include_open=True):
         now = int(as_of)

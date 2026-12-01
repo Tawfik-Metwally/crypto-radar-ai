@@ -2,7 +2,7 @@
 
 Radar técnico em Python para acompanhar o BTC de referência e medir a força relativa de ETH, PENDLE e FET. Os cálculos são determinísticos. O radar consulta APIs públicas de mercado e gera relatórios em português para leitura humana ou análise posterior no ChatGPT. A execução usa apenas a biblioteca padrão do Python.
 
-A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão Open Source First](docs/architecture/open_source_assessment.md) documenta as fontes, as provas de conceito e o que foi escolhido para pesquisa ou produção.
+A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão da 2.2](docs/REVISAO_2_2.md) documenta caminho até alvos, risco por entrada, dominância local e estudo de repiques. A [revisão Open Source First](docs/architecture/open_source_assessment.md) explica as escolhas de reuso.
 
 ## Executar
 
@@ -13,6 +13,9 @@ python -m crypto_radar relatorio
 python -m crypto_radar --config config.exemplo.json relatorio --incluir-ohlcv --exigir-dados
 python -m crypto_radar relatorio --derivativos
 python -m crypto_radar relatorio --derivativos kraken
+python -m crypto_radar relatorio --dominancia
+python -m crypto_radar repiques --dias 900 --corte-utc 2026-02-01T00:00:00Z
+python -m crypto_radar relatorio --estudo-repiques relatorios/estudo-repiques.json
 ```
 
 - `relatorios/radar.md` resume o estado do BTC, as métricas por período e as lacunas.
@@ -23,6 +26,7 @@ python -m crypto_radar relatorio --derivativos kraken
 - `relatorios/historico.sqlite3` viabiliza a comparação com a coleta local anterior. Use `--historico` para manter a mesma base ao variar a pasta de saída.
 - `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
 - `swing_trade`, `rotacao_mercado` e `cenarios_btc` trazem a leitura adicional de swing. `schemas/radar.schema.json` valida o novo contrato, incluindo relatórios anteriores da versão de arquivo 1.
+- `--dominancia` habilita o snapshot CoinGecko e o histórico SQLite de uso local. O relatório público segue separado. A chave Demo opcional vai em `COINGECKO_DEMO_API_KEY`.
 
 ## Mercados e metodologia
 

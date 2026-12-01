@@ -3,6 +3,7 @@ from math import fsum, sqrt
 from statistics import fmean, pstdev
 
 from .analysis import relative_strength, rsi_wilder
+from .beta import regression, stability
 from .divergence import find_divergences
 from .indicators import atr_wilder, ema, macd
 from .market import BENCHMARK, Candle, utc_text
@@ -79,12 +80,26 @@ def dependence(asset, base, days):
     for a, _ in pairs:
         high = max(high, a.close)
         drawdown = min(drawdown, a.close / high - 1)
+    regressions = {"completo": regression(x, y, hac=True),
+                   "alta": regression(*map(list, zip(*up))) if up else regression([], []),
+                   "queda": regression(*map(list, zip(*down))) if down else regression([], [])}
     return {"estado": "CALCULADO" if beta is not None else "INCONCLUSIVO", "observacoes": days,
             "periodo_fonte": "1d", "fim_utc": utc_text(pairs[-1][0].end), "beta": beta,
             "pearson": pearson, "spearman": spearman, "beta_alta": covariation(*zip(*up))[0] if len(up) >= 4 else None,
             "beta_queda": covariation(*zip(*down))[0] if len(down) >= 4 else None,
             "observacoes_alta": len(up), "observacoes_queda": len(down), "volatilidade_diaria_pct": 100 * pstdev(x),
-            "tracking_error_diario_pct": 100 * pstdev([a-b for a, b in zip(x, y)]), "drawdown_maximo_pct": 100 * drawdown}
+            "tracking_error_diario_pct": 100 * pstdev([a-b for a, b in zip(x, y)]), "drawdown_maximo_pct": 100 * drawdown,
+            "auditoria_beta": regressions}
+
+
+def weekly_model(asset, base):
+    pairs = aligned(asset, base)[-181:]
+    if any(a.end != b.end for a, b in pairs):
+        return regression([], [])
+    observations = pairs[::-7][::-1]
+    first = [a[0].close / b[0].close - 1 for b, a in zip(observations, observations[1:])]
+    second = [a[1].close / b[1].close - 1 for b, a in zip(observations, observations[1:])]
+    return regression(first, second) if len(first) >= 16 else {**regression([], []), "amostra": len(first)}
 
 
 def analyze_rotation(series, settings, as_of):
@@ -106,14 +121,20 @@ def analyze_rotation(series, settings, as_of):
         regime = "QUEDA GENERALIZADA NO UNIVERSO MONITORADO"
     elif all(value > 0 for value in absolute.values()):
         leader = max(absolute, key=absolute.get)
-        regime = "BTC LIDERANDO A RECUPERAÇÃO" if leader == "BTC" else "ALTCOINS LIDERANDO A RECUPERAÇÃO"
+        regime = {"BTC": "BTC LIDERANDO A RECUPERAÇÃO", "ETH": "ETH LIDERANDO A RECUPERAÇÃO"}.get(leader,
+                  "ALTCOINS LIDERANDO A RECUPERAÇÃO")
     elif absolute["BTC"] > 0 and absolute["BTC"] >= max(absolute.values()):
         regime = "BTC LIDERANDO O UNIVERSO MONITORADO"
     else:
         regime = "SEM DIREÇÃO COMUM"
-    return {"versao_metodologia": "1.0", "referencia_utc": utc_text(as_of), "fonte": "Binance Spot",
+    return {"versao_metodologia": "2.0", "referencia_utc": utc_text(as_of), "fonte": "Binance Spot",
             "estado": "ATUALIZADO" if len(absolute) == len(ASSETS) else "PARCIAL", "regime_precos_7d": regime,
             "retornos_absolutos_7d_pct": absolute, "pares_relativos": ratios, "beta_correlacao": relationships,
+            "estabilidade_beta": {name: {"alta": stability(rows, "alta"), "queda": stability(rows, "queda")}
+                                  for name, rows in relationships.items()},
+            "regressao_7d_nao_sobreposta": {name: weekly_model(series[ASSETS[name]]["1d"], base) for name in relationships},
+            "beta_rolling_30d": {name: [{"dias_atras": offset, **dependence(series[ASSETS[name]]["1d"][:-offset or None],
+                                        base[:-offset or None], 30)} for offset in (21, 14, 7, 0)] for name in relationships},
             "dominancia": {"estado": "NÃO VERIFICADO", "dados": None,
                             "motivo": "O snapshot de provedor foi testado em pesquisa. Falta validar histórico e uso na saída operacional."},
             "limitacoes": ["Liderança por preço nos quatro ativos. Fluxos de capital e stablecoins exigem fonte própria.",
@@ -122,31 +143,35 @@ def analyze_rotation(series, settings, as_of):
 
 def scenarios(swing, rotation, settings, reference):
     price = swing["ativos"]["BTC"]["niveis"]["referencia"]
-    result = {"versao_metodologia": "1.0", "referencia_utc": reference, "btc_base_usd": price,
-              "tipo": "Simulação condicional com beta diário de 90 dias",
-              "limite": "A banda usa um tracking error diário apenas como sensibilidade matemática. Sem probabilidade ou previsão.",
+    result = {"versao_metodologia": "2.0", "referencia_utc": reference, "btc_base_usd": price,
+              "tipo": "Identidade de força relativa e regressão de janelas não sobrepostas de 7 dias",
+              "limite": "Cenários matemáticos condicionais. A dispersão residual da regressão não é um intervalo de previsão.",
               "casos": []}
     if price is None:
         return {**result, "estado": "DADOS INSUFICIENTES"}
     changes = [*settings.swing_cenarios_pct, *(100 * (target / price - 1) for target in settings.swing_cenarios_preco_btc)]
     for movement in dict.fromkeys(changes):
-        case = {"btc_pct": movement, "btc_preco_hipotetico_usd": price * (1 + movement / 100), "altcoins": {}}
-        for asset, windows in rotation["beta_correlacao"].items():
-            row = windows["90d"]
-            beta = row.get("beta_alta" if movement > 0 else "beta_queda" if movement < 0 else "beta")
-            if beta is None:
-                case["altcoins"][asset] = {"estado": "DADOS INSUFICIENTES", "retornos_modelados_pct": None,
-                                            "amostra": row.get("observacoes")}
-                continue
-            center = beta * movement
-            amplitude = row["tracking_error_diario_pct"]
-            deviations = {"forca_relativa_negativa": center - amplitude, "forca_relativa_estavel": center,
-                          "forca_relativa_positiva": center + amplitude}
-            if min(deviations.values()) <= -100:
-                case["altcoins"][asset] = {"estado": "FORA DO DOMÍNIO LINEAR", "retornos_modelados_pct": None, "beta": beta}
-                continue
+        target = price * (1 + movement / 100)
+        btc_path = swing["ativos"]["BTC"]["niveis"].get("caminho_alvos") or {}
+        case = {"btc_pct": movement, "btc_preco_hipotetico_usd": target, "altcoins": {},
+                "resistencias_btc_ate_alvo": [r for r in btc_path.get("resistencias_agrupadas", ()) if r["faixa"]["de"] < target]}
+        for asset, row in rotation["regressao_7d_nao_sobreposta"].items():
+            relative_cases = [{"relativo_btc_pct": rel, "altcoin_usd_pct": 100 * ((1 + movement / 100) * (1 + rel / 100) - 1)}
+                              for rel in settings.swing_cenarios_relativos_pct]
+            domain = row["dominio_btc_pct"]
+            fit = None
+            state = "DADOS INSUFICIENTES"
+            if domain:
+                state = "FORA DO DOMÍNIO OBSERVADO"
+                if domain[0] <= movement <= domain[1]:
+                    center = row["intercepto_pct"] + row["beta"] * movement
+                    width = row["erro_residual_pct"]
+                    if center - width > -100:
+                        state = "SIMULAÇÃO CONDICIONAL 7D"
+                        fit = {"central": center, "sensibilidade_inferior": center - width, "sensibilidade_superior": center + width}
             levels = swing["ativos"][asset]["niveis"]
-            case["altcoins"][asset] = {"estado": "SIMULAÇÃO", "retornos_modelados_pct": deviations, "beta": beta,
-                                       "amostra": row["observacoes"], "ate_primeira_resistencia_pct": levels["espaco_ate_barreira_pct"]}
+            case["altcoins"][asset] = {"estado": state, "retornos_modelados_pct": fit, "beta": row["beta"],
+                                       "amostra": row["amostra"], "identidade_forca_relativa": relative_cases,
+                                       "ate_primeira_resistencia_pct": levels["espaco_ate_barreira_pct"]}
         result["casos"].append(case)
     return {**result, "estado": "SIMULAÇÃO"}

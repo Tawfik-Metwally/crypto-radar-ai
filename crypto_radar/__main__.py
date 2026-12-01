@@ -2,6 +2,7 @@ import argparse
 import json
 import logging
 import math
+import os
 import sqlite3
 import sys
 import time
@@ -10,10 +11,12 @@ from pathlib import Path
 
 from .analysis import Settings, closed_tail, rsi_wilder
 from .derivatives import collect_derivatives
+from .dominance import collect_dominance, dominance_regime
 from .history import record_report
 from .kraken import collect_kraken
 from .market import MARKETS, PERIODS, MarketData, MarketError, floor_period, timestamp, utc_text
 from .replay import replay
+from .rebounds import study, update_daily_cache
 from .report import build_report, consolidate, derivatives_status, module_quality, save_report
 from .swing import SWING_MARKETS
 
@@ -76,6 +79,10 @@ def read_positions(path, now):
         price = row["preco_entrada"]
         if type(price) not in (int, float) or not math.isfinite(price) or price <= 0:
             raise ValueError(f"Preço de entrada inválido em {asset}.")
+        invalidation = row.get("invalidacao_original")
+        if invalidation is not None and (type(invalidation) not in (int, float) or not math.isfinite(invalidation)
+                                         or not 0 < invalidation < price):
+            raise ValueError(f"Invalidação original inválida em {asset}.")
         if not isinstance(row["entrada_utc"], str) or not 0 < timestamp(row["entrada_utc"]) <= now:
             raise ValueError(f"Data de entrada inválida em {asset}.")
     return positions
@@ -97,6 +104,9 @@ def parser():
     report.add_argument("--somente-status-derivativos", action="store_true",
                         help="Publica a cobertura dos derivativos, sem reproduzir os valores do provedor.")
     report.add_argument("--posicoes", type=Path, help="Arquivo local com posições hipotéticas ou informadas")
+    report.add_argument("--dominancia", action="store_true", help="Consulta CoinGecko e guarda snapshots locais de dominância")
+    report.add_argument("--historico-dominancia", type=Path, help="SQLite local opcional para o histórico da dominância")
+    report.add_argument("--estudo-repiques", type=Path, help="Anexa o resumo de um estudo local de repiques")
 
     compare = commands.add_parser("validar-rsi", help="Compara um candle fechado com valores observados no TradingView")
     compare.add_argument("--mercado", choices=MARKETS, required=True)
@@ -112,6 +122,12 @@ def parser():
     historical.add_argument("--inicio-utc", type=utc_argument, required=True, help="Primeiro fechamento de 1h a avaliar")
     historical.add_argument("--fim-utc", type=utc_argument, required=True, help="Último fechamento de 1h a avaliar")
     historical.add_argument("--saida", type=Path, default=Path("relatorios/replay.json"))
+    rebounds = commands.add_parser("repiques", help="Estudo observacional diário de repiques BTC e comparação spot")
+    rebounds.add_argument("--corte-utc", type=utc_argument, required=True, help="Início do bloco de teste temporal")
+    rebounds.add_argument("--ate-utc", type=utc_argument, help="Fim de observação. Padrão: agora.")
+    rebounds.add_argument("--dias", type=int, default=900, help="Candles diários a consultar por mercado (120 a 999)")
+    rebounds.add_argument("--historico", type=Path, default=Path("relatorios/repiques-candles.sqlite3"))
+    rebounds.add_argument("--saida", type=Path, default=Path("relatorios/estudo-repiques.json"))
     return cli
 
 
@@ -141,10 +157,39 @@ def main():
         as_of = int(time.time())
         if args.command == "validar-rsi":
             return comparison(args, client, settings, as_of)
+        if args.command == "repiques":
+            end = args.ate_utc or as_of
+            if not args.corte_utc < end <= as_of or not 120 <= args.dias <= 999:
+                raise ValueError("Use 120 a 999 dias e uma janela de estudo anterior ao presente.")
+            datasets, coverage = update_daily_cache(args.historico, client, end, args.dias)
+            result = study(datasets, coverage, end, args.corte_utc, settings)
+            args.saida.parent.mkdir(parents=True, exist_ok=True)
+            args.saida.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            LOG.info("Estudo de repiques com %s episódios. Resultado em %s.", result["amostras"], args.saida)
+            return int(not result["amostras"])
         if args.historico_retencao_dias is not None and args.historico_retencao_dias < 1:
             raise ValueError("--historico-retencao-dias precisa ser positivo.")
         positions = read_positions(args.posicoes, as_of) if args.posicoes else None
         report = build_report(client, as_of, settings, args.incluir_ohlcv, positions)
+        if args.estudo_repiques:
+            data = json.loads(args.estudo_repiques.read_text(encoding="utf-8"))
+            if (not isinstance(data, dict) or data.get("versao_metodologia") != "1.0" or "estatisticas" not in data
+                    or timestamp(data["referencia_utc"]) > as_of):
+                raise ValueError("Anexe um estudo local compatível e anterior à coleta.")
+            report["cenarios_btc"]["familia_empirica"] = {"referencia_utc": data["referencia_utc"],
+                                                          "corte_temporal_utc": data["corte_temporal_utc"],
+                                                          "estatisticas_teste": data["estatisticas"]["teste_temporal"],
+                                                          "limitacoes": data["limitacoes"]}
+        if args.dominancia:
+            local_db = args.historico_dominancia or args.saida / "dominancia.sqlite3"
+            try:
+                dominance = collect_dominance(local_db, as_of, settings, os.getenv("COINGECKO_DEMO_API_KEY"))
+            except (OSError, sqlite3.Error) as error:
+                LOG.warning("Histórico local de dominância indisponível: %s", error)
+                dominance = {"estado": "FONTE INDISPONÍVEL", "fonte": "CoinGecko", "dados": None,
+                             "motivo": "Falha ao armazenar ou recuperar o histórico local."}
+            report["rotacao_mercado"]["dominancia"] = dominance
+            report["rotacao_mercado"]["regime_dominancia"] = dominance_regime(dominance, report["rotacao_mercado"]["regime_precos_7d"])
         if args.derivativos:
             derivatives = collect_kraken(as_of) if args.derivativos == "kraken" else collect_derivatives(settings, as_of)
             LOG.info("Derivativos %s. Estado da coleta %s.", args.derivativos, derivatives["estado"])
@@ -163,7 +208,7 @@ def main():
                  coverage["atualizados"], coverage["esperados"], args.saida)
         primary = report["cobertura_modulos"]["tecnico_principal"]
         return int(args.exigir_dados and primary["atualizados"] != primary["esperados"])
-    except (MarketError, OSError, ValueError, TypeError) as error:
+    except (MarketError, OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
         LOG.error("%s", error)
         return 2
 

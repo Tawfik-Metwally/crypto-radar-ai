@@ -28,9 +28,13 @@ class Settings:
     swing_objetivo_pct: float = 10
     swing_atr_stop: float = 1
     swing_atr_extensao: float = 2
+    swing_taxa_lado_pct: float = 0.10
+    swing_slippage_lado_pct: float = 0.05
+    swing_rr_minimo: float = 1.5
     swing_pesos: dict = field(default_factory=SWING_WEIGHTS.copy)
     swing_cenarios_pct: list = field(default_factory=lambda: [5, 10, 20, 30, 40, -10, -20])
     swing_cenarios_preco_btc: list = field(default_factory=list)
+    swing_cenarios_relativos_pct: list = field(default_factory=lambda: [-5, 0, 5])
 
     def __post_init__(self):
         for field in fields(self):
@@ -44,7 +48,7 @@ class Settings:
                                for weight in value.values()) or not isfinite(sum(value.values())) or sum(value.values()) <= 0):
                     raise ValueError("swing_pesos deve conter os sete critérios com pesos finitos não negativos")
             elif field.type is list:
-                lower = -100 if field.name == "swing_cenarios_pct" else 0
+                lower = 0 if field.name == "swing_cenarios_preco_btc" else -100
                 if (not isinstance(value, (list, tuple)) or len(value) > 25
                         or any(type(item) not in (float, int) or not isfinite(item) or item <= lower for item in value)):
                     raise ValueError(f"Cenários inválidos em {field.name}")
@@ -52,6 +56,9 @@ class Settings:
             elif field.type is int:
                 if type(value) is not int or value < 1:
                     raise ValueError(f"{field.name} deve ser um inteiro positivo")
+            elif field.name in ("swing_taxa_lado_pct", "swing_slippage_lado_pct"):
+                if type(value) not in (int, float) or not isfinite(value) or not 0 <= value < 100:
+                    raise ValueError(f"{field.name} deve ser percentagem finita entre 0 e menos de 100.")
             elif type(value) not in (int, float) or not isfinite(value) or value <= 0:
                 raise ValueError(f"{field.name} deve ser um número positivo e finito")
         if not 16 <= self.minimo_rsi <= self.historico <= 999:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2 · Caminho até alvos e risco por entrada
+
+- Resistências agrupadas e avaliação do caminho até o objetivo líquido, com alvos matemáticos e técnicos separados.
+- Risco por faixa de entrada, precisão nativa no Markdown e mapa operacional por ativo.
+- Dominância local, auditoria de beta, estudo temporal de repiques e teste isolado da Coinalyze.
+- Metodologias versionadas e comparação de fluxo, zonas, stops e alvos entre coletas compatíveis.
+
 ## 2.1 · Swing spot
 
 - Revisão de reuso e testes isolados de histórico, CCXT e Freqtrade.

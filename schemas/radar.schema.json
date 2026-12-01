@@ -14,10 +14,34 @@
     "rotacao_mercado": {"type": "object", "required": ["versao_metodologia", "estado", "referencia_utc", "pares_relativos", "beta_correlacao", "dominancia"]}
   },
   "allOf": [{
-    "if": {"properties": {"versao_algoritmo": {"const": "2.1"}}},
+    "if": {"properties": {"versao_algoritmo": {"enum": ["2.1", "2.2"]}}},
     "then": {"required": ["swing_trade", "rotacao_mercado", "versoes_metodologia"]}
+  }, {
+    "if": {"properties": {"versao_algoritmo": {"const": "2.2"}}},
+    "then": {
+      "required": ["qualidade", "cenarios_btc"],
+      "properties": {"swing_trade": {"properties": {"ativos": {"additionalProperties": {
+        "required": ["mapa_operacional"], "properties": {"niveis": {"required": ["cenarios_entrada", "caminho_alvos", "cenario_em_foco"],
+          "properties": {"caminho_alvos": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/targetPath"}]},
+                         "cenarios_entrada": {"type": "object", "additionalProperties": {"$ref": "#/$defs/entryScenario"}}}}}
+      }}}}}
+    }
   }],
   "$defs": {
+    "targetPath": {"type": "object", "required": ["preco_entrada", "objetivo_configurado", "resistencias_agrupadas", "objetivos"]},
+    "entryScenario": {
+      "type": "object", "required": ["estado", "zona"],
+      "properties": {"estado": {"enum": ["DADOS INSUFICIENTES", "CALCULADO"]},
+                     "zona": {"type": ["object", "null"]},
+                     "pontos": {"type": "object", "required": ["inferior", "medio", "superior"],
+                                "additionalProperties": {"$ref": "#/$defs/entryPoint"}}}
+    },
+    "entryPoint": {
+      "type": "object", "required": ["entrada", "entrada_com_custos", "risco_pct", "alvos"],
+      "properties": {"entrada": {"type": "number", "exclusiveMinimum": 0},
+                     "risco_pct": {"type": ["number", "null"], "minimum": 0},
+                     "alvos": {"type": "array", "items": {"type": "object", "required": ["matematico", "tecnico", "rr_tecnico"]}}}
+    },
     "utc": {"type": "string", "format": "date-time", "pattern": "Z$"},
     "coverage": {
       "type": "object", "required": ["atualizados", "esperados"],

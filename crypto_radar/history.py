@@ -29,6 +29,7 @@ def comparable_snapshot(report):
 
 def compare_snapshots(previous, current, previous_ref):
     changes = []
+    revisions = []
     repeated = 0
     for market, periods in current["mercados"].items():
         for period, row in periods.items():
@@ -37,6 +38,8 @@ def compare_snapshots(previous, current, previous_ref):
                 continue
             if row["fim_utc"] == old["fim_utc"]:
                 repeated += 1
+                if row != old:
+                    revisions.append({"mercado": market, "periodo": period, "anterior": old, "atual": row})
                 continue
             if row["fim_utc"] > old["fim_utc"]:
                 changes.append({"mercado": market, "periodo": period, "anterior": old, "atual": row})
@@ -44,7 +47,10 @@ def compare_snapshots(previous, current, previous_ref):
               for key, state in current["eventos"].items() if previous["eventos"].get(key) != state]
     return {"estado": "CONFIRMADO", "referencia_anterior_utc": previous_ref,
             "estado_btc_anterior": previous["estado_btc"], "estado_btc_atual": current["estado_btc"],
-            "candles_repetidos": repeated, "mudancas": changes, "eventos": events}
+            "candles_repetidos": repeated, "mudancas": changes, "eventos": events,
+            "novos_fechamentos_por_periodo": {period: sum(row["periodo"] == period for row in changes)
+                                             for period in ("1h", "4h", "1d")},
+            "revisoes_no_mesmo_fechamento": revisions}
 
 
 def store_snapshot(db, key, reference, snapshot):
@@ -58,18 +64,42 @@ def store_snapshot(db, key, reference, snapshot):
 
 def swing_snapshot(report):
     swing = report["swing_trade"]
+    scenarios = {}
+    for name, row in swing["ativos"].items():
+        levels = row["niveis"]
+        scenario = levels.get("cenarios_entrada", {}).get(levels.get("cenario_em_foco"), {})
+        path = (levels.get("caminho_alvos") or {}).get("objetivo_configurado", {})
+        flow = report["mercados"][row["mercado_fluxo"]]["fluxo_cvd"]["janelas"]["4h"]
+        scenarios[name] = {"zona": scenario.get("zona"), "stop": (scenario.get("stop_operacional") or {}).get("preco"),
+                           "alvo_tecnico": (path.get("alvo_tecnico") or {}).get("preco"), "estado_caminho": path.get("estado"),
+                           "cvd_4h": {"fim_utc": flow.get("fim_utc"), "delta_normalizado": flow.get("delta_normalizado")},
+                           "rr": row["medidas_ranking"]["entrada_ajustada_ao_risco"]}
+    dominance = report.get("rotacao_mercado", {}).get("dominancia", {})
+    dominance_snapshot = {"metodo": dominance.get("metodologia"), "observado_utc": dominance.get("observado_em_utc"),
+                          "btc_pct": (dominance.get("dados") or {}).get("btc_pct")} if dominance.get("estado") == "CALCULADO" else None
     return {"classificacoes": {name: {"estado": row["estado"], "macro": row["regime_macro"],
                                       "fim_utc": row["niveis"]["fim_utc"]} for name, row in swing["ativos"].items()},
             "ranking": [row["ativo"] for row in swing["ranking"]["qualidade_setup"] if row["score"] is not None],
-            "candidato": swing["ranking"]["melhor_candidato"]}
+            "candidato": swing["ranking"]["melhor_candidato"], "cenarios": scenarios, "dominancia": dominance_snapshot}
 
 
 def compare_swing(previous, current, reference):
     if previous is None:
-        return {"estado": "DADOS INSUFICIENTES", "explicacao": "Primeira execução compatível de swing."}
+        return {"estado": "DADOS INSUFICIENTES", "explicacao": "Primeira execução compatível de swing na metodologia atual."}
+    scenarios = []
+    for asset, new in current.get("cenarios", {}).items():
+        old = previous.get("cenarios", {}).get(asset)
+        if old and old != new:
+            scenarios.append({"ativo": asset, "mudancas": {key: {"anterior": old.get(key), "atual": value}
+                                                          for key, value in new.items() if old.get(key) != value}})
+    old_dom, new_dom = previous.get("dominancia"), current.get("dominancia")
+    dominance = None
+    if old_dom and new_dom and old_dom["metodo"] == new_dom["metodo"] and old_dom["observado_utc"] < new_dom["observado_utc"]:
+        dominance = {"anterior": old_dom, "atual": new_dom}
     return {"estado": "CONFIRMADO", "referencia_anterior_utc": reference,
             "ranking_anterior": previous["ranking"], "ranking_atual": current["ranking"],
             "candidato_anterior": previous["candidato"], "candidato_atual": current["candidato"],
+            "mudancas_cenarios": scenarios, "dominancia": dominance,
             "mudancas": [{"ativo": name, "anterior": previous["classificacoes"].get(name), "atual": row}
                          for name, row in current["classificacoes"].items()
                          if (row["estado"], row["macro"]) != (previous["classificacoes"].get(name, {}).get("estado"),

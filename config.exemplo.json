@@ -16,6 +16,11 @@
   "swing_objetivo_pct": 10,
   "swing_atr_stop": 1,
   "swing_atr_extensao": 2,
+  "swing_taxa_lado_pct": 0.1,
+  "swing_slippage_lado_pct": 0.05,
+  "swing_rr_minimo": 1.5,
+  "swing_cenarios_relativos_pct": [-5, 0, 5],
+  "swing_cenarios_preco_btc": [65000, 70000, 75000, 80000],
   "swing_pesos": {
     "estrutura": 25,
     "relativa_longa": 20,
