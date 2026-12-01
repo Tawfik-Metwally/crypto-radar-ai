@@ -147,6 +147,7 @@ class AnalysisDataTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
         run_gh.side_effect = fake
         with tempfile.TemporaryDirectory() as tmp:
-            result = latest_report("Example/radar", "radar", Path(tmp), ORIGIN + 8000, 75)
+            result = latest_report("Example/radar", "radar", Path(tmp), ORIGIN + 3605, 75)
             self.assertEqual(result["estado"], "ATRASADO")
             self.assertEqual(result["evento"], "schedule")
+            self.assertEqual(result["fechamento_esperado"]["fim_utc"], utc_text(ORIGIN + 3600))

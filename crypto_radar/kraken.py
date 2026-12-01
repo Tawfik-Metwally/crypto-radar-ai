@@ -139,8 +139,10 @@ def recent_trades(payload):
         raise ValueError("Histórico de execuções indisponível")
     observed = {}
     for row in payload["history"]:
-        value = (datetime.fromisoformat(row["time"].replace("Z", "+00:00")).timestamp(),
-                 row["type"], row["side"], number(row["size"], True))
+        observed_at = datetime.fromisoformat(row["time"].replace("Z", "+00:00"))
+        if observed_at.utcoffset() is None or observed_at.utcoffset().total_seconds() != 0:
+            raise ValueError("Horário da execução fora do padrão UTC")
+        value = (observed_at.timestamp(), row["type"], row["side"], number(row["size"], True))
         trade = row["trade_id"]
         if trade in observed and observed[trade] != value:
             raise ValueError("Execuções conflitantes para o mesmo identificador")

@@ -116,6 +116,7 @@ def parser():
 
     download = commands.add_parser("baixar-relatorio", help="Baixa o artefato recente do GitHub e verifica sua idade UTC")
     download.add_argument("--repositorio", default=DEFAULT_REPO)
+    download.add_argument("--branch", default="main")
     download.add_argument("--tipo", choices=("radar", "pulso"), default="radar")
     download.add_argument("--max-idade-minutos", type=int)
     download.add_argument("--saida", type=Path, default=Path("relatorios/do-github"))
@@ -171,7 +172,7 @@ def main():
             max_age = args.max_idade_minutos if args.max_idade_minutos is not None else (75 if args.tipo == "radar" else 25)
             if max_age <= 0 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", args.repositorio):
                 raise ValueError("Informe um repositório dono/nome e um limite de idade positivo.")
-            status = latest_report(args.repositorio, args.tipo, args.saida, as_of, max_age)
+            status = latest_report(args.repositorio, args.tipo, args.saida, as_of, max_age, args.branch)
             print(json.dumps(status, ensure_ascii=False, indent=2, allow_nan=False))
             return int(status["estado"] != "ATUALIZADO")
         if args.command == "pulso":
