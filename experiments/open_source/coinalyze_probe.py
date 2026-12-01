@@ -88,7 +88,7 @@ def ratio_fields(item):
         return False
     total = long + short
     return ((isclose(total, 100, abs_tol=0.15) or isclose(total, 1, abs_tol=0.005))
-            and (short == 0 or isclose(ratio, long / short, rel_tol=0.04, abs_tol=0.003)))
+            and short > 0 and isclose(ratio, long / short, rel_tol=0.04, abs_tol=0.003))
 
 
 def metric(collected, valid, reason=None, **fields):
@@ -180,9 +180,9 @@ def catalog(markets, exchanges, count):
                      "ohlcv_anunciado": row.get("has_ohlcv_data") is True,
                      "agressor_anunciado": row.get("has_buy_sell_data") is True,
                      "long_short_anunciado": row.get("has_long_short_ratio_data") is True,
-                     "testado": exchange not in chosen and len(chosen) < count}
+                     "selecionado_para_prova": exchange not in chosen and len(chosen) < count}
             by_asset[asset].append(entry)
-            if entry["testado"]:
+            if entry["selecionado_para_prova"]:
                 selected.append(entry)
                 chosen.add(exchange)
     return by_asset, selected
@@ -254,8 +254,8 @@ def verify(client, now, count):
             "liquidacoes": (lambda row: unit in UNITS and all(nonnegative(row.get(k)) for k in ("l", "s")), unit),
             "long_short": (ratio_fields, "razão e %"),
             "ohlcv": (lambda row: candle_values(row, lambda v: finite(v) and v > 0) and nonnegative(row.get("v")), unit),
-            "funding_historico": (lambda row: candle_values(row, finite), "%"),
-            "funding_previsto_historico": (lambda row: candle_values(row, finite), "%")}
+            "funding_historico": (lambda row: candle_values(row, finite), "taxa nativa, escala histórica pendente"),
+            "funding_previsto_historico": (lambda row: candle_values(row, finite), "taxa nativa, escala histórica pendente")}
         accepted = {}
         for name, (predicate, dimension) in specs.items():
             historical_funding = name.startswith("funding")
@@ -269,8 +269,18 @@ def verify(client, now, count):
                                                                      measurements[series]["unidade"])
                                                     for label, hours in (("1h", 1), ("4h", 4), ("24h", 24), ("7d", 168))}
         synced = accepted["oi_15m"].keys() & accepted["oi_usd_15m"].keys()
+        comparable = sorted(synced & accepted["ohlcv"].keys())[-4:]
+        checks = []
+        if unit == "BASE_ASSET" and contract["cotacao"] in ("USD", "USDT", "USDC"):
+            for stamp in comparable:
+                expected = accepted["oi_15m"][stamp]["c"] * accepted["ohlcv"][stamp]["c"]
+                observed = accepted["oi_usd_15m"][stamp]["c"]
+                if expected > 0:
+                    checks.append(isclose(observed, expected, rel_tol=0.15))
         measurements["unidades_oi"] = {"unidade_catalogo": unit, "horarios_em_comum": len(synced),
-                                         "conversao_usd_confirmada_pelo_endpoint": bool(synced and unit in UNITS),
+                                         "usd_documentado_e_recebido": bool(synced and unit in UNITS),
+                                         "comparacoes_oi_base_vezes_preco": len(checks),
+                                         "comparacoes_dentro_da_margem_de_15pct": sum(checks),
                                          "conversao_base_por_contrato": "NÃO VERIFICADA"}
         measurements["cvd_futures_4h"] = cvd(accepted["ohlcv"], stop, contract["agressor_anunciado"], unit)
         measurements["volume_comprador"] = metric(

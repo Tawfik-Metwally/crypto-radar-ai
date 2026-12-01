@@ -3,10 +3,22 @@ import unittest
 from pathlib import Path
 
 from crypto_radar.delivery import ARCHIVE, check, generate
+from crypto_radar.report import derivative_availability
 from experiments.open_source.coinalyze_probe import STEP, aggression, catalog, cvd, history, variations
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_numeric_delivery_requires_values_and_the_reader_verifies_access(self):
+        row = {"estado": "INCONCLUSIVO", "mercados": {"PF_XBTUSD": {"fontes": {}}}}
+        empty = derivative_availability(row)
+        self.assertEqual(empty["acesso_api"], "RESPONDEU")
+        self.assertFalse(empty["entrega"]["valores_no_relatorio"])
+        self.assertFalse(empty["entrega"]["acessivel_ia"])
+        row["mercados"]["PF_XBTUSD"]["funding"] = {"ultimo_liquidado": {"taxa": 0}}
+        local = derivative_availability(row)
+        self.assertTrue(local["entrega"]["valores_no_relatorio"])
+        self.assertIsNone(local["entrega"]["acessivel_ia"])
+
     def test_reads_compressed_prices_and_sqlite_with_checksum(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

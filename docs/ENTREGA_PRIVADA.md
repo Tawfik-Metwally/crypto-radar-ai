@@ -1,0 +1,53 @@
+# Entrega privada de dados para o Crypto Radar AI
+
+## Repositórios e custódia
+
+O [crypto-radar-ai](https://github.com/Tawfik-Metwally/crypto-radar-ai) abriga o motor, os testes e a documentação do portfólio. O [crypto-radar-data](https://github.com/Tawfik-Metwally/crypto-radar-data) é privado e contém apenas um acionador manual. O acionador executa o workflow reutilizável e baixa o código público pelo mesmo SHA revisado. As rotinas de candles, RSI, MACD, CVD Spot e SQLite são as mesmas do radar. O projeto público mantém suas saídas existentes. A prova privada usa runner padrão e não tem agendamento.
+
+Os modos disponíveis são `sintetico`, `coinalyze` e `fontes`. O primeiro usa candles e números fictícios. O segundo consulta a Coinalyze com autenticação e conserva só a evidência de cobertura, integridade e tempo de resposta. O terceiro faz consultas pontuais às fontes alternativas e registra apenas os campos presentes. O fluxo de rotina poderá gerar artefatos de mercado reais na conta privada apenas para fontes cujo uso esteja documentado ou autorizado no escopo de armazenamento privado e análise pelo provedor escolhido.
+
+## Prova sintética e interpretação dos arquivos
+
+Escolha `sintetico` em **Actions → Prova privada do radar → Run workflow**, na branch principal. O ZIP `radar-dados-sinteticos` contém:
+
+- `entrega.json`, com referência UTC e checksum de cada arquivo.
+- `market_data.json.gz`, com candles do mesmo formato do projeto, indicadores históricos e intrabar.
+- `radar.json`, com o relatório sintético e campos separados de funding, OI, CVD Futures, liquidação por lado, dominância e capitalização.
+- `historico.sqlite3`, com snapshots do mesmo mecanismo de comparação do radar real.
+
+Para validar no chat que consumirá os dados, use o conector GitHub com acesso ao repositório privado. Baixe o ZIP da execução escolhida, confira o SHA-256 e reconstrua os dois últimos candles de 1h de `BINANCE:BTCUSDT`. Verifique se o candle final em formação aparece separado, informe o CVD Spot e calcule a variação de OI a partir dos dois números fictícios. Abra o SQLite em modo de leitura, descompacte um snapshot e compare o fechamento de 1h com o JSON. O script local também verifica essa combinação com `python -m crypto_radar.delivery verificar <diretório>`.
+
+| Etapa | Critério operacional |
+|---|---|
+| Coletado | A fonte ou o gerador sintético entregou a observação. |
+| Validado | Unidade, timestamp, forma, integridade e cobertura passaram pelos testes da métrica. O sucesso de uma janela ou contrato não implica os demais. |
+| Armazenado | O arquivo autorizado contém o valor e o manifesto identifica o conteúdo. A Coinalyze, na prova, grava apenas o resultado da validação. |
+| Acessível pela IA | O chat consumidor consegue baixar a cópia autorizada, verificar referência e integridade e ler o próprio valor. Acesso ao repositório ou ao manifesto, por si só, é evidência de uma etapa anterior. |
+
+O GitHub permite limitar o aplicativo ao repositório previsto. Essa permissão é concedida à instalação do aplicativo e à conta conectada. O teste precisa acontecer no chat de destino, pois o acesso ao aplicativo e as ferramentas disponíveis podem variar. [Acesso ao GitHub no ChatGPT](https://help.openai.com/pt-br/articles/11145903-connecting-github-to-chatgpt) e [download de artefatos no GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+
+## Coinalyze autenticada
+
+1. Entre ou crie conta no site da Coinalyze e, com a sessão aberta, volte à [documentação oficial da API](https://api.coinalyze.net/v1/doc/) para gerar a chave gratuita.
+2. Abra a [página de segredos do repositório privado](https://github.com/Tawfik-Metwally/crypto-radar-data/settings/secrets/actions). Escolha **New repository secret**, use `COINALYZE_API_KEY` em **Name**, cole a chave em **Secret** e salve. A prova passa a chave apenas para o passo de consulta, no cabeçalho HTTP `api_key`. URLs, cabeçalhos e respostas de erro com corpo ficam fora dos logs. [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+3. O modo `coinalyze` confirma o catálogo de perpétuos por ativo e exchange e consulta por padrão até duas exchanges por ativo. Testa funding atual, previsto e histórico de ambos, OI nativo e em USD, variações de 1h, 4h, 24h e 7d, OHLCV, volume comprador, lado das liquidações e long/short ratio. A consulta histórica usa a abertura UTC documentada e exclui o bucket ainda aberto. A prova de CVD exige 16 candles de 15min contíguos com `has_buy_sell_data` e `0 ≤ bv ≤ v`; calcula a soma de `2 × bv − v` na unidade declarada pelo mercado. Não interpreta essa unidade como unidades do ativo quando o catálogo diz contratos ou cotação.
+4. O relatório registra duração e código HTTP por chamada e idade do último valor. A faixa de atualidade adotada é de até 15 minutos para o snapshot e até o último bucket fechado no histórico. A prova limita seu tráfego a 36 unidades por minuto, com folga em relação às 40 disponíveis, respeita o custo de um por símbolo e registra `Retry-After` se receber 429. Um teste pontual não estabelece SLA. A documentação informa retenção de cerca de 1.500–2.000 observações intradiárias e sem expiração diária configurada. [Contrato de campos e unidades](https://api.coinalyze.net/v1/doc/api-spec.json).
+
+O texto público da Coinalyze confirma consulta gratuita e pede atribuição para usos públicos. O escopo de armazenar valores privados no GitHub e transferi-los à OpenAI ainda requer esclarecimento. [Matriz por fonte](PERMISSOES_DADOS.md).
+
+## Custo e retenção
+
+O GitHub Free inclui **500 MB** de artefatos e **US$ 12 de computação mensal** por conta. Na tarifa publicada de **US$ 0,006/minuto** do runner Linux padrão de dois núcleos, isso equivale a cerca de 2.000 minutos se a franquia for usada somente nessa classe. O armazenamento e a computação são compartilhados com outros usos elegíveis da mesma conta. O GitHub permite configurar entre 1 e 400 dias de retenção em repositórios privados, sujeito ao limite da organização. A prova usa um dia. Com 24 coletas por dia e cerca de 2,22 MB por histórico compactado, o arquivo Spot sozinho ocuparia aproximadamente 53 MB em trânsito com retenção de um dia. O ZIP, o relatório numérico, o histórico SQLite, a CI e outros repositórios precisam entrar na medição antes de ativar um agendamento. [Franquias](https://docs.github.com/en/billing/concepts/product-billing/github-actions), [tarifas](https://docs.github.com/en/billing/reference/actions-runner-pricing) e [retenção em repositórios privados](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-repository).
+
+## Fontes redundantes por indicador
+
+| Indicador | Candidato gratuito e cobertura | Qualidade e limitações que impedem substituição automática |
+|---|---|---|
+| OHLCV e indicadores técnicos | Binance Vision fornece arquivos históricos Spot e Futures para o formato original. Coinalyze tem OHLCV por contrato quando anunciado. OKX e Hyperliquid oferecem candles dos seus próprios mercados. | Visão histórica tem atraso de publicação e termos de hospedagem próprios. Cada exchange tem preço e fluxo diferentes. Reutilizar o motor de indicadores preserva a separação entre fechado e intrabar. Freqtrade e CCXT podem ajudar a testar ou normalizar aquisições. Sua licença cobre o software. |
+| Funding atual, previsto e histórico | Coinalyze oferece os quatro endpoints. OKX, Bybit e Hyperliquid fornecem financiamento com regras próprias e histórico documentado. | Comparar taxas por janela e distinguir previsto de liquidado. O funding Hyperliquid é pago de hora em hora. A OKX expõe `fundingRate` e `fundingTime`. Mapeamento do próximo funding requer validação por contrato. |
+| OI atual, histórico e mudanças | Coinalyze tem histórico com conversão opcional a USD. Kraken e Binance Futures já foram testadas. OKX tem OI em contratos, unidade da moeda e USD. Bybit documenta histórico. Hyperliquid oferece snapshot por mercado. | OI de um mercado é distinto de agregado global. O histórico por instrumento precisa existir antes de calcular 1h/4h/24h/7d. O retrato atual da Hyperliquid não comprova esse histórico. A Binance Futures nativa devolveu 451 no runner anterior; a rota não foi redirecionada. |
+| CVD Spot e Futures | Binance Spot entrega total e comprador agressor. Em Futures, Coinalyze anuncia `bv` por contrato quando disponível. Binance Vision Futures pode fornecer o mesmo par de campos em arquivos fechados. Kraken fornece compras e vendas agressoras. | Candles contendo só volume total não permitem reconstruir CVD. Em OKX, Hyperliquid e Bybit, uma amostra de trades com lado só serve à janela observada. Para reconstruir CVD de sessão é necessário histórico de trades contínuo, alinhado, completo e autorizado. |
+| Liquidações por lado e long/short | Coinalyze documenta longs e shorts por bucket e ratio separado. Bybit oferece fluxo público de liquidações e histórico de long/short para mercados elegíveis. O histórico/execuções da Kraken pode identificar lados em parte das janelas. | Lado da ordem, lado da posição liquidada e proporção de contas precisam ficar distintos. O fluxo Bybit exige registro contínuo e termos compatíveis. Uma leitura isolada no GitHub Actions não é o total da sessão. |
+| Dominância e capitalização | CoinGecko traz as participações do radar. CoinPaprika traz capitalização global e dominância BTC atuais. Coin Metrics libera métricas históricas por ativo em CSV com licença não comercial. DefiLlama é candidato para stablecoins on-chain. | Fontes têm universos distintos. Sem denominador equivalente, capitalização on-chain não substitui o total global e a dominância de ETH ou stablecoins. O arquivo Coin Metrics é útil como validação cruzada, não como série global pronta. DefiLlama restringe espelhamento e republicação. |
+
+Referências de campo e qualidade: [Coinalyze](https://api.coinalyze.net/v1/doc/), [OKX v5](https://www.okx.com/docs-v5/en/), [funding da Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding), [dados de mercado da Bybit](https://bybit-exchange.github.io/docs/api-explorer/v5/market/market), [liquidações Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/all-liquidation), [CoinPaprika Global](https://docs.coinpaprika.com/api-reference/global/get-market-overview-data), [CSV comunitário Coin Metrics](https://github.com/coinmetrics/data) e [termos da DefiLlama](https://defillama.com/terms).

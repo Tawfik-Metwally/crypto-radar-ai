@@ -4,6 +4,7 @@ import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from math import isfinite
 
 from .analysis import classify, closed_tail, market_structure, relative_strength, relative_volume, rsi_wilder
 from .checklist import btc_checklist
@@ -317,11 +318,28 @@ def module_quality(report):
             "backtest_de_swing": "NÃO VERIFICADO FORA DA AMOSTRA"}
 
 
+def has_derivative_value(market):
+    funding = market.get("funding", {})
+    oi = market.get("open_interest", {})
+    flow = market.get("fluxo_cvd", {})
+    liquidations = market.get("liquidacoes", {})
+    values = ((funding.get("ultimo_liquidado") or {}).get("taxa"),
+              (funding.get("previsto") or {}).get("taxa"),
+              (funding.get("referencia_mark_price") or {}).get("taxa_referencia"),
+              (oi.get("atual") or {}).get("base"),
+              *(row.get("base_pct") for row in oi.get("variacoes", {}).values()),
+              *(row.get("cvd_base") for row in flow.get("janelas", {}).values()),
+              *(row.get("volume_base") for row in liquidations.get("janelas", {}).values()))
+    return any(type(value) in (int, float) and isfinite(value) for value in values)
+
+
 def derivative_availability(derivatives):
-    numeric = sum("fontes" in row for row in derivatives.get("mercados", {}).values())
+    markets = derivatives.get("mercados", {})
+    numeric = sum(has_derivative_value(row) for row in markets.values())
     masked = derivatives.get("modo") == "somente_status"
     checks = derivatives.get("validacao_por_mercado", {})
-    reachable = bool(numeric or any(row.get("estado") != "FONTE INDISPONÍVEL" for row in checks.values()))
+    reachable = bool(numeric or any("fontes" in row for row in markets.values())
+                     or any(row.get("estado") != "FONTE INDISPONÍVEL" for row in checks.values()))
     if derivatives["estado"] == "FONTE INDISPONÍVEL":
         access = "INDISPONÍVEL"
     else:
@@ -334,6 +352,10 @@ def derivative_availability(derivatives):
             "escopo_publicacao": "SOMENTE COBERTURA" if masked else "PROVENIÊNCIA DO PROVEDOR",
             "analise_numerica": "DISPONÍVEL POR MERCADO" if numeric else "INDISPONÍVEL",
             "mercados_com_metricas_publicadas": numeric,
+            "entrega": {"coletado": retrieved, "validado": derivatives["estado"] == "CONFIRMADO" if reachable else None,
+                        "valores_no_relatorio": bool(numeric), "armazenado_remotamente": None if numeric else False,
+                        "acessivel_ia": None if numeric else False,
+                        "evidencia_acesso": "A descoberta e a leitura pelo consumidor ocorrem depois da coleta."},
             "capacidades_fonte": ({"funding": True, "open_interest": True, "cvd_de_agressao": True, "historico": True,
                                     "ohlcv": derivatives.get("rede") != "Kraken Futures",
                                     "liquidacoes": derivatives.get("rede") == "Kraken Futures"}

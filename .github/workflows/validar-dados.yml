@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       modo:
-        description: Prova sintética ou cobertura autenticada de Coinalyze
+        description: Prova sintética, Coinalyze ou cobertura das fontes públicas alternativas
         required: true
         type: string
     secrets:
@@ -68,5 +68,25 @@ jobs:
         with:
           name: coinalyze-cobertura
           path: relatorios/coinalyze-cobertura.json
+          if-no-files-found: error
+          retention-days: 1
+  alternatives:
+    if: github.repository == 'Tawfik-Metwally/crypto-radar-data' && github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.modo == 'fontes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Tawfik-Metwally/crypto-radar-ai
+          ref: ${{ inputs.codigo_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -I experiments/open_source/mercados_redundantes.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cobertura-fontes-alternativas
+          path: relatorios/cobertura-fontes-alternativas.json
           if-no-files-found: error
           retention-days: 1
