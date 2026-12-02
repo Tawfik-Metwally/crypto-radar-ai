@@ -117,6 +117,44 @@ class IntegrityTests(unittest.TestCase):
         self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, {**opened, "caixa_usd": float("nan")}, ACCOUNT, [BUY], MARKETS)
         self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, {**stopped, "drawdown_max_pct": 0}, ACCOUNT, [BUY], MARKETS)
 
+    def test_checkpoint_rejects_receipts_beyond_the_processed_cutoff(self):
+        _, opened, _ = checkpoints()
+        future = {**WAIT, "decidido_utc": utc_text(START + 240)}
+        with_future_receipt = deepcopy(opened)
+        with_future_receipt["decisoes_processadas"].append({"decisao": future, "estado": "REGISTRADA"})
+        self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, with_future_receipt, ACCOUNT, [BUY, future], MARKETS)
+        at_purchase = {**opened, "referencia_utc": BUY["entrada_utc"]}
+        self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, at_purchase, ACCOUNT, [BUY], MARKETS)
+
+    def test_checkpoint_accepts_legacy_purchase_and_observation_at_the_cutoff(self):
+        initial, _, _ = checkpoints()
+        at_cursor = initial["referencia_utc"]
+        legacy = {**INITIAL, "id": "eth-legada", "mercado": "BITSTAMP:ETHUSD", "entrada_utc": at_cursor, "taxa_pct": 0}
+        observation = {**WAIT, "decidido_utc": at_cursor}
+        future = {**WAIT, "id": "futura", "decidido_utc": utc_text(START + 240)}
+        state = advance(initial, {}, timestamp(at_cursor), [legacy, observation], MARKETS)
+        self.assertEqual([row["estado"] for row in state["decisoes_processadas"]], ["IMPORTADA", "APLICADA", "REGISTRADA"])
+        validate_checkpoint(state, ACCOUNT, [legacy, observation, future], MARKETS)
+
+    def test_checkpoint_requires_a_position_or_closure_for_every_accepted_purchase(self):
+        initial, opened, stopped = checkpoints()
+        missing_closure = deepcopy(stopped)
+        self.assertEqual(missing_closure["operacoes_encerradas"].pop()["decisao"], BUY)
+        self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, missing_closure, ACCOUNT, [BUY], MARKETS)
+
+        missing_position = deepcopy(opened)
+        removed = missing_position["posicoes"].pop(ETH)
+        value = removed["quantidade"] * missing_position["marcacoes_usd"][ETH]
+        missing_position["caixa_usd"] += value
+        missing_position["exposicao_usd"] -= value
+        self.assert_code("CHECKPOINT_INVALID", validate_checkpoint, missing_position, ACCOUNT, [BUY], MARKETS)
+
+        refused = deepcopy(initial)
+        refused["decisoes_processadas"].append({"decisao": BUY, "estado": "RECUSADA"})
+        self.assertNotIn(ETH, refused["posicoes"])
+        self.assertEqual(refused["operacoes_encerradas"], [])
+        validate_checkpoint(refused, ACCOUNT, [BUY], MARKETS)
+
     def test_transitions_preserve_history_counters_and_same_cursor(self):
         initial, opened, stopped = checkpoints()
 
@@ -141,7 +179,8 @@ class IntegrityTests(unittest.TestCase):
         altered = deepcopy(stopped)
         altered["operacoes_encerradas"][0]["saida"]["motivo"] = "editado"
         self.assert_code("CLOSED_PREFIX", compare, stopped, altered)
-        self.assert_code("CURSOR_REGRESSION", compare, opened, {**opened, "referencia_utc": initial["referencia_utc"]})
+        earlier = advance(start_book(10000, INITIAL), {BITSTAMP: [bar(START)]}, START + 60, [BUY], MARKETS)
+        self.assert_code("CURSOR_REGRESSION", compare, initial, earlier)
         for key in ("candles_verificados", "taxas_usd", "pico_patrimonio_usd", "drawdown_max_pct"):
             previous = {**opened, key: opened[key] + 1}
             current = opened
@@ -150,9 +189,8 @@ class IntegrityTests(unittest.TestCase):
                 current = {**opened, "drawdown_max_pct": 1}
             self.assert_code("COUNTER_REGRESSION", compare, previous, current)
         self.assert_code("COUNTER_REGRESSION", compare, opened, {**opened, "candles_por_mercado": {}})
-        applied = deepcopy(initial)
-        applied["decisoes_processadas"].append({"decisao": BUY, "estado": "APLICADA"})
-        self.assert_code("SAME_CURSOR_CONFLICT", compare, initial, applied)
+        before_buy = advance(initial, {BITSTAMP: [bar(START + 120)]}, START + 180, [], MARKETS)
+        self.assert_code("SAME_CURSOR_CONFLICT", compare, before_buy, opened, previous=[])
         altered = {**initial, "caixa_usd": initial["caixa_usd"] - 1, "patrimonio_usd": initial["patrimonio_usd"] - 1,
                    "realizado_usd": initial["realizado_usd"] - 1, "retorno_pct": initial["retorno_pct"] - 0.01,
                    "drawdown_max_pct": 1}
@@ -225,3 +263,16 @@ class IntegrityTests(unittest.TestCase):
                 self.assertEqual(self.verify(**options), ("RECUSADA", expected))
         self.assertEqual(self.verify([{**BUY, "execucao": None}, WAIT]), ("RECUSADA", "OPEN_MODE_REQUIRED"))
         self.assertEqual(self.verify([BUY, {**WAIT, "decidido_utc": utc_text(START + 60)}]), ("RECUSADA", "LATE_PROOF"))
+
+    def test_unverified_commit_still_checks_all_execution_minutes_and_purchase_modes(self):
+        legacy = {**INITIAL, "id": "legada", "entrada_utc": BUY["entrada_utc"]}
+        for unavailable in ({"commit_raw": None}, {"is_ancestor": None}, {"commit_raw": None, "is_ancestor": None}):
+            for entry in (utc_text(START + 60), BUY["entrada_utc"]):
+                with self.subTest(unavailable=unavailable, entry=entry):
+                    created = BUY["entrada_utc"]
+                    self.assertEqual(self.verify([{**BUY, "entrada_utc": entry}, WAIT], index=1,
+                                                 comment_changes={"created_at": created, "updated_at": created},
+                                                 **unavailable), ("RECUSADA", "LATE_PROOF"))
+            with self.subTest(unavailable=unavailable):
+                self.assertEqual(self.verify([legacy, WAIT], index=1, **unavailable), ("RECUSADA", "OPEN_MODE_REQUIRED"))
+                self.assertEqual(self.verify(index=1, **unavailable), ("PENDENTE", "UNVERIFIED_COMMIT"))

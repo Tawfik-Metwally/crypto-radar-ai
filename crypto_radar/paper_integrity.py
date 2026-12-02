@@ -8,7 +8,7 @@ from math import isclose, isfinite
 from urllib.parse import urlsplit
 
 from .market import BITSTAMP, utc_text
-from .paper_portfolio import OBSERVATIONS, exposure, pending_decisions, validate_instruction
+from .paper_portfolio import OBSERVATIONS, exposure, needs_open, pending_decisions, validate_instruction
 
 
 class IntegrityError(ValueError):
@@ -118,7 +118,7 @@ def nonnegative_int(value):
     return type(value) is int and value >= 0
 
 
-def check_receipts(state, published):
+def check_receipts(state, published, cursor):
     receipts = state["decisoes_processadas"]
     require(type(receipts) is list and bool(receipts), "CHECKPOINT_INVALID")
     buys, ids, received = {}, set(), []
@@ -131,6 +131,9 @@ def check_receipts(state, published):
             valid = (status == "RECUSADA" and side in INSTRUCTIONS or status == "REGISTRADA" and side in OBSERVATIONS
                      or status == "APLICADA" and side in (BUY, SELL))
         require(valid and identifier(token) and token not in ids, "CHECKPOINT_INVALID")
+        minute = decision_minute(decision)
+        require(minute <= cursor and (minute < cursor or status != "APLICADA" or not needs_open(decision)),
+                "CHECKPOINT_INVALID")
         ids.add(token)
         received.append(decision)
         if side == BUY and status in ("IMPORTADA", "APLICADA"):
@@ -163,14 +166,14 @@ def validate_checkpoint(state, account, decisions, markets):
         require(type(state["versao"]) is int and state["versao"] == 2 and state["moeda"] == "USD", "CHECKPOINT_INVALID")
         require(canonical(state["capital_inicial_usd"]) == canonical(account["capital_inicial_usd"]) and
                 canonical(state["decisao_inicial"]) == canonical(account["decisao"]), "CHECKPOINT_INVALID")
-        time_utc(state["referencia_utc"], minute=True)
+        cursor = time_utc(state["referencia_utc"], minute=True)
         require(decision_minute(account["decisao"]) == validate_instruction(account["decisao"], markets),
                 "CHECKPOINT_INVALID")
         published = [account["decisao"], *decisions]
         for decision in published:
             require(identifier(decision["id"]), "CHECKPOINT_INVALID")
             decision_minute(decision)
-        buys = check_receipts(state, published)
+        buys = check_receipts(state, published, cursor)
         pending_decisions(state, decisions, markets)
 
         positions, marks, closed, counts = (state[key] for key in
@@ -193,6 +196,7 @@ def validate_checkpoint(state, account, decisions, markets):
             require(type(operation["saida"]) is dict and token not in registered and canonical(decision) == buys.get(token),
                     "CHECKPOINT_INVALID")
             registered.add(token)
+        require(registered == set(buys), "CHECKPOINT_INVALID")
         check_valuation(state)
     except INPUT_ERRORS as error:
         raise IntegrityError("CHECKPOINT_INVALID") from error
@@ -310,20 +314,23 @@ def verify_receipt(comment, *, expected_repo, expected_issue_url, allowed_user_i
         evidence["commit"] = payload["commit"]
         require(expected_commit is None or expected_commit == payload["commit"], "COMMIT_MISMATCH")
         require(is_ancestor is not False, "NOT_ANCESTOR")
-        if is_ancestor is None or commit_raw is None:
-            verify_batch(payload, current_decisions, index, pending=True)
-            return result("PENDENTE", "UNVERIFIED_COMMIT")
-        require(type(commit_raw) is bytes, "BATCH_MISMATCH")
-        require(sha256_bytes(commit_raw) == payload["sha256"], "HASH_MISMATCH")
-        try:
-            document = strict_load(commit_raw)
-        except IntegrityError as error:
-            raise IntegrityError("BATCH_MISMATCH") from error
-        require(type(document) is list, "BATCH_MISMATCH")
-        require(prefix_of(document, current_decisions), "PREFIX_MISMATCH")
-        batch = verify_batch(payload, document, index, pending=False)
+        unverified = is_ancestor is None or commit_raw is None
+        if unverified:
+            batch = verify_batch(payload, current_decisions, index, pending=True)
+        else:
+            require(type(commit_raw) is bytes, "BATCH_MISMATCH")
+            require(sha256_bytes(commit_raw) == payload["sha256"], "HASH_MISMATCH")
+            try:
+                document = strict_load(commit_raw)
+            except IntegrityError as error:
+                raise IntegrityError("BATCH_MISMATCH") from error
+            require(type(document) is list, "BATCH_MISMATCH")
+            require(prefix_of(document, current_decisions), "PREFIX_MISMATCH")
+            batch = verify_batch(payload, document, index, pending=False)
         require(all(created < decision_minute(item) for item in batch), "LATE_PROOF")
         require(all(item["lado"] != BUY or item.get("execucao") == "ABERTURA_1M" for item in batch), "OPEN_MODE_REQUIRED")
     except IntegrityError as error:
         return result("RECUSADA", "COMMENT_INVALID" if error.code == "TIME_INVALID" else error.code)
+    if unverified:
+        return result("PENDENTE", "UNVERIFIED_COMMIT")
     return result("VALIDA", "OK")
