@@ -3,10 +3,12 @@
 import logging
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from time import monotonic
+from datetime import datetime
+from time import monotonic, time
 
 from .coinalyze import Client
 from .coinalyze_aggregate import collect as collect_coinalyze
+from .dominance import MAX_AGE
 from .dominance_basket import dominance
 from .flow_comparison import spot_futures_comparison
 from .historical_archive import research_archive, save_private_archive
@@ -64,6 +66,20 @@ def availability(spot, manifest, kraken, coinalyze, context, cmc):
             "coinalyze": {"arquivo": "coinalyze.json", "estado": coinalyze["estado"],
                           "cobertura_por_contrato": "qualidade_por_contrato"},
             "contexto": {key: value["estado"] for key, value in context.items() if isinstance(value, dict)}}
+
+
+def dominance_gate(shares, cmc, now):
+    basket_ok = shares["estado"] == "CALCULADO" and shares.get("amostras", 0) >= 90
+    current = cmc["series"].get("global_atual", {})
+    observations = current.get("observacoes", ())
+    dominance_stamp = observations[-1].get("dominancia_observada_utc") if observations else None
+    stamp = coinmarketcap.instant(dominance_stamp or current.get("ultimo_utc"), now)
+    global_ok = (current.get("validado") is True and stamp is not None
+                 and now - datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() <= MAX_AGE)
+    if global_ok and not basket_ok:
+        LOG.warning("Cesta auxiliar Coin Metrics: %s (%d amostras). Dominância global CoinMarketCap atualizada e validada.",
+                    shares["estado"], shares.get("amostras", 0))
+    return basket_ok or global_ok, global_ok
 
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
@@ -127,9 +143,10 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     history_ok = all(row["periodos"][period]["fechados"] for row in manifest["mercados"].values()
                      for period in ("1h", "1d"))
     sample_days = shares.get("amostras", 0)
-    dominance_ok = shares["estado"] == "CALCULADO" and sample_days >= 90
+    dominance_ok, global_ok = dominance_gate(shares, cmc, max(as_of, int(time())))
     coverage = {"spot": technical["atualizados"], "spot_esperado": technical["esperados"], "kraken": len(covered),
-                "dominancia_dias": sample_days, "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"],
+                "dominancia_dias": sample_days, "dominancia_cesta": shares["estado"], "dominancia_global_atualizada": global_ok,
+                "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"],
                 "historico_operacional_exportados": operating[0]["exportados"], "coinmarketcap": cmc["estado"]}
     return coverage, int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
                          or not dominance_ok or not history_ok)

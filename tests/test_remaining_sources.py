@@ -11,6 +11,7 @@ from crypto_radar.coinalyze import Client
 from crypto_radar.historical_archive import save_private_archive
 from crypto_radar.market import BITSTAMP, Candle, timestamp
 from crypto_radar.operational_archive import consolidate, selection_plan
+from crypto_radar.private_delivery import dominance_gate
 from crypto_radar.providers import coinalyze_spot, coinmarketcap
 
 
@@ -124,3 +125,27 @@ class CoinMarketCapTests(unittest.TestCase):
         data, status = coinmarketcap.sdk_request(method, SDKError, received=[(200, payload)])
         self.assertEqual(data, payload["data"])
         self.assertEqual((status["http"], status["creditos"], status["erro_modelo_sdk"]), (200, 1, "KeyError"))
+
+
+class PrivateDominanceGateTests(unittest.TestCase):
+    def test_stale_basket_warns_when_global_dominance_is_current(self):
+        basket = {"estado": "DESATUALIZADO", "amostras": 119}
+        cmc = {"series": {"global_atual": {"validado": True, "ultimo_utc": "2026-12-01T17:58:59.999Z"}}}
+        with self.assertLogs("crypto_radar.private_delivery", level="WARNING") as warning:
+            self.assertEqual(dominance_gate(basket, cmc, STOP), (True, True))
+        self.assertIn("DESATUALIZADO", warning.output[0])
+        self.assertEqual(basket["estado"], "DESATUALIZADO")
+
+    def test_stale_or_unvalidated_global_dominance_does_not_pass(self):
+        basket = {"estado": "DESATUALIZADO", "amostras": 119}
+        for snapshot in (
+            {"validado": False, "ultimo_utc": "2026-12-01T17:59:00Z"},
+            {"validado": True, "ultimo_utc": "2026-12-01T17:59:00Z",
+             "observacoes": [{"dominancia_observada_utc": "2026-12-01T16:59:59.999Z"}]},
+            {"validado": True, "ultimo_utc": "2026-12-01T18:00:01Z"},
+        ):
+            with self.subTest(snapshot=snapshot):
+                self.assertEqual(dominance_gate(basket, {"series": {"global_atual": snapshot}}, STOP), (False, False))
+
+    def test_current_basket_preserves_fallback_without_coinmarketcap(self):
+        self.assertEqual(dominance_gate({"estado": "CALCULADO", "amostras": 90}, {"series": {}}, STOP), (True, False))
