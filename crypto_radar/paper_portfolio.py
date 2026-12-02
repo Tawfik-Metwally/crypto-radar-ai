@@ -2,7 +2,7 @@
 
 from collections import deque
 from copy import deepcopy
-from math import fsum, isfinite
+from math import fsum, isclose, isfinite
 
 from .market import BITSTAMP, floor_period, timestamp, utc_text
 from .paper import MINUTE, exit_fill, validate_decision
@@ -168,6 +168,14 @@ def buy(book, decision, candle, fx=None, *, execution_v2=False, diagnostic=None)
     quantity = amount / usd
     if v2 and (not finite(quantity) or quantity <= 0):
         raise ValueError(DATA)
+    if v2:
+        if diagnostic is not None:
+            diagnostic["quantidade_candidata_base"] = quantity
+        if quantity > candle.volume and not isclose(quantity, candle.volume, rel_tol=1e-12, abs_tol=0):
+            reason = "MARKET_V2_VOLUME_INSUFFICIENT"
+            if diagnostic is not None:
+                diagnostic["codigo_recusa"] = reason
+            return reason, None
     book["caixa_usd"] -= amount + fee
     book["taxas_usd"] += fee
     position = {"decisao": deepcopy(decision), "quantidade": quantity}
@@ -281,15 +289,15 @@ def valuation(book, cursor, end, missing):
     return book
 
 
-def index_candles(series, v2_minutes):
+def index_candles(series, v2_minutes, *, strict=False):
     indexed, checked = {}, {}
     for market, candles in series.items():
         indexed[market], checked[market] = {}, {}
         for bar in candles:
             start = bar.start
-            if v2_minutes and type(start) not in (int, float):
+            if (strict or v2_minutes) and type(start) not in (int, float):
                 continue
-            if start in v2_minutes:
+            if strict or start in v2_minutes:
                 unique = start not in checked[market]
                 checked[market][start] = bar if unique and valid_execution_candle(bar, start) else None
             elif bar.closed and bar.end == start + MINUTE:
@@ -297,32 +305,54 @@ def index_candles(series, v2_minutes):
     return indexed, checked
 
 
-def advance(saved, series, as_of, decisions, markets, *, execution_v2=False):
+def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, temporal=None, temporal_result=None):
+    if temporal_result is not None and (type(temporal_result) is not dict or temporal_result):
+        raise ValueError("TEMPORAL_RESULT_INVALID")
+    if temporal is not None and (type(temporal_result) is not dict or execution_v2 is not True
+                                 or type(saved.get("versao")) is not int or saved["versao"] != 2):
+        raise ValueError("TEMPORAL_MODE_INVALID")
     book = migrate_book(saved)
     cursor = timestamp(book["referencia_utc"])
     end = floor_period(as_of, MINUTE)
     if cursor > end:
         raise ValueError("A referência da coleta antecede o checkpoint da carteira.")
     pending = deque(pending_decisions(book, decisions, markets))
+    if temporal is not None:
+        from .paper_gate import validate_plan
+
+        validate_plan(temporal, pending)
+        if temporal["state"] == "BLOCKED":
+            temporal_result.update(state="BLOQUEADO", reason=temporal["reason"], blocked_at_utc=utc_text(cursor), ids=[])
+            return book
+        by_id = temporal["by_id"]
     v2_minutes = {minute for minute, decision in pending if "versao_execucao" in decision}
     if v2_minutes and execution_v2 is not True:
         raise ValueError("MARKET_V2_DISABLED")
-    indexed, checked = index_candles(series, v2_minutes)
+    indexed, checked = index_candles(series, v2_minutes, strict=temporal is not None)
     missing = set()
+    blocked_ids = []
     while cursor <= end:
-        protected = cursor in v2_minutes
+        protected = temporal is not None or cursor in v2_minutes
         while pending and pending[0][0] <= cursor and (pending[0][0] < cursor
                                                       or not protected and not needs_open(pending[0][1])):
             entry, decision = pending.popleft()
             reason = "A decisão chegou após o fechamento já processado." if entry < cursor else None
             apply_decision(book, decision, reason)
+        if temporal is not None:
+            for entry, decision in pending:
+                if entry != cursor:
+                    break
+                if by_id[decision["id"]]["state"] == "PENDENTE":
+                    blocked_ids.append(decision["id"])
+            if blocked_ids:
+                break
         if cursor == end:
             break
         required = {BITSTAMP, *book["posicoes"]}
         for entry, decision in pending:
             if entry != cursor:
                 break
-            if needs_open(decision):
+            if needs_open(decision) and (temporal is None or by_id[decision["id"]]["state"] == "VALIDA"):
                 required.add(decision["mercado"])
         if required.intersection(USDT_MARKETS):
             required.add(FX)
@@ -334,8 +364,20 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False):
         while pending and pending[0][0] == cursor:
             _, decision = pending.popleft()
             market = decision["mercado"]
-            apply_decision(book, decision, candle=bars[market] if needs_open(decision) else None,
-                           fx=bars.get(FX) if market in USDT_MARKETS else None, execution_v2=execution_v2)
+            if temporal is not None and by_id[decision["id"]]["state"] == "RECUSADA":
+                apply_decision(book, decision, reason="INTEGRIDADE:" + by_id[decision["id"]]["reason"])
+            else:
+                apply_decision(book, decision, candle=bars[market] if needs_open(decision) else None,
+                               fx=bars.get(FX) if market in USDT_MARKETS else None, execution_v2=execution_v2)
         process_minute(book, bars)
         cursor += MINUTE
-    return valuation(book, cursor, end, missing)
+    result = valuation(book, cursor, end, missing)
+    if temporal is not None:
+        if blocked_ids:
+            result["candle_faltante_utc"] = None
+            temporal_result.update(state="BLOQUEADO", reason=by_id[blocked_ids[0]]["reason"],
+                                   blocked_at_utc=utc_text(cursor), ids=blocked_ids)
+        else:
+            temporal_result.update(state="DEGRADADO" if temporal["state"] == "DEGRADED" else "VERIFICADO",
+                                   reason=temporal["reason"], blocked_at_utc=None, ids=[])
+    return result

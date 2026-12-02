@@ -34,7 +34,7 @@ def action(side, market, minute, token):
     return {"id": token, "lado": side, "mercado": market, "decidido_utc": utc_text(minute), "justificativa": "Fixture"}
 
 
-def bar(minute=ENTRY, price=100, *, close=None, low=None, high=None, volume=1, closed=True):
+def bar(minute=ENTRY, price=100, *, close=None, low=None, high=None, volume=1000, closed=True):
     final = price if close is None else close
     return Candle(minute, minute + 60, price, max(price, final) * 1.005 if high is None else high,
                   min(price, final) * 0.995 if low is None else low, final, volume, closed)
@@ -164,6 +164,28 @@ class MarketExecutionTests(ExecutionAssertions):
 
 
 class PortfolioExecutionTests(ExecutionAssertions):
+    def test_volume_in_base_units_limits_entries_without_changing_book(self):
+        for market, fx_open in ((BITSTAMP, 1), (ETH, 0.98)):
+            state, previous = checkpoint(flat=market == BITSTAMP)
+            decision = order(market)
+            quantity = decision["alocado_usd"] / (99.5 * 1.001 * fx_open)
+            for volume in (quantity * 0.99, quantity * (1 - 1e-13), quantity, quantity * 1.01):
+                with self.subTest(market=market, volume=volume):
+                    prices = series()
+                    prices[market] = [bar(price=99.5, volume=volume)]
+                    out = advance(state, prices, ENTRY + 60, [*previous, decision], MARKETS, execution_v2=True)
+                    receipt = out["decisoes_processadas"][-1]
+                    self.near(receipt["avaliacao_execucao"]["quantidade_candidata_base"], quantity)
+                    if volume == quantity * 0.99:
+                        control = advance(state, prices, ENTRY + 60, previous, MARKETS)
+                        self.assertEqual(receipt["motivo"], "MARKET_V2_VOLUME_INSUFFICIENT")
+                        self.assertEqual(receipt["avaliacao_execucao"]["codigo_recusa"], receipt["motivo"])
+                        self.assertNotIn("execucao", receipt)
+                        for field in ("caixa_usd", "taxas_usd", "posicoes"):
+                            self.assertEqual(out[field], control[field])
+                    else:
+                        self.assertEqual(receipt["estado"], "APLICADA")
+
     def test_usd_and_usdt_fills_use_only_opening_for_decision(self):
         for market in (BITSTAMP, ETH):
             with self.subTest(market=market):

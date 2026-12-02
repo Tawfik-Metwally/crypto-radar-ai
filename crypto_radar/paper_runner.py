@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .market import BITSTAMP, MarketError, floor_period, timestamp
 from .paper import MINUTE, start_book
-from .paper_portfolio import OBSERVATIONS, advance, migrate_book, pending_decisions
+from .paper_gate import validate_plan
+from .paper_integrity import validate_checkpoint
+from .paper_portfolio import OBSERVATIONS, advance, migrate_book, needs_open, pending_decisions
 from .providers.portfolio_spot import FX, PREFERRED_MARKETS, USDT_MARKETS
 
 
@@ -49,3 +51,45 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
     book["mercados_preferenciais"] = [market for market in PREFERRED_MARKETS if market in markets]
     book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
     return book
+
+
+def update_protected(state, account, decisions, as_of, source, markets, plan):
+    validate_checkpoint(state, account, decisions, markets)
+    pending = pending_decisions(state, decisions, markets)
+    validate_plan(plan, pending)
+    boundary = floor_period(as_of, MINUTE)
+    cursor = timestamp(state["referencia_utc"])
+    if cursor > boundary:
+        raise ValueError("REFERENCE_BEFORE_CHECKPOINT")
+    temporal_result = {}
+    if plan["state"] == "BLOCKED":
+        return advance(state, {}, as_of, decisions, markets, execution_v2=True, temporal=plan,
+                       temporal_result=temporal_result), temporal_result
+    statuses = plan["by_id"]
+    end = min(boundary, cursor + 3000 * MINUTE)
+    first_pending = next((entry for entry, item in pending
+                          if entry >= cursor and statuses[item["id"]]["state"] == "PENDENTE"), end)
+    end = min(end, first_pending)
+    replies = {}
+    if end > cursor:
+        required = {market: cursor for market in (BITSTAMP, *state["posicoes"])}
+        for entry, decision in pending:
+            if cursor <= entry < end and statuses[decision["id"]]["state"] == "VALIDA" and needs_open(decision):
+                required.setdefault(decision["mercado"], entry)
+        conversions = [start for market, start in required.items() if market in USDT_MARKETS]
+        if conversions:
+            required[FX] = min(conversions)
+
+        def fetch(market):
+            try:
+                return source.candles(market, required[market], end, as_of), None
+            except (MarketError, OSError, ValueError, KeyError, TypeError):
+                return [], "FONTE_INDISPONIVEL"
+
+        with ThreadPoolExecutor(max_workers=len(required)) as pool:
+            replies = dict(zip(required, pool.map(fetch, required)))
+    book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets,
+                   execution_v2=True, temporal=plan, temporal_result=temporal_result)
+    if replies:
+        book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
+    return book, temporal_result
