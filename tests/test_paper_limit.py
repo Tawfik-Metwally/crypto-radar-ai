@@ -96,14 +96,31 @@ class LimitTests(unittest.TestCase):
                        {"aggregate_max_pct":float("inf")}):
             with self.assertRaises(ValueError):
                 validate_limit_policy({**POLICY,**values})
-        for decision in (limit(),cancel("x"),order(ETH,expira_utc=utc_text(ENTRY+60))):
+        for decision in (limit(),cancel("x")):
             with self.assertRaisesRegex(ValueError,"LIMIT_DISABLED"):
                 validate_instruction(decision,MARKETS)
+        for decision in (order(ETH, expira_utc=utc_text(ENTRY+60)),
+                         {**action("ESPERA", ETH, ENTRY, "informativa"), "invalidacao_usdt": 94}):
+            self.assertEqual(validate_instruction(decision, MARKETS), ENTRY)
+            with self.assertRaisesRegex(ValueError, "LIMIT_SCHEMA"):
+                validate_instruction(decision, MARKETS, limit_policy=POLICY)
         for decision in (order(ETH,ordem_id="x"),{**cancel("x"),"slippage_bps":3}):
             with self.assertRaises(ValueError):
                 validate_instruction(decision,MARKETS,limit_policy=POLICY)
         with self.assertRaisesRegex(ValueError,"LIMIT_MODE_INVALID"):
             advance(self.book,{},ENTRY,self.past,MARKETS,**self.options)
+
+    def test_default_v2_runs_market_and_observation_with_informative_fields(self):
+        book, past = checkpoint(flat=True)
+        buy = order(ETH, expira_utc=utc_text(ENTRY + 60))
+        watch = {**action("ESPERA", ETH, ENTRY, "informativa"), "invalidacao_usdt": 94}
+        choices = past + [buy, watch]
+        result = advance(book, prices(1), ENTRY + 60, choices, MARKETS, execution_v2=True)
+        validate_transition(book, result, ACCOUNT, past, choices, MARKETS)
+        self.assertEqual(result["versao"], 2)
+        self.assertNotIn("ordens_limite", result)
+        self.assertEqual([(row["estado"], row["decisao"]) for row in result["decisoes_processadas"][-2:]],
+                         [("APLICADA", buy), ("REGISTRADA", watch)])
 
     def test_candle_model_price_penetration_volume_and_fx(self):
         decision=limit()

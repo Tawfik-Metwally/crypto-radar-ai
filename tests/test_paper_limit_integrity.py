@@ -4,9 +4,9 @@ from copy import deepcopy
 from crypto_radar.market import utc_text
 from crypto_radar.paper_gate import digest, make_guard, migrate_guard_v3, next_guard, plan_temporal, validate_guard
 from crypto_radar.paper_integrity import IntegrityError, canonical, sha256_bytes, strict_load, validate_checkpoint, validate_transition
-from crypto_radar.paper_limit import CHECKPOINT_FIELDS
+from crypto_radar.paper_limit import CHECKPOINT_FIELDS, validate_fill, validate_order_transition
 from crypto_radar.paper_portfolio import advance
-from test_paper_execution import ACCOUNT, BITSTAMP, ENTRY, ETH, MARKETS, PENDLE, action, bar, checkpoint, order
+from test_paper_execution import ACCOUNT, BITSTAMP, ENTRY, ETH, FX, MARKETS, PENDLE, action, bar, checkpoint, order
 from test_paper_gate import HEAD, POLICY as PROOF_POLICY, comment, raw
 from test_paper_limit import POLICY, cancel, limit, plan_for, prices, start_v3
 
@@ -165,3 +165,141 @@ class LimitIntegrityTests(unittest.TestCase):
         changed["eventos_ordens"][0]["diagnostico"]["patrimonio_base_usd"] += 1
         with self.assertRaises(IntegrityError):
             validate_transition(candidate, changed, ACCOUNT, choices, choices, MARKETS, **opts)
+
+    def test_transition_rejects_terminal_events_in_processed_minutes(self):
+        initial, past = start_v3()
+        decision = limit(minutes=4)
+        choices = past + [decision]
+        settings = {"limit_policy": POLICY, "migration_count": len(past)}
+        market_data = prices(3)
+        old, new = ENTRY + 120, ENTRY + 180
+
+        def run(book, end, decisions, data):
+            return advance(book, data, end, decisions, MARKETS, execution_v2=True, temporal=plan_for(book, decisions),
+                           temporal_result={}, **settings)
+
+        admitted = run(initial, ENTRY + 60, choices, market_data)
+        pending = run(admitted, old, choices, market_data)
+        for terminal, candle, additions in (
+            ("EXECUTADA", bar(ENTRY + 60, price=98), []),
+            ("INVALIDADA", bar(ENTRY + 60, price=93), []),
+            ("CANCELADA", bar(ENTRY + 60, price=98), [cancel("limite")]),
+        ):
+            data = {**market_data, ETH: [market_data[ETH][0], candle, market_data[ETH][2]]}
+            decisions = choices + additions
+            candidate = run(admitted, new, decisions, data)
+            with self.subTest(terminal=terminal):
+                self.assertEqual(candidate["eventos_ordens"][-1]["estado"], terminal)
+                self.assertEqual(candidate["eventos_ordens"][-1]["minuto_utc"], utc_text(old - 60))
+                validate_transition(admitted, candidate, ACCOUNT, choices, decisions, MARKETS, **settings)
+                with self.assertRaisesRegex(IntegrityError, "^LIMIT_EVENT_TIME$"):
+                    validate_transition(pending, candidate, ACCOUNT, choices, decisions, MARKETS, **settings)
+
+        data = {**market_data, ETH: [*market_data[ETH][:2], bar(old, price=98)]}
+        executed = run(pending, new, choices, data)
+        self.assertEqual(executed["eventos_ordens"][-1]["estado"], "EXECUTADA")
+        validate_transition(pending, executed, ACCOUNT, choices, choices, MARKETS, **settings)
+
+        # Um checkpoint pendente em X já é inválido. Isolar a checagem da transição na fronteira.
+        short_choices = past + [limit(minutes=2)]
+        short_admitted = run(initial, ENTRY + 60, short_choices, market_data)
+        expired = run(short_admitted, new, short_choices, market_data)
+        self.assertEqual(expired["eventos_ordens"][-1]["estado"], "EXPIRADA")
+        validate_transition(short_admitted, expired, ACCOUNT, short_choices, short_choices, MARKETS, **settings)
+        for boundary in (old, new):
+            with self.subTest(boundary=boundary), self.assertRaisesRegex(IntegrityError, "^LIMIT_EVENT_TIME$"):
+                validate_order_transition(short_admitted, expired, boundary, new)
+
+        prior = run(initial, ENTRY + 60, past, market_data)
+        skipped = run(prior, old, past, market_data)
+        late = run(prior, new, choices, market_data)
+        self.assertEqual(late["eventos_ordens"][-1]["razao"], "LIMIT_LATE")
+        validate_transition(prior, late, ACCOUNT, past, choices, MARKETS, **settings)
+        with self.assertRaisesRegex(IntegrityError, "^LIMIT_EVENT_TIME$"):
+            validate_transition(skipped, late, ACCOUNT, past, choices, MARKETS, **settings)
+        same_cursor = run(skipped, old, choices, {})
+        self.assertEqual(same_cursor["eventos_ordens"][-1]["confirmado_em_utc"], utc_text(old))
+        validate_transition(skipped, same_cursor, ACCOUNT, past, choices, MARKETS, **settings)
+
+    def test_transition_rejects_retroactive_applied_and_registered_receipts(self):
+        old, new = ENTRY + 120, ENTRY + 180
+        for decision in (action("ESPERA", ETH, ENTRY + 60, "watch"),
+                         action("VENDA_SPOT", BITSTAMP, ENTRY + 60, "sale"),
+                         order(ETH, ENTRY + 60, token="market")):
+            initial, past = start_v3(flat=decision["lado"] != "VENDA_SPOT")
+            settings = {"limit_policy": POLICY, "migration_count": len(past)}
+            choices = past + [decision]
+            data = prices(3)
+            previous = advance(initial, data, old, past, MARKETS, execution_v2=True,
+                               temporal=plan_for(initial, past), temporal_result={}, **settings)
+            candidate = advance(initial, data, new, choices, MARKETS, execution_v2=True,
+                                temporal=plan_for(initial, choices), temporal_result={}, **settings)
+            expected_status = "REGISTRADA" if decision["lado"] == "ESPERA" else "APLICADA"
+            with self.subTest(side=decision["lado"]):
+                self.assertEqual(candidate["decisoes_processadas"][-1]["estado"], expected_status)
+                validate_transition(initial, candidate, ACCOUNT, past, choices, MARKETS, **settings)
+                with self.assertRaisesRegex(IntegrityError, "^LIMIT_RECEIPT_TIME$"):
+                    validate_transition(previous, candidate, ACCOUNT, past, choices, MARKETS, **settings)
+                if expected_status == "REGISTRADA":
+                    on_boundary = deepcopy(candidate)
+                    at_new = {**decision, "decidido_utc": utc_text(new)}
+                    on_boundary["decisoes_processadas"][-1]["decisao"] = at_new
+                    with self.assertRaisesRegex(IntegrityError, "^LIMIT_RECEIPT_TIME$"):
+                        validate_transition(previous, on_boundary, ACCOUNT, past, past + [at_new], MARKETS, **settings)
+
+    def test_fill_validation_checks_recorded_candle_and_preserves_valid_modes(self):
+        initial, past = start_v3()
+        settings = {"limit_policy": POLICY, "migration_count": len(past)}
+        for market in (BITSTAMP, ETH):
+            decision = limit(market)
+            choices = past + [decision]
+            quote = "usd" if market == BITSTAMP else "usdt"
+            fx = 0.98 if market == ETH else 1
+            for mode, candle in (
+                ("LIMITE_ABERTURA", bar(price=98)),
+                ("LIMITE_INTRABAR", bar(price=99.98, close=99.97, high=116, low=99)),
+            ):
+                data = prices(1, **{market: [candle], FX: [bar(price=fx)]})
+                candidate = advance(initial, data, ENTRY + 60, choices, MARKETS, execution_v2=True,
+                                    temporal=plan_for(initial, choices), temporal_result={}, **settings)
+                valid_event = candidate["eventos_ordens"][-1]
+                with self.subTest(market=market, mode=mode):
+                    self.assertEqual(valid_event["execucao"]["modo_execucao"], mode)
+                    self.assertEqual(validate_fill(valid_event, decision), valid_event["execucao"])
+                    validate_checkpoint(candidate, ACCOUNT, choices, MARKETS, **settings)
+                if mode != "LIMITE_INTRABAR":
+                    continue
+                for mutation, fields in (
+                    ("toque_sem_penetracao", {"minima_quote": 100 / 1.001}),
+                    ("maxima_abaixo_do_limite", {"maxima_quote": 99.99}),
+                    ("abertura_invalida", {"abertura_quote": 94, "minima_quote": 93}),
+                    ("volume_zero", {"volume_base": 0}),
+                    ("ohlc_invalido", {"fechamento_quote": 117}),
+                    ("ohlc_bool", {"minima_quote": True}),
+                    ("fx_bool", {"fx_abertura_usd": True}),
+                    ("fx_invalido", {"fx_abertura_usd": 0}),
+                    ("diagnostico_faltante", {}),
+                    ("ohlc_nan", {"minima_quote": float("nan")}),
+                    ("ambiguidade_diverge", {}),
+                ):
+                    changed = deepcopy(candidate)
+                    event = changed["eventos_ordens"][-1]
+                    fill = event["execucao"]
+                    diagnostic = event["diagnostico"]
+                    diagnostic.update(fields)
+                    if mutation == "diagnostico_faltante":
+                        del diagnostic["minima_quote"]
+                    elif mutation == "abertura_invalida":
+                        fill[f"abertura_{quote}"] = 94
+                        fill["abertura_usd"] = 94 * fx
+                    elif mutation == "ambiguidade_diverge":
+                        fill["ambiguidade_alvo_intrabar"] = False
+                    changed["posicoes"][market]["entrada_simulada"] = deepcopy(fill)
+                    with self.subTest(market=market, mutation=mutation):
+                        with self.assertRaisesRegex(IntegrityError, "^LIMIT_JOURNAL$"):
+                            validate_fill(event, decision)
+                        if mutation != "ohlc_nan":
+                            with self.assertRaisesRegex(IntegrityError, "^CHECKPOINT_INVALID$") as caught:
+                                validate_checkpoint(changed, ACCOUNT, choices, MARKETS, **settings)
+                            self.assertIsInstance(caught.exception.__cause__, IntegrityError)
+                            self.assertEqual(caught.exception.__cause__.code, "LIMIT_JOURNAL")

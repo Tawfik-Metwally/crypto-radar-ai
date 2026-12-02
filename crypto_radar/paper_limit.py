@@ -3,7 +3,7 @@
 from copy import deepcopy
 from math import fsum, isclose
 
-from .market import utc_text
+from .market import Candle, utc_text
 from .paper import MINUTE
 from .paper_execution import finite, market_quote, valid_execution_candle
 from .providers.portfolio_spot import FX, PREFERRED_MARKETS, USDT_MARKETS
@@ -397,7 +397,7 @@ def event_phase(event, index, minute, confirmed):
 
 
 def validate_fill(event, decision):
-    from .paper_integrity import require, similar
+    from .paper_integrity import IntegrityError, require, similar, time_utc
 
     fill=event["execucao"]
     _,limit,_,stop,target,_=prices(decision)
@@ -414,7 +414,8 @@ def validate_fill(event, decision):
             and (mode=="LIMITE_INTRABAR" or not fill["ambiguidade_alvo_intrabar"])
             and fill["inicio_candle_utc"]==event["minuto_utc"] and fill["confirmado_em_utc"]==event["confirmado_em_utc"]
             and all(finite(x) for x in (price,opening,fx,fill["preco_usd"],fill["abertura_usd"],fill["risco_ate_stop_usd"]))
-            and stop<price<=limit<target and opening>0 and fx>0 and (not usdt or fill["mercado_fx"]==FX)
+            and stop<price<=limit<target and opening>0 and fx>0 and fill["preco_usd"]>0
+            and (not usdt or fill["mercado_fx"]==FX)
             and similar(fill["preco_usd"],price*fx) and similar(fill["abertura_usd"],opening*fx)
             and similar(fill["risco_ate_stop_usd"],initial_risk(decision,price)), "LIMIT_JOURNAL")
     require((mode=="LIMITE_INTRABAR" and price==limit) or
@@ -427,6 +428,22 @@ def validate_fill(event, decision):
             and similar(diag["quantidade_candidata_base"],decision["alocado_usd"]/fill["preco_usd"])
             and (diag["quantidade_candidata_base"]<=diag["volume_base"] or
                  isclose(diag["quantidade_candidata_base"],diag["volume_base"],rel_tol=1e-12)),"LIMIT_JOURNAL")
+    ohlc = [diag.get(key) for key in ("abertura_quote", "maxima_quote", "minima_quote", "fechamento_quote")]
+    fx_open = diag.get("fx_abertura_usd")
+    volume = diag["volume_base"]
+    require(all(finite(value) and value > 0 for value in (*ohlc, fx_open)) and volume >= 0, "LIMIT_JOURNAL")
+    try:
+        minute = time_utc(event["minuto_utc"], minute=True)
+        confirmed = time_utc(event["confirmado_em_utc"], minute=True)
+        bar = Candle(minute, confirmed, *ohlc, volume, closed=True)
+        # A barra cambial representa apenas a abertura registrada no diagnóstico.
+        fx_bar = Candle(minute, confirmed, fx_open, fx_open, fx_open, fx_open, 0, closed=True) if usdt else None
+        candidate = evaluate_limit_candidate(decision, bar, fx_bar)
+    except (ValueError, TypeError, ArithmeticError) as error:
+        raise IntegrityError("LIMIT_JOURNAL") from error
+    require(not candidate["invalidacao_abertura"] and candidate["volume_suficiente"] and candidate["modo"] == mode
+            and similar(candidate["preco"], price) and similar(candidate["quantidade"], diag["quantidade_candidata_base"])
+            and candidate["ambiguidade_alvo"] == fill["ambiguidade_alvo_intrabar"], "LIMIT_JOURNAL")
     return fill
 
 
@@ -514,7 +531,7 @@ def validate_order_state(book, decisions, migration_count, cursor):
 
 
 def validate_order_transition(previous,current,old,new):
-    from .paper_integrity import canonical, prefix_of, require, similar
+    from .paper_integrity import canonical, decision_minute, prefix_of, require, similar, time_utc
 
     prior_events=previous["eventos_ordens"]
     require(prefix_of(prior_events,current["eventos_ordens"]),"LIMIT_EVENT_PREFIX")
@@ -527,6 +544,14 @@ def validate_order_transition(previous,current,old,new):
     for token,item in prior_orders.items():
         if item["estado"]!="PENDENTE":
             require(canonical(item)==canonical(orders[token]),"LIMIT_ORDER_PREFIX")
+    for event in extra:
+        minute = time_utc(event["minuto_utc"], minute=True)
+        confirmed = time_utc(event["confirmado_em_utc"], minute=True)
+        require(old <= minute and confirmed <= new
+                and (event["estado"] != "EXPIRADA" or minute > old)
+                and (event["razao"] != "LIMIT_LATE" or confirmed == minute), "LIMIT_EVENT_TIME")
+    require(all(old <= decision_minute(row["decisao"]) < new
+                for row in new_receipts if row["estado"] in ("APLICADA", "REGISTRADA")), "LIMIT_RECEIPT_TIME")
     if old==new:
         require(all(r["estado"]=="RECUSADA" and r.get("motivo") in ("LIMIT_LATE","A decisão chegou após o fechamento já processado.")
                     and r["decisao"].get("entrada_utc",r["decisao"].get("decidido_utc"))<utc_text(new) for r in new_receipts)

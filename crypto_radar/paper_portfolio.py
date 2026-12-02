@@ -38,14 +38,17 @@ def quote_fill(fill, fx):
 
 
 def validate_instruction(decision, markets, *, limit_policy=None):
-    if limit_policy is not None:
-        limits.validate_limit_policy(limit_policy)
-        if limits.is_limit(decision):
-            return limits.validate_limit_instruction(decision, markets)
-        if limits.is_cancel(decision):
-            return limits.validate_cancel_instruction(decision, markets)
-    if limits.is_limit(decision) or limits.is_cancel(decision) or limits.reserved_fields(decision):
-        raise ValueError("LIMIT_SCHEMA" if limit_policy is not None else "LIMIT_DISABLED")
+    if limit_policy is None:
+        if limits.is_limit(decision) or limits.is_cancel(decision):
+            raise ValueError("LIMIT_DISABLED")
+        return validate_instruction_v2(decision, markets)
+    limits.validate_limit_policy(limit_policy)
+    if limits.is_limit(decision):
+        return limits.validate_limit_instruction(decision, markets)
+    if limits.is_cancel(decision):
+        return limits.validate_cancel_instruction(decision, markets)
+    if limits.reserved_fields(decision):
+        raise ValueError("LIMIT_SCHEMA")
     return validate_instruction_v2(decision, markets)
 
 
