@@ -19,6 +19,7 @@ STATUS_INSUFFICIENT = "DADOS INSUFICIENTES"
 STATUS_STALE = "DADOS ATRASADOS"
 STATUS_OK = "CONFIRMADO"
 API_ERRORS = (MarketError, KeyError, IndexError, TypeError, ValueError, OverflowError, OSError)
+DEFAULT_REQUEST = get_json
 
 
 def epoch(value):
@@ -292,16 +293,26 @@ def compare_spot_futures(derivatives, datasets):
     return derivatives
 
 
-def collect_kraken(as_of, request=get_json, *, directional=True):
+def collect_kraken(as_of, request=DEFAULT_REQUEST, *, directional=True, p04=False):
+    if p04:
+        if request is DEFAULT_REQUEST:
+            raise ValueError("P04 exige um cliente de teste injetado.")
+        from .premium import premium_map
+
     result = {"rede": "Kraken Futures", "referencia_utc": utc_text(as_of),
               "mercados": {}, "referencias_por_ativo": SYMBOLS, "estado": STATUS_UNAVAILABLE}
+    received_at = None
     try:
         payload = request(TICKERS, {})
+        if p04:
+            received_at = time()
         if payload["result"] != "success":
             raise ValueError("Kraken não retornou a lista de mercados")
         snapshot = epoch(payload["serverTime"])
         tickers = {row["symbol"]: row for row in payload["tickers"] if row.get("tag") == "perpetual" and not row.get("suspended")}
     except API_ERRORS as error:
+        if p04:
+            result["premium_mark_index"] = premium_map(None, received_at, as_of)
         return {**result, "fonte": TICKERS, "explicacao": str(error)}
     with ThreadPoolExecutor(max_workers=len(SYMBOLS)) as pool:
         jobs = {symbol: pool.submit(collect_market, asset, symbol, tickers[symbol], snapshot, as_of, request, directional)
@@ -320,4 +331,6 @@ def collect_kraken(as_of, request=get_json, *, directional=True):
         complete = len(liquidation_states) == len(SYMBOLS) and all(state == STATUS_OK for state in liquidation_states)
         liquidation_state = STATUS_OK if complete else "INCONCLUSIVO"
     result["liquidacoes"] = {"escopo": "Apenas os contratos Kraken listados por mercado", "estado": liquidation_state}
+    if p04:
+        result["premium_mark_index"] = premium_map(payload, received_at, as_of)
     return result

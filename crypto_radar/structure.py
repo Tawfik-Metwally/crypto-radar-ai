@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import dataclass
 
 from .market import utc_text
@@ -72,7 +73,7 @@ def breakout_followup(event, index, closed, window):
     return outcome
 
 
-def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_window=12, *, detailed=False):
+def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_window=12, *, detailed=False, events_out=None):
     """Confirma quebras por fechamento e usa só pivôs disponíveis antes do fechamento."""
     confirmed_by_end = {}
     for pivot in pivots:
@@ -131,4 +132,6 @@ def swing_structure(closed, pivots, atr, market, period, tolerance=0.1, retest_w
     if detailed:
         result.update(eventos=events, rompimentos_por_pavio=wick_events,
                       fundos_protegidos=protections, ultimo_fundo_protegido=protected)
+    if events_out is not None:
+        events_out.extend(deepcopy(events))
     return result

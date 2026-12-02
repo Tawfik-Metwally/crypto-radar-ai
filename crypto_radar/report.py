@@ -1,9 +1,12 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import asdict, replace
 
 from .analysis import classify, closed_tail, market_structure, relative_strength, relative_volume, rsi_wilder
+from .avwap import SLOTS, anchored_slots, causal_prefix, context_size, unavailable_slots
 from .checklist import btc_checklist
+from .dependence_extra import CALCULATED, INVALID, analyze_extra, exact_window
 from .divergence import find_divergences
 from .flow import candle_delta, flow_report
 from .indicators import atr_wilder, macd
@@ -14,7 +17,7 @@ from .operational import intrabar, operational_context
 from .report_export import LEVEL_FIELDS, markdown, save_report
 from .report_quality import derivative_availability, derivatives_status, has_derivative_value, module_quality
 from .price_volume import price_volume
-from .rotation import analyze_rotation, scenarios
+from .rotation import ASSETS, analyze_rotation, scenarios
 from .series import archive_data, months_context, save_archive, series_manifest
 from .structure import price_pivots, swing_structure
 from .strength import daily_relationship, windows_against
@@ -24,6 +27,8 @@ from .trade_path import confirmed_levels
 LOG = logging.getLogger(__name__)
 RADAR_PERIOD = "1h"
 CONFIRMATION_PERIOD = "4h"
+P04_QUALITY = {"FONTE INDISPONÍVEL": "FONTE_INDISPONIVEL", "DADOS INSUFICIENTES": "DADOS_INSUFICIENTES",
+               "DADOS ATRASADOS": "DADOS_ATRASADOS"}
 
 
 def candle_data(candle):
@@ -39,7 +44,7 @@ def candle_data(candle):
     return result
 
 
-def summarize(candles, market, period, as_of, settings, error):
+def summarize(candles, market, period, as_of, settings, error, *, p04=False):
     closed = closed_tail(candles)
     latest = closed[-1] if closed else None
     opened = next((candle for candle in candles if not candle.closed), None)
@@ -52,6 +57,8 @@ def summarize(candles, market, period, as_of, settings, error):
     macd_values = None
     divergences = {}
     volume_patterns = None
+    use_avwap = p04 and period in SLOTS
+    avwap = None
     if opened is None:
         reasons["em_formacao"] = "Candle em formação ausente na API ou incompleto na agregação."
     if latest is None or latest.end != current_start:
@@ -77,7 +84,18 @@ def summarize(candles, market, period, as_of, settings, error):
         line, signal, histogram = macd(closes)
         macd_values = {"linha": line[-1], "sinal": signal[-1], "histograma": histogram[-1]}
         pivots = list(price_pivots(closed, settings.lados_pivo))
-        structure["estrutura_pivos"] = swing_structure(closed, pivots, atr, market, period)
+        events = None
+        if use_avwap and market != BITSTAMP:
+            status, reason, _ = exact_window(candles, period, as_of, context_size(settings, period))
+            if status == CALCULATED and not causal_prefix(closed, period, current_start):
+                status, reason = INVALID, "Prefixo usado na estrutura contém candles inválidos ou fora do corte."
+            if status == CALCULATED and period == "1h":
+                events = []
+        structure_options = {"events_out": events} if events is not None else {}
+        structure["estrutura_pivos"] = swing_structure(closed, pivots, atr, market, period, **structure_options)
+        if use_avwap and market != BITSTAMP:
+            avwap = (anchored_slots(candles, market, SPOT_KLINES, period, as_of, settings, pivots, events or ())
+                     if status == CALCULATED else unavailable_slots(market, SPOT_KLINES, period, as_of, status, reason))
         volume_patterns = price_volume(closed, pivots, atr[-2] if len(atr) > 1 else None, volume)
         if settings.modo_niveis == "dinamico" and market == BITSTAMP and period == RADAR_PERIOD:
             if len(atr) > 1:
@@ -88,14 +106,26 @@ def summarize(candles, market, period, as_of, settings, error):
     if not divergences:
         divergences = {indicator: {"estado": quality, "eventos": [], "explicacao": reasons["dados"]}
                        for indicator in ("rsi14", "macd")}
-    return {"situacao": state, "qualidade_dados": quality, "fechados_consecutivos": len(closed),
+    result = {"situacao": state, "qualidade_dados": quality, "fechados_consecutivos": len(closed),
             "historico_solicitado": settings.historico, "fechados_recebidos": sum(bar.closed for bar in candles),
             "inicio_fechado_esperado_utc": utc_text(period_boundary(as_of, period, -1)),
             "ultimo_fechado": candle_data(latest), "em_formacao": candle_data(opened),
             "rsi14": rsi[-1] if rsi else None, "rsi14_anterior": rsi[-2] if len(rsi) >= 2 else None,
             "volume_relativo": volume, "atr14": atr[-1], "macd": macd_values, "divergencias": divergences,
             "estrutura": structure, "preco_volume": volume_patterns or {"estado": quality, "eventos": []},
-            "intrabar": intrabar(candles, closed, period, as_of, settings), "ausencias": reasons}, closed
+            "intrabar": intrabar(candles, closed, period, as_of, settings), "ausencias": reasons}
+    if use_avwap:
+        if market == BITSTAMP:
+            avwap = anchored_slots(candles, market, BITSTAMP_OHLC, period, as_of, settings, (), ())
+        elif avwap is None:
+            status, reason, _ = exact_window(candles, period, as_of, context_size(settings, period))
+            if status == CALCULATED and not causal_prefix(closed, period, current_start):
+                status, reason = INVALID, "Prefixo usado na estrutura contém candles inválidos ou fora do corte."
+            elif status != INVALID:
+                status, reason = P04_QUALITY[quality], reasons["dados"]
+            avwap = unavailable_slots(market, SPOT_KLINES, period, as_of, status, reason)
+        result["avwap"] = avwap
+    return result, closed
 
 
 def dynamic_levels(pivots, candle, prior_atr, lookback):
@@ -146,10 +176,18 @@ def collect_market(client, market, history, as_of, periods=REPORT_PERIODS):
 
 
 def build_report(client: CandleSource, as_of, settings, include_history=False, positions=None, *,
-                 archive_dir=None, derivatives=None, public=False):
+                 archive_dir=None, derivatives=None, public=False, p04=False):
+    if p04 and (public or archive_dir is not None or include_history):
+        raise ValueError("P04 permite somente relatório em memória.")
+    if derivatives is not None and "premium_mark_index" in derivatives and (not p04 or public):
+        raise ValueError("Premium exige relatório P04 em memória.")
+    if p04:
+        derivatives = deepcopy(derivatives)
     instruments = {}
     benchmark = {}
     all_series = {}
+    p04_series = {}
+    p04_options = {"p04": True} if p04 else {}
     updated = {period: 0 for period in REPORT_PERIODS}
     with ThreadPoolExecutor(max_workers=len(MARKETS) + 1) as pool:
         futures = [pool.submit(collect_market, client, market, settings.historico, as_of) for market in MARKETS]
@@ -163,7 +201,9 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
         source = BITSTAMP_OHLC if market == BITSTAMP else SPOT_KLINES
         for period in REPORT_PERIODS:
             candles, error = datasets[market][period]
-            row, closed = summarize(candles, market, period, as_of, settings, error)
+            row, closed = summarize(candles, market, period, as_of, settings, error, **p04_options)
+            if p04 and period == "1d" and market in ASSETS.values() and row["situacao"] == "atualizado":
+                p04_series[market] = {period: candles}
             if row["situacao"] == "atualizado":
                 updated[period] += 1
                 LOG.debug("%s %s: %s candles fechados consecutivos, último em %s", market, period,
@@ -254,6 +294,8 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
     report["cenarios_btc"] = scenarios(report["swing_trade"], report["rotacao_mercado"], settings, timestamp)
     report["qualidade"] = module_quality(report)
     report["sintese"] = consolidate(report)
+    if p04:
+        report["rotacao_mercado"]["analitica_p04"] = analyze_extra(p04_series, as_of)
     manifest = series_manifest(report, datasets, archive_dir is not None)
     if archive_dir is not None:
         manifest.update(save_archive(archive_data(manifest, datasets, settings), archive_dir))
