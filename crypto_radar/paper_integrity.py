@@ -8,7 +8,8 @@ from math import isclose, isfinite
 from urllib.parse import urlsplit
 
 from .market import BITSTAMP, utc_text
-from .paper_portfolio import OBSERVATIONS, exposure, needs_open, pending_decisions, validate_instruction
+from .paper_portfolio import OBSERVATIONS, exposure, needs_open, pending_decisions, validate_instruction_v2
+from . import paper_limit as limits
 
 
 class IntegrityError(ValueError):
@@ -118,21 +119,31 @@ def nonnegative_int(value):
     return type(value) is int and value >= 0
 
 
-def check_receipts(state, published, cursor):
+def check_receipts(state, published, cursor, migration_count=None):
     receipts = state["decisoes_processadas"]
     require(type(receipts) is list and bool(receipts), "CHECKPOINT_INVALID")
     buys, ids, received = {}, set(), []
     for i, receipt in enumerate(receipts):
         decision, status = receipt["decisao"], receipt["estado"]
         token, side = decision["id"], decision["lado"]
-        if i == 0:
+        new_limits = migration_count is not None and i > migration_count
+        if new_limits and (limits.is_limit(decision) or limits.is_cancel(decision)):
+            allowed = "REGISTRADA" if limits.is_limit(decision) else "APLICADA"
+            reason = receipt.get("motivo")
+            valid = (receipt.keys() == {"decisao","estado","motivo"} and
+                     (status==allowed and reason is None or status=="RECUSADA" and identifier(reason)))
+            if valid and status=="RECUSADA" and limits.is_cancel(decision):
+                valid = reason.startswith("INTEGRIDADE:") or reason in {"CANCEL_UNKNOWN","CANCEL_MARKET","CANCEL_TOO_EARLY",
+                    "CANCEL_TERMINAL","A decisão chegou após o fechamento já processado."}
+        elif i == 0:
             valid = status == "IMPORTADA" and side == BUY
         else:
             valid = (status == "RECUSADA" and side in INSTRUCTIONS or status == "REGISTRADA" and side in OBSERVATIONS
                      or status == "APLICADA" and side in (BUY, SELL))
         require(valid and identifier(token) and token not in ids, "CHECKPOINT_INVALID")
         minute = decision_minute(decision)
-        require(minute <= cursor and (minute < cursor or status != "APLICADA" or not needs_open(decision)),
+        execution = needs_open(decision) or new_limits and limits.is_cancel(decision)
+        require(minute <= cursor and (minute < cursor or status != "APLICADA" or not execution),
                 "CHECKPOINT_INVALID")
         ids.add(token)
         received.append(decision)
@@ -158,23 +169,25 @@ def check_valuation(state):
             "CHECKPOINT_INVALID")
 
 
-def validate_checkpoint(state, account, decisions, markets):
+def validate_checkpoint(state, account, decisions, markets, *, limit_policy=None, migration_count=None):
     try:
         require(type(state) is dict and type(account) is dict and type(decisions) is list and
                 all(type(decision) is dict for decision in decisions), "CHECKPOINT_INVALID")
         canonical(state)
-        require(type(state["versao"]) is int and state["versao"] == 2 and state["moeda"] == "USD", "CHECKPOINT_INVALID")
+        v3 = limit_policy is not None
+        require(type(state["versao"]) is int and state["versao"] == (3 if v3 else 2) and state["moeda"] == "USD"
+                and (nonnegative_int(migration_count) if v3 else migration_count is None), "CHECKPOINT_INVALID")
         require(canonical(state["capital_inicial_usd"]) == canonical(account["capital_inicial_usd"]) and
                 canonical(state["decisao_inicial"]) == canonical(account["decisao"]), "CHECKPOINT_INVALID")
         cursor = time_utc(state["referencia_utc"], minute=True)
-        require(decision_minute(account["decisao"]) == validate_instruction(account["decisao"], markets),
+        require(decision_minute(account["decisao"]) == validate_instruction_v2(account["decisao"], markets),
                 "CHECKPOINT_INVALID")
         published = [account["decisao"], *decisions]
         for decision in published:
             require(identifier(decision["id"]), "CHECKPOINT_INVALID")
             decision_minute(decision)
-        buys = check_receipts(state, published, cursor)
-        pending_decisions(state, decisions, markets)
+        buys = check_receipts(state, published, cursor, migration_count)
+        pending_decisions(state, decisions, markets, limit_policy=limit_policy, migration_count=migration_count)
 
         positions, marks, closed, counts = (state[key] for key in
             ("posicoes", "marcacoes_usd", "operacoes_encerradas", "candles_por_mercado"))
@@ -183,18 +196,39 @@ def validate_checkpoint(state, account, decisions, markets):
         require(BITSTAMP in marks and all(finite(value) and value > 0 for value in marks.values()), "CHECKPOINT_INVALID")
         require(nonnegative_int(state["candles_verificados"]) and all(nonnegative_int(value) for value in counts.values()),
                 "CHECKPOINT_INVALID")
+        fills = limits.validate_order_state(state, decisions, migration_count, cursor) if v3 else {}
+        if v3:
+            require(len(state["decisoes_processadas"]) >= 1 + migration_count, "CHECKPOINT_INVALID")
+            buys.update({token:canonical(state["ordens_limite"][token]["decisao"]) for token in fills})
+            for receipt in state["decisoes_processadas"][1 + migration_count:]:
+                decision = receipt["decisao"]
+                if decision["lado"] == BUY and receipt["estado"] == "APLICADA":
+                    trade = receipt.get("execucao")
+                    minute = decision_minute(decision)
+                    require(limits.supports_proof(decision, migration_count, limit_policy, migration_count)
+                            and type(trade) is dict and finite(trade.get("preco_usd")) and trade["preco_usd"] > 0
+                            and trade.get("mercado") == decision["mercado"]
+                            and time_utc(trade.get("inicio_candle_utc"), minute=True) == minute
+                            and time_utc(trade.get("confirmado_em_utc"), minute=True) == minute + limits.MINUTE,
+                            "CHECKPOINT_INVALID")
+                    fills[decision["id"]] = trade
         registered = set()
         for market, position in positions.items():
             quantity, decision = position["quantidade"], position["decisao"]
             token = decision["id"]
             require(finite(quantity) and quantity > 0 and decision["mercado"] == market and market in marks and
                     token not in registered and canonical(decision) == buys.get(token), "CHECKPOINT_INVALID")
+            if token in fills:
+                require(canonical(position.get("entrada_simulada"))==canonical(fills[token])
+                        and similar(quantity,decision["alocado_usd"]/fills[token]["preco_usd"]),"CHECKPOINT_INVALID")
             registered.add(token)
         for operation in closed:
             decision = operation["decisao"]
             token = decision["id"]
             require(type(operation["saida"]) is dict and token not in registered and canonical(decision) == buys.get(token),
                     "CHECKPOINT_INVALID")
+            if token in fills:
+                require(canonical(operation.get("entrada_simulada"))==canonical(fills[token]),"CHECKPOINT_INVALID")
             registered.add(token)
         require(registered == set(buys), "CHECKPOINT_INVALID")
         check_valuation(state)
@@ -202,18 +236,19 @@ def validate_checkpoint(state, account, decisions, markets):
         raise IntegrityError("CHECKPOINT_INVALID") from error
 
 
-def restore_official(official_raw, expected_sha256, account, decisions, markets):
+def restore_official(official_raw, expected_sha256, account, decisions, markets, *, limit_policy=None, migration_count=None):
     require(official_raw is not None, "CHECKPOINT_MISSING")
     require(type(official_raw) is bytes and git_hex(expected_sha256, 64) and sha256_bytes(official_raw) == expected_sha256,
             "CHECKPOINT_HASH")
     state = strict_load(official_raw)
-    validate_checkpoint(state, account, decisions, markets)
+    validate_checkpoint(state, account, decisions, markets, limit_policy=limit_policy, migration_count=migration_count)
     return state
 
 
-def validate_transition(previous, current, account, previous_decisions, current_decisions, markets):
-    validate_checkpoint(previous, account, previous_decisions, markets)
-    validate_checkpoint(current, account, current_decisions, markets)
+def validate_transition(previous, current, account, previous_decisions, current_decisions, markets, *, limit_policy=None,
+                        migration_count=None):
+    validate_checkpoint(previous, account, previous_decisions, markets, limit_policy=limit_policy, migration_count=migration_count)
+    validate_checkpoint(current, account, current_decisions, markets, limit_policy=limit_policy, migration_count=migration_count)
     require(prefix_of(previous_decisions, current_decisions), "DECISION_PREFIX")
     require(prefix_of(previous["decisoes_processadas"], current["decisoes_processadas"]), "RECEIPT_PREFIX")
     require(prefix_of(previous["operacoes_encerradas"], current["operacoes_encerradas"]), "CLOSED_PREFIX")
@@ -225,9 +260,12 @@ def validate_transition(previous, current, account, previous_decisions, current_
                 for market, count in previous["candles_por_mercado"].items()) and
             all(current[key] >= previous[key] or similar(current[key], previous[key])
                 for key in ("taxas_usd", "pico_patrimonio_usd", "drawdown_max_pct")), "COUNTER_REGRESSION")
+    if limit_policy is not None:
+        limits.validate_order_transition(previous,current,old,new)
     if new == old:
         def immutable(state):
-            return {key: value for key, value in state.items() if key not in SAME_CURSOR_FIELDS}
+            ignored = SAME_CURSOR_FIELDS | limits.CHECKPOINT_FIELDS if limit_policy is not None else SAME_CURSOR_FIELDS
+            return {key: value for key, value in state.items() if key not in ignored}
 
         extra = current["decisoes_processadas"][len(previous["decisoes_processadas"]):]
         require(canonical(immutable(previous)) == canonical(immutable(current)) and
@@ -242,7 +280,8 @@ def publication_guard(expected, observed):
     require(expected == observed, "SNAPSHOT_CHANGED")
 
 
-def receipt_inputs(expected_repo, expected_issue_url, allowed_user_ids, decisions, index, observed_at, expected_commit, is_ancestor):
+def receipt_inputs(expected_repo, expected_issue_url, allowed_user_ids, decisions, index, observed_at, expected_commit,
+                   is_ancestor, *, limit_policy=None, migration_count=None):
     try:
         require(type(expected_repo) is str and re.fullmatch(r"[\w.-]+/[\w.-]+", expected_repo) is not None and
                 type(expected_issue_url) is str and expected_issue_url == expected_issue_url.strip(), "INPUT_INVALID")
@@ -252,10 +291,24 @@ def receipt_inputs(expected_repo, expected_issue_url, allowed_user_ids, decision
                 nonnegative_int(index) and index < len(decisions) and (expected_commit is None or git_hex(expected_commit, 40)) and
                 (is_ancestor is None or type(is_ancestor) is bool), "INPUT_INVALID")
         canonical(decisions)
+        if limit_policy is not None:
+            limits.validate_limit_policy(limit_policy)
+            require(nonnegative_int(migration_count) and migration_count<=len(decisions),"INPUT_INVALID")
+        else:
+            require(migration_count is None,"INPUT_INVALID")
         ids = set()
-        for decision in decisions:
+        for i, decision in enumerate(decisions):
             token = decision["id"]
-            require(decision["lado"] in INSTRUCTIONS and identifier(token) and token not in ids, "INPUT_INVALID")
+            v3 = limit_policy is not None and i>=migration_count
+            permitted = decision["lado"] in INSTRUCTIONS or v3 and limits.is_cancel(decision)
+            require(permitted and identifier(token) and token not in ids, "INPUT_INVALID")
+            if v3 and limits.is_limit(decision):
+                limits.validate_limit_instruction(decision,limits.PREFERRED_MARKETS)
+            elif v3 and limits.is_cancel(decision):
+                from .providers.portfolio_spot import MARKETS
+                limits.validate_cancel_instruction(decision,MARKETS)
+            else:
+                require(not limits.is_limit(decision),"INPUT_INVALID")
             ids.add(token)
             decision_minute(decision)
         return time_utc(observed_at), decision_minute(decisions[index])
@@ -286,9 +339,9 @@ def verify_batch(payload, decisions, index, *, pending):
 
 
 def verify_receipt(comment, *, expected_repo, expected_issue_url, allowed_user_ids, current_decisions, index, commit_raw,
-                   is_ancestor, listing_complete, observed_at, expected_commit=None):
+                   is_ancestor, listing_complete, observed_at, expected_commit=None, limit_policy=None, migration_count=None):
     observed, execution = receipt_inputs(expected_repo, expected_issue_url, allowed_user_ids, current_decisions, index,
-                                         observed_at, expected_commit, is_ancestor)
+                                         observed_at, expected_commit, is_ancestor,limit_policy=limit_policy,migration_count=migration_count)
     evidence = {"comment_id": None, "commit": None, "created_at": None}
 
     def result(state, reason):
@@ -328,7 +381,12 @@ def verify_receipt(comment, *, expected_repo, expected_issue_url, allowed_user_i
             require(prefix_of(document, current_decisions), "PREFIX_MISMATCH")
             batch = verify_batch(payload, document, index, pending=False)
         require(all(created < decision_minute(item) for item in batch), "LATE_PROOF")
-        require(all(item["lado"] != BUY or item.get("execucao") == "ABERTURA_1M" for item in batch), "OPEN_MODE_REQUIRED")
+        start=payload["start"]
+        if limit_policy is not None:
+            require(not start<migration_count<start+len(batch),"BATCH_MISMATCH")
+        require(all(item["lado"] != BUY or item.get("execucao") == "ABERTURA_1M"
+                    or limit_policy is not None and i>=migration_count and limits.is_limit(item)
+                    for i,item in enumerate(batch,start=start)), "OPEN_MODE_REQUIRED")
     except IntegrityError as error:
         return result("RECUSADA", "COMMENT_INVALID" if error.code == "TIME_INVALID" else error.code)
     if unverified:

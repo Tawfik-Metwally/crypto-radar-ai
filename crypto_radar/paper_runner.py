@@ -3,6 +3,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+from . import paper_limit as limits
 from .market import BITSTAMP, MarketError, floor_period, timestamp
 from .paper import MINUTE, start_book
 from .paper_gate import validate_plan
@@ -53,18 +54,20 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
     return book
 
 
-def update_protected(state, account, decisions, as_of, source, markets, plan):
-    validate_checkpoint(state, account, decisions, markets)
-    pending = pending_decisions(state, decisions, markets)
-    validate_plan(plan, pending)
+def update_protected(state, account, decisions, as_of, source, markets, plan, *, limit_policy=None, migration_count=None):
+    options = {"limit_policy":limit_policy,"migration_count":migration_count}
+    validate_checkpoint(state, account, decisions, markets, **options)
+    pending = pending_decisions(state, decisions, markets, **options)
+    validate_plan(plan, pending, start_index=len(state["decisoes_processadas"])-1, **options)
     boundary = floor_period(as_of, MINUTE)
     cursor = timestamp(state["referencia_utc"])
     if cursor > boundary:
         raise ValueError("REFERENCE_BEFORE_CHECKPOINT")
     temporal_result = {}
-    if plan["state"] == "BLOCKED":
+    orders = limits.pending_orders(state) if limit_policy is not None else ()
+    if plan["state"] == "BLOCKED" or orders and plan["state"] == "DEGRADED":
         return advance(state, {}, as_of, decisions, markets, execution_v2=True, temporal=plan,
-                       temporal_result=temporal_result), temporal_result
+                       temporal_result=temporal_result,**options), temporal_result
     statuses = plan["by_id"]
     end = min(boundary, cursor + 3000 * MINUTE)
     first_pending = next((entry for entry, item in pending
@@ -73,8 +76,10 @@ def update_protected(state, account, decisions, as_of, source, markets, plan):
     replies = {}
     if end > cursor:
         required = {market: cursor for market in (BITSTAMP, *state["posicoes"])}
+        required.update((row["decisao"]["mercado"],cursor) for row in orders)
         for entry, decision in pending:
-            if cursor <= entry < end and statuses[decision["id"]]["state"] == "VALIDA" and needs_open(decision):
+            if (cursor <= entry < end and statuses[decision["id"]]["state"] == "VALIDA"
+                    and (needs_open(decision) or limit_policy is not None and limits.is_limit(decision))):
                 required.setdefault(decision["mercado"], entry)
         conversions = [start for market, start in required.items() if market in USDT_MARKETS]
         if conversions:
@@ -89,7 +94,7 @@ def update_protected(state, account, decisions, as_of, source, markets, plan):
         with ThreadPoolExecutor(max_workers=len(required)) as pool:
             replies = dict(zip(required, pool.map(fetch, required)))
     book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets,
-                   execution_v2=True, temporal=plan, temporal_result=temporal_result)
+                   execution_v2=True, temporal=plan, temporal_result=temporal_result,**options)
     if replies:
         book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
     return book, temporal_result

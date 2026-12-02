@@ -9,6 +9,7 @@ from .paper import MINUTE, exit_fill, validate_decision
 from .paper_execution import (
     DATA, SCHEMA, evaluate_market_v2, finite, market_quote, valid_execution_candle, validate_market_v2,
 )
+from . import paper_limit as limits
 from .providers.portfolio_spot import FX, USDT_MARKETS
 
 
@@ -36,7 +37,19 @@ def quote_fill(fill, fx):
     return fill
 
 
-def validate_instruction(decision, markets):
+def validate_instruction(decision, markets, *, limit_policy=None):
+    if limit_policy is not None:
+        limits.validate_limit_policy(limit_policy)
+        if limits.is_limit(decision):
+            return limits.validate_limit_instruction(decision, markets)
+        if limits.is_cancel(decision):
+            return limits.validate_cancel_instruction(decision, markets)
+    if limits.is_limit(decision) or limits.is_cancel(decision) or limits.reserved_fields(decision):
+        raise ValueError("LIMIT_SCHEMA" if limit_policy is not None else "LIMIT_DISABLED")
+    return validate_instruction_v2(decision, markets)
+
+
+def validate_instruction_v2(decision, markets):
     if "versao_execucao" not in decision:
         if any(isinstance(field, str) and field.startswith(("preco_min_", "preco_max_")) for field in decision):
             raise ValueError(SCHEMA)
@@ -104,17 +117,27 @@ def migrate_book(saved):
     return book
 
 
-def pending_decisions(book, decisions, markets):
+def pending_decisions(book, decisions, markets, *, limit_policy=None, migration_count=None):
     published = [book["decisao_inicial"], *decisions]
-    times = [validate_instruction(item, markets) for item in published]
     receipts = [row["decisao"] for row in book["decisoes_processadas"]]
+    if limit_policy is not None:
+        limits.validate_limit_policy(limit_policy)
+        if book["versao"] != 3 or type(migration_count) is not int or not 0 <= migration_count < len(published):
+            raise ValueError("LIMIT_MODE_INVALID")
+        historic = 1 + migration_count
+    else:
+        if book["versao"] == 3 or migration_count is not None:
+            raise ValueError("LIMIT_MODE_INVALID")
+        historic = len(receipts)
+    times = [validate_instruction_v2(item, markets) if i < historic else
+             validate_instruction(item, markets, limit_policy=limit_policy) for i, item in enumerate(published)]
     if (not receipts or published[:len(receipts)] != receipts or times != sorted(times)
             or len({row["id"] for row in published}) != len(published)):
         raise ValueError("Histórico de decisões deve ser somente aditivo, cronológico e com IDs únicos.")
     return list(zip(times[len(receipts):], published[len(receipts):]))
 
 
-def buy(book, decision, candle, fx=None, *, execution_v2=False, diagnostic=None):
+def buy(book, decision, candle, fx=None, *, execution_v2=False, diagnostic=None, pre_debit=None):
     amount, rate = decision["alocado_usd"], decision["taxa_pct"] / 100
     market = decision["mercado"]
     fee = amount * rate
@@ -176,6 +199,21 @@ def buy(book, decision, candle, fx=None, *, execution_v2=False, diagnostic=None)
             if diagnostic is not None:
                 diagnostic["codigo_recusa"] = reason
             return reason, None
+    if pre_debit is not None:
+        reason, detail = pre_debit(decision, price, quantity, fx)
+        if diagnostic is not None:
+            diagnostic["risco_operacional"] = detail
+            diagnostic["codigo_recusa"] = reason
+        if reason is not None:
+            return reason, None
+    return None, commit_buy(book, decision, price, quantity, risk_usd, candle, fx)
+
+
+def commit_buy(book, decision, price, quantity, risk_usd, candle, fx):
+    amount, rate = decision["alocado_usd"], decision["taxa_pct"] / 100
+    fee = amount * rate
+    market = decision["mercado"]
+    usd = price * (fx.open if fx is not None else 1)
     book["caixa_usd"] -= amount + fee
     book["taxas_usd"] += fee
     position = {"decisao": deepcopy(decision), "quantidade": quantity}
@@ -188,7 +226,7 @@ def buy(book, decision, candle, fx=None, *, execution_v2=False, diagnostic=None)
         fill = {"mercado": market, "preco_usd": price, "abertura_usd": candle.open, "risco_ate_stop_usd": risk_usd,
                 "inicio_candle_utc": utc_text(candle.start), "confirmado_em_utc": utc_text(candle.end)}
         position["entrada_simulada"] = quote_fill(fill, fx)
-    return None, fill
+    return fill
 
 
 def close_position(book, market, fill):
@@ -207,14 +245,14 @@ def close_position(book, market, fill):
     book["operacoes_encerradas"].append(operation)
 
 
-def apply_decision(book, decision, reason=None, candle=None, fx=None, *, execution_v2=False):
+def apply_decision(book, decision, reason=None, candle=None, fx=None, *, execution_v2=False, pre_debit=None):
     side, market = decision["lado"], decision["mercado"]
     fill = None
     diagnostic = None
     if reason is None and side == "COMPRA_SPOT":
         if "versao_execucao" in decision and execution_v2 is True:
             diagnostic = {}
-        reason, fill = buy(book, decision, candle, fx, execution_v2=execution_v2, diagnostic=diagnostic)
+        reason, fill = buy(book, decision, candle, fx, execution_v2=execution_v2, diagnostic=diagnostic, pre_debit=pre_debit)
     if reason is None and side == "VENDA_SPOT":
         if market not in book["posicoes"]:
             reason = "Sem posição comprada para encerrar."
@@ -233,7 +271,7 @@ def apply_decision(book, decision, reason=None, candle=None, fx=None, *, executi
     book["decisoes_processadas"].append(receipt)
 
 
-def process_minute(book, candles):
+def process_minute(book, candles, intrabar=()):
     for market, candle in candles.items():
         if market == FX:
             continue
@@ -245,7 +283,14 @@ def process_minute(book, candles):
             continue
         if fx is not None:
             position["fx_usdt_usd"] = fx.close
-        fill = exit_fill(quote_levels(position["decisao"]), candle)
+        decision = position["decisao"]
+        levels = quote_levels(decision)
+        fill = exit_fill(levels, candle)
+        if fill is not None and decision["id"] in intrabar:
+            if fill["motivo"] == "STOP":
+                fill["preco_usd"] = levels["stop_usd"]
+            else:
+                fill = None
         if fill is not None:
             if fill["motivo"] == "STOP" and "entrada_simulada" in position:
                 fill["preco_usd"] *= 1 - position["decisao"].get("slippage_bps", 0) / 10000
@@ -305,24 +350,40 @@ def index_candles(series, v2_minutes, *, strict=False):
     return indexed, checked
 
 
-def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, temporal=None, temporal_result=None):
+def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, temporal=None, temporal_result=None,
+            limit_policy=None, migration_count=None):
+    v3 = limit_policy is not None
+    if v3:
+        from .paper_integrity import validate_checkpoint
+
+        if temporal is None or saved.get("versao") != 3:
+            raise ValueError("LIMIT_MODE_INVALID")
+        account = {"capital_inicial_usd": saved["capital_inicial_usd"], "decisao": saved["decisao_inicial"]}
+        validate_checkpoint(saved, account, decisions, markets, limit_policy=limit_policy, migration_count=migration_count)
     if temporal_result is not None and (type(temporal_result) is not dict or temporal_result):
         raise ValueError("TEMPORAL_RESULT_INVALID")
     if temporal is not None and (type(temporal_result) is not dict or execution_v2 is not True
-                                 or type(saved.get("versao")) is not int or saved["versao"] != 2):
+                                 or type(saved.get("versao")) is not int or saved["versao"] != (3 if v3 else 2)):
         raise ValueError("TEMPORAL_MODE_INVALID")
-    book = migrate_book(saved)
+    book = deepcopy(saved) if v3 else migrate_book(saved)
     cursor = timestamp(book["referencia_utc"])
     end = floor_period(as_of, MINUTE)
     if cursor > end:
         raise ValueError("A referência da coleta antecede o checkpoint da carteira.")
-    pending = deque(pending_decisions(book, decisions, markets))
+    pending = deque(pending_decisions(book, decisions, markets, limit_policy=limit_policy, migration_count=migration_count))
     if temporal is not None:
         from .paper_gate import validate_plan
 
-        validate_plan(temporal, pending)
+        validate_plan(temporal, pending, limit_policy=limit_policy, migration_count=migration_count,
+                      start_index=len(book["decisoes_processadas"])-1)
         if temporal["state"] == "BLOCKED":
             temporal_result.update(state="BLOQUEADO", reason=temporal["reason"], blocked_at_utc=utc_text(cursor), ids=[])
+            return book
+        if v3 and temporal["state"] == "DEGRADED" and limits.pending_orders(book):
+            ids = [row["decisao"]["id"] for row in limits.pending_orders(book)]
+            temporal_result.update(state="BLOQUEADO", reason="ORDER_PROOF_UNAVAILABLE", blocked_at_utc=utc_text(cursor), ids=ids)
+            book.update(estado_dados="COBERTURA INCOMPLETA" if cursor < end else "ATUALIZADO",
+                        candle_faltante_utc=None, mercados_com_lacuna=[])
             return book
         by_id = temporal["by_id"]
     v2_minutes = {minute for minute, decision in pending if "versao_execucao" in decision}
@@ -337,7 +398,10 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, tem
                                                       or not protected and not needs_open(pending[0][1])):
             entry, decision = pending.popleft()
             reason = "A decisão chegou após o fechamento já processado." if entry < cursor else None
-            apply_decision(book, decision, reason)
+            if v3 and limits.is_limit(decision):
+                limits.reject_limit(book, decision, cursor, "LIMIT_LATE", late=True)
+            else:
+                apply_decision(book, decision, reason)
         if temporal is not None:
             for entry, decision in pending:
                 if entry != cursor:
@@ -349,10 +413,12 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, tem
         if cursor == end:
             break
         required = {BITSTAMP, *book["posicoes"]}
+        if v3:
+            required.update(row["decisao"]["mercado"] for row in limits.pending_orders(book))
         for entry, decision in pending:
             if entry != cursor:
                 break
-            if needs_open(decision) and (temporal is None or by_id[decision["id"]]["state"] == "VALIDA"):
+            if (needs_open(decision) or v3 and limits.is_limit(decision)) and (temporal is None or by_id[decision["id"]]["state"] == "VALIDA"):
                 required.add(decision["mercado"])
         if required.intersection(USDT_MARKETS):
             required.add(FX)
@@ -361,16 +427,41 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, tem
         missing = {market for market, bar in bars.items() if bar is None}
         if missing:
             break
+        opened = {} if v3 else None
         while pending and pending[0][0] == cursor:
             _, decision = pending.popleft()
             market = decision["mercado"]
-            if temporal is not None and by_id[decision["id"]]["state"] == "RECUSADA":
-                apply_decision(book, decision, reason="INTEGRIDADE:" + by_id[decision["id"]]["reason"])
+            refused = temporal is not None and by_id[decision["id"]]["state"] == "RECUSADA"
+            reason = "INTEGRIDADE:" + by_id[decision["id"]]["reason"] if refused else None
+            if v3 and limits.is_limit(decision):
+                if reason:
+                    limits.reject_limit(book, decision, cursor, reason)
+                else:
+                    limits.admit_limit(book, decision, cursor, bars, opened, limit_policy)
+            elif v3 and limits.is_cancel(decision) and not refused:
+                limits.cancel_limit(book, decision, cursor)
+            elif refused:
+                apply_decision(book, decision, reason=reason)
             else:
                 apply_decision(book, decision, candle=bars[market] if needs_open(decision) else None,
-                               fx=bars.get(FX) if market in USDT_MARKETS else None, execution_v2=execution_v2)
-        process_minute(book, bars)
+                               fx=bars.get(FX) if market in USDT_MARKETS else None, execution_v2=execution_v2,
+                               pre_debit=limits.market_limit_hook(book, bars, opened, limit_policy) if v3 else None)
+                if v3:
+                    last = book["decisoes_processadas"][-1]
+                    if last["estado"] == "APLICADA" and decision["lado"] == "COMPRA_SPOT":
+                        fill = last["execucao"]
+                        opened[market] = (fill["preco_usd"], fill["risco_ate_stop_usd"])
+                    elif last["estado"] == "APLICADA" and decision["lado"] == "VENDA_SPOT":
+                        opened.pop(market, None)
+                    limits.update_reservations(book)
+        intrabar = limits.process_limit_orders(book, bars, cursor, opened, limit_policy) if v3 else ()
+        process_minute(book, bars, intrabar)
+        if v3:
+            limits.invalidate_at_close(book, bars, cursor)
         cursor += MINUTE
+        if v3:
+            limits.expire_orders(book, cursor)
+            limits.update_reservations(book)
     result = valuation(book, cursor, end, missing)
     if temporal is not None:
         if blocked_ids:
