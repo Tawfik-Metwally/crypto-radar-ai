@@ -29,6 +29,24 @@ RADAR_PERIOD = "1h"
 CONFIRMATION_PERIOD = "4h"
 P04_QUALITY = {"FONTE INDISPONÍVEL": "FONTE_INDISPONIVEL", "DADOS INSUFICIENTES": "DADOS_INSUFICIENTES",
                "DADOS ATRASADOS": "DADOS_ATRASADOS"}
+P04_SCOPES = ("binance_analytics", "kraken_premium", "portfolio_diagnostic")
+P04_LIMITATION = "Indicadores complementares; não são sinais nem alteram execução ou risco."
+
+
+def normalize_p04_scopes(scopes):
+    if (type(scopes) not in (tuple, list, set, frozenset)
+            or any(type(scope) is not str or scope not in P04_SCOPES for scope in scopes)):
+        raise ValueError("Escopos P04 inválidos.")
+    normalized = tuple(scope for scope in P04_SCOPES if scope in scopes)
+    if "portfolio_diagnostic" in normalized and "binance_analytics" not in normalized:
+        raise ValueError("Diagnóstico P04 exige binance_analytics.")
+    return normalized
+
+
+def p04_metadata(scopes, reference):
+    return {"versao": "p04_private_v1", "escopos": list(scopes), "referencia_utc": reference,
+            "estado_por_escopo": {scope: "HABILITADO" if scope in scopes else "NAO_HABILITADO" for scope in P04_SCOPES},
+            "limitacao": P04_LIMITATION}
 
 
 def candle_data(candle):
@@ -181,13 +199,28 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
         raise ValueError("P04 permite somente relatório em memória.")
     if derivatives is not None and "premium_mark_index" in derivatives and (not p04 or public):
         raise ValueError("Premium exige relatório P04 em memória.")
-    if p04:
+    return _build_report_core(client, as_of, settings, include_history, positions, archive_dir=archive_dir,
+                              derivatives=derivatives, public=public, p04_spot=p04, p04_premium=p04)
+
+
+def build_private_report(client, as_of, settings, *, derivatives=None, p04_scopes=()):
+    scopes = normalize_p04_scopes(p04_scopes)
+    premium = "kraken_premium" in scopes
+    if derivatives is not None and "premium_mark_index" in derivatives and not premium:
+        raise ValueError("Premium exige escopo kraken_premium.")
+    return _build_report_core(client, as_of, settings, False, None, archive_dir=None, derivatives=derivatives,
+                              public=True, p04_spot="binance_analytics" in scopes, p04_premium=premium)
+
+
+def _build_report_core(client, as_of, settings, include_history, positions, *, archive_dir, derivatives,
+                       public, p04_spot, p04_premium):
+    if p04_spot or p04_premium:
         derivatives = deepcopy(derivatives)
     instruments = {}
     benchmark = {}
     all_series = {}
     p04_series = {}
-    p04_options = {"p04": True} if p04 else {}
+    p04_options = {"p04": True} if p04_spot else {}
     updated = {period: 0 for period in REPORT_PERIODS}
     with ThreadPoolExecutor(max_workers=len(MARKETS) + 1) as pool:
         futures = [pool.submit(collect_market, client, market, settings.historico, as_of) for market in MARKETS]
@@ -202,7 +235,7 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
         for period in REPORT_PERIODS:
             candles, error = datasets[market][period]
             row, closed = summarize(candles, market, period, as_of, settings, error, **p04_options)
-            if p04 and period == "1d" and market in ASSETS.values() and row["situacao"] == "atualizado":
+            if p04_spot and period == "1d" and market in ASSETS.values() and row["situacao"] == "atualizado":
                 p04_series[market] = {period: candles}
             if row["situacao"] == "atualizado":
                 updated[period] += 1
@@ -294,7 +327,7 @@ def build_report(client: CandleSource, as_of, settings, include_history=False, p
     report["cenarios_btc"] = scenarios(report["swing_trade"], report["rotacao_mercado"], settings, timestamp)
     report["qualidade"] = module_quality(report)
     report["sintese"] = consolidate(report)
-    if p04:
+    if p04_spot:
         report["rotacao_mercado"]["analitica_p04"] = analyze_extra(p04_series, as_of)
     manifest = series_manifest(report, datasets, archive_dir is not None)
     if archive_dir is not None:

@@ -1,6 +1,7 @@
 """Medidas de dependência e exposição sobre janelas diárias sincronizadas."""
 
 from math import fsum, isclose, isfinite, sqrt
+import re
 from statistics import fmean
 
 from . import beta
@@ -206,15 +207,38 @@ def validate_matrix(matrix, end):
     return cov, betas
 
 
+def paper_confirmed(paper, as_of):
+    if (type(paper) is not dict or type(paper.get("versao")) is not int or paper["versao"] not in (2, 3)
+            or paper.get("estado_dados") != "ATUALIZADO" or paper.get("referencia_utc") != utc_text(floor_period(as_of, 60))
+            or type(paper.get("mercados_com_lacuna")) is not list or paper["mercados_com_lacuna"]):
+        return False
+    integrity = paper.get("integridade_operacional")
+    if type(integrity) is not dict:
+        return False
+    temporal, commit = integrity.get("temporal"), integrity.get("commit")
+    return (integrity.get("estado") == "CONFIRMADO" and integrity.get("provas_estado") == "OK"
+            and type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit) is not None
+            and type(temporal) is dict and temporal.get("state") == "VERIFICADO")
+
+
 def portfolio_diagnostic(matrix, book, *, validated, as_of):
     out = {"estado": INSUFFICIENT, "motivo": "Checkpoint oficial atualizado necessário.", "dias": None,
            "fim_modelo_utc": None, "referencia_carteira_utc": None, "pesos_por_mercado": None, "peso_caixa": None,
            "beta_carteira": None, "volatilidade_diaria_pct": None, "proxy_btc_usd": None, "limitacao": LIMITATION}
     reference = utc_text(floor_period(as_of, 60))
     if (validated is not True or not isinstance(book, dict) or type(book.get("versao")) is not int
-            or book["versao"] != 2 or book.get("estado_dados") != "ATUALIZADO" or book.get("referencia_utc") != reference):
+            or book["versao"] not in (2, 3) or book.get("estado_dados") != "ATUALIZADO" or book.get("referencia_utc") != reference):
         return out
     out["referencia_carteira_utc"] = reference
+    if book["versao"] == 3:
+        total, free, reserved = (book.get(key) for key in ("caixa_usd", "caixa_disponivel_usd", "caixa_reservado_usd"))
+        def matches(left, right):
+            return isclose(left, right, rel_tol=1e-10, abs_tol=1e-6)
+
+        if (not all(finite(value) and value >= 0 for value in (total, free, reserved))
+                or not matches(free + reserved, total)
+                or any(value > total and not matches(value, total) for value in (free, reserved))):
+            return {**out, "estado": INVALID, "motivo": "Reserva ou caixa disponível inválido."}
     positions = book.get("posicoes")
     if isinstance(positions, dict) and any(market not in PREFERRED_MARKETS for market in positions):
         return {**out, "motivo": "Mercado da carteira fora do universo preferencial."}
@@ -223,6 +247,10 @@ def portfolio_diagnostic(matrix, book, *, validated, as_of):
     except (AttributeError, ArithmeticError, ValueError):
         return {**out, "estado": INVALID, "motivo": "Posições, caixa ou exposição inválidos."}
     out.update(pesos_por_mercado=dict(zip(MARKETS, weights)), peso_caixa=cash, proxy_btc_usd=BITSTAMP in positions)
+    if book["versao"] == 3:
+        equity = book["patrimonio_usd"]
+        out.update(peso_caixa_disponivel=free / equity, peso_caixa_reservado=reserved / equity,
+                   limitacao=LIMITATION + "; reserva não é exposição e não substitui risco_operacional")
     if not positions:
         return {**out, "estado": CALCULATED, "motivo": None, "beta_carteira": 0, "volatilidade_diaria_pct": 0}
     if matrix is None or isinstance(matrix, dict) and matrix.get("estado") in (INSUFFICIENT, STALE):

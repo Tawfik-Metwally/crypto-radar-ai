@@ -1,17 +1,24 @@
 """Composição incremental opt-in com evidência FULL fornecida pelo chamador."""
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
 import os
 from pathlib import Path
-import re
 from stat import S_ISREG
 from time import time
 
 from . import private_delivery as legacy
+from .dependence_extra import (
+    BENCHMARK, CALCULATED, INSUFFICIENT, INVALID, MARKETS as MODEL_MARKETS, STALE, finite, paper_confirmed,
+    portfolio_diagnostic, validate_matrix,
+)
 from .incremental_pulse import PULSE_PERIODS, build_private_pulse
-from .market import floor_period, utc_text
+from .market import DAY, period_boundary, utc_text
+from .report import normalize_p04_scopes, p04_metadata
+from .report_export import p04_lines
+from .rotation import ASSETS
 from .storage import write_bytes, write_json
 from .strategic_context import (
     MAX_CONTEXT_BYTES, ContextRejected, build_context, canonical_bytes, check_candles, check_origin, config_hash,
@@ -69,12 +76,13 @@ def revisions_valid(revisions):
         hex_digest(value, 40)
 
 
-def module_map(mode, current, reference, confirmed, comparison_failed=False):
+def module_map(mode, current, reference, confirmed, comparison_failed=False, *, p04_active=False):
     modules = {name: {"estado": "COLETADO_ATUAL", "referencia_utc": current} for name in CURRENT}
     for name in REFERENCE:
         modules[name] = ({"estado": "REFERENCIA_FULL", "referencia_utc": reference} if mode == "PULSE"
                          else {"estado": "COLETADO_ATUAL", "referencia_utc": current})
-    modules["p04"] = {"estado": "NAO_AVALIADO", "referencia_utc": None}
+    modules["p04"] = ({"estado": "COLETADO_ATUAL", "referencia_utc": current} if p04_active
+                      else {"estado": "NAO_AVALIADO", "referencia_utc": None})
     modules["comparacao_sqlite"] = (
         {"estado": "NAO_AVALIADO", "referencia_utc": None} if mode == "PULSE" else
         {"estado": "INDISPONIVEL" if comparison_failed else "COLETADO_ATUAL", "referencia_utc": current})
@@ -103,7 +111,8 @@ def check_full_manifest(value, receipt):
     epoch(reference)
     revisions_valid(value["revisoes"])
     modules = value["modulos"]
-    require(modules in (module_map("FULL", reference, None, True), module_map("FULL", reference, None, True, True)))
+    require(any(modules == module_map("FULL", reference, None, True, comparison_failed, p04_active=active)
+                for comparison_failed in (False, True) for active in (False, True)))
     item = value["contexto"]
     exact(item, "estado", "motivo", "origem", "referencia_utc", "expira_em_utc", "sha256", "artefato_origem")
     check_origin(item["origem"])
@@ -149,10 +158,92 @@ def check_evidence(receipt, as_of, engine_sha, run_id):
     require(type(radar) is dict and type(radar.get("versao")) is int and radar["versao"] == 1
             and radar.get("versao_algoritmo") == "2.2" and full_coverage(radar)
             and radar.get("referencia_utc") == manifest["referencia_utc"] and radar.get("revisoes") == manifest["revisoes"])
+    active = manifest["modulos"]["p04"]["estado"] == "COLETADO_ATUAL"
+    require(active == ("analitica_p04_entrega" in radar))
+    if active:
+        metadata = radar["analitica_p04_entrega"]
+        require(type(metadata) is dict)
+        scopes = normalize_p04_scopes(metadata.get("escopos"))
+        require(bool(scopes) and metadata == p04_metadata(scopes, radar["referencia_utc"]))
     return manifest, radar
 
 
-def context_inputs(receipt, as_of, settings, engine_sha, run_id):
+def check_model(block, end):
+    require(type(block) is dict and block.keys() in (
+        {"versao_metodologia", "residuais", "matrizes"}, {"versao_metodologia", "residuais", "matrizes", "carteira"}))
+    require(block["versao_metodologia"] == "p04_dependence_v1")
+    residuals, matrices = block["residuais"], block["matrizes"]
+    assets = {asset: market for asset, market in ASSETS.items() if asset != "BTC"}
+    exact(residuals, *assets)
+    exact(matrices, "30d", "90d")
+    split, finish = utc_text(end - 7 * DAY), utc_text(end)
+    for asset, market in assets.items():
+        row = residuals[asset]
+        exact(row, "estado", "motivo", "mercado", "benchmark", "periodo", "fim_utc", "treino_inicio_utc",
+              "treino_fim_utc", "avaliacao_inicio_utc", "avaliacao_fim_utc", "n_treino", "n_avaliacao",
+              "regressao", "hac_lags", "retorno_ativo_7d_pct", "retorno_btc_7d_pct", "relativa_7d_pct",
+              "residual_7d_pp", "extrapolacao", "elegivel_r1")
+        require(row["mercado"] == market and row["benchmark"] == BENCHMARK and row["periodo"] == "1d"
+                and row["fim_utc"] == row["avaliacao_fim_utc"] == finish
+                and row["treino_inicio_utc"] == utc_text(end - 97 * DAY)
+                and row["treino_fim_utc"] == row["avaliacao_inicio_utc"] == split
+                and type(row["n_treino"]) is int and row["n_treino"] == 90
+                and type(row["n_avaliacao"]) is int and row["n_avaliacao"] == 7
+                and row["estado"] in (CALCULATED, "EXTRAPOLACAO", "INCONCLUSIVO", INVALID, INSUFFICIENT, STALE)
+                and type(row["hac_lags"]) is int and row["hac_lags"] == 3
+                and (row["extrapolacao"] is None or type(row["extrapolacao"]) is bool)
+                and type(row["elegivel_r1"]) is bool
+                and (row["regressao"] is None or type(row["regressao"]) is dict)
+                and all(row[key] is None or finite(row[key]) for key in
+                        ("retorno_ativo_7d_pct", "retorno_btc_7d_pct", "relativa_7d_pct", "residual_7d_pp"))
+                and (row["estado"] != "EXTRAPOLACAO" or row["elegivel_r1"] is False))
+    for days in (30, 90):
+        row = matrices[f"{days}d"]
+        exact(row, "estado", "motivo", "mercados", "n", "periodo", "inicio_utc", "fim_utc",
+              "covariancia_diaria", "pearson", "beta_btc")
+        require(type(row["n"]) is int and row["n"] == days and row["mercados"] == list(MODEL_MARKETS)
+                and row["periodo"] == "1d" and row["fim_utc"] == finish and row["inicio_utc"] == utc_text(end - days * DAY))
+        if row["estado"] in (CALCULATED, "PARCIAL"):
+            validate_matrix(row, finish)
+            pearson = row["pearson"]
+            size = len(MODEL_MARKETS)
+            require(type(pearson) is list and len(pearson) == size and all(
+                type(values) is list and len(values) == size
+                and all(value is None or finite(value) and -1 <= value <= 1 for value in values) for values in pearson))
+        else:
+            require(row["estado"] in (INVALID, INSUFFICIENT, STALE)
+                    and all(row[key] is None for key in ("covariancia_diaria", "pearson", "beta_btc")))
+
+
+def model_reference(radar, origin):
+    reference = radar["referencia_utc"]
+    pointer = {"estado": "INDISPONIVEL", "motivo": "ESCOPO_FULL_AUSENTE", "origem": dict(origin),
+               "referencia_utc": reference, "fim_modelo_utc": None, "versao_metodologia": None,
+               "sha256_modelo": None, "estados_residuais": None, "estados_matrizes": None}
+    result = {"publica": pointer, "matrizes": {}}
+    if "binance_analytics" not in radar.get("analitica_p04_entrega", {}).get("escopos", ()):
+        return result
+    rotation = radar.get("rotacao_mercado")
+    if type(rotation) is not dict or "analitica_p04" not in rotation:
+        pointer["motivo"] = "SEM_MODELO_FULL"
+        return result
+    block = rotation["analitica_p04"]
+    end = period_boundary(epoch(reference), "1d")
+    try:
+        check_model(block, end)
+    except ValueError:
+        pointer["motivo"] = "MODELO_FULL_INCOMPATIVEL"
+        return result
+    model = {key: block[key] for key in ("versao_metodologia", "residuais", "matrizes")}
+    pointer.update(estado="REFERENCIA_FULL", motivo=None, fim_modelo_utc=utc_text(end),
+                   versao_metodologia=model["versao_metodologia"], sha256_modelo=sha256(canonical_bytes(model)).hexdigest(),
+                   estados_residuais={key: row["estado"] for key, row in model["residuais"].items()},
+                   estados_matrizes={key: row["estado"] for key, row in model["matrizes"].items()})
+    result["matrizes"] = deepcopy(model["matrizes"])
+    return result
+
+
+def context_inputs(receipt, as_of, settings, engine_sha, run_id, *, p04_scopes=()):
     try:
         manifest, radar = check_evidence(receipt, as_of, engine_sha, run_id)
     except ValueError as error:
@@ -168,34 +259,23 @@ def context_inputs(receipt, as_of, settings, engine_sha, run_id):
     require(paper_confirmed(radar.get("carteira_simulada"), epoch(radar["referencia_utc"]))
             and type(configuration) is dict
             and sha256(canonical_bytes(configuration)).hexdigest() == context["configuracao_sha256"])
+    if p04_scopes:
+        inputs["p04_reference"] = model_reference(radar, receipt.origin) if "binance_analytics" in p04_scopes else None
     return inputs
 
 
-def plan_mode(mode, verified_full, as_of, settings, engine_sha, run_id):
+def plan_mode(mode, verified_full, as_of, settings, engine_sha, run_id, *, p04_scopes=()):
     require(type(mode) is str and mode in MODES, "MODO_INVALIDO")
     if mode == "FULL":
         return "FULL", "FORCADO_FULL", None
     try:
         require(verified_full is not None, "SEM_CONTEXTO")
-        return "PULSE", "CONTEXTO_VALIDO", context_inputs(verified_full, as_of, settings, engine_sha, run_id)
+        return "PULSE", "CONTEXTO_VALIDO", context_inputs(verified_full, as_of, settings, engine_sha, run_id,
+                                                         p04_scopes=p04_scopes)
     except ValueError as error:
         if mode == "PULSE":
             raise
         return "FULL", error.code if isinstance(error, ContextRejected) else str(error), None
-
-
-def paper_confirmed(paper, as_of):
-    if (type(paper) is not dict or type(paper.get("versao")) is not int or paper["versao"] not in (2, 3)
-            or paper.get("estado_dados") != "ATUALIZADO" or paper.get("referencia_utc") != utc_text(floor_period(as_of, 60))
-            or type(paper.get("mercados_com_lacuna")) is not list or paper["mercados_com_lacuna"]):
-        return False
-    integrity = paper.get("integridade_operacional")
-    if type(integrity) is not dict:
-        return False
-    temporal, commit = integrity.get("temporal"), integrity.get("commit")
-    return (integrity.get("estado") == "CONFIRMADO" and integrity.get("provas_estado") == "OK"
-            and type(commit) is str and re.fullmatch(r"[0-9a-f]{40}", commit) is not None
-            and type(temporal) is dict and temporal.get("state") == "VERIFICADO")
 
 
 def check_directory(directory):
@@ -230,12 +310,12 @@ def write_manifest(directory, manifest):
 
 
 def assemble_manifest(requested, mode, reason, run_id, reference, revisions, status, confirmed, context, files,
-                      comparison_failed=False):
+                      comparison_failed=False, *, p04_active=False):
     return {"versao": 1, "tipo": "entrega_incremental_v1", "modo_solicitado": requested, "modo": mode,
             "motivo_modo": reason, "run_id": run_id, "referencia_utc": reference, "revisoes": revisions,
             "status_coleta": status, "estado_carteira": "CONFIRMADO" if confirmed else "NAO_CONFIRMADO",
             "contexto": context, "arquivos": files, "modulos":
-                module_map(mode, reference, context["referencia_utc"], confirmed, comparison_failed)}
+                module_map(mode, reference, context["referencia_utc"], confirmed, comparison_failed, p04_active=p04_active)}
 
 
 def full_completion(directory, report, observed, status, *, as_of, settings, revisions, requested, reason, run_id,
@@ -269,7 +349,8 @@ def full_completion(directory, report, observed, status, *, as_of, settings, rev
             item.update(estado="DISPONIVEL", origem=context["origem"], referencia_utc=context["referencia_utc"],
                         expira_em_utc=context["expira_em_utc"], sha256=files[CONTEXT]["sha256"])
     manifest = assemble_manifest(requested, "FULL", reason, run_id, report["referencia_utc"], revisions, status,
-                                 confirmed, item, files, report["comparacao"]["estado"] == "FONTE INDISPONÍVEL")
+                                 confirmed, item, files, report["comparacao"]["estado"] == "FONTE INDISPONÍVEL",
+                                 p04_active="analitica_p04_entrega" in report)
     write_manifest(directory, manifest)
 
 
@@ -304,6 +385,8 @@ def pulse_markdown(report, coverage):
             for period, observation in instrument["macro_observacao"].items():
                 lines.append(f"- {period} · {observation['estado_fundo_protegido_referencia']} · "
                              f"observação preliminar {observation['estado_observacao']}")
+    if "analitica_p04_entrega" in report:
+        lines.extend(p04_lines(report, "PULSE"))
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -321,19 +404,24 @@ def valid_observed(spot, pulse, as_of):
 
 
 def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_key, cmc_key, permissions, revisions,
-                  requested, reason, run_id, receipt, inputs):
+                  requested, reason, run_id, receipt, inputs, p04_scopes=()):
     spot = legacy.ObservedSpot(source)
     shared = legacy.Client(coinalyze_key) if coinalyze_key else None
     ts = utc_text(as_of)
+    pulse_inputs = dict(inputs)
+    model = pulse_inputs.pop("p04_reference", None)
+    if "binance_analytics" in p04_scopes:
+        pulse_inputs["p04_spot"] = True
     directory.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        kraken_job = pool.submit(legacy.collect_kraken, as_of)
+        kraken_job = (pool.submit(legacy.collect_kraken_private, as_of, p04_premium=True)
+                      if "kraken_premium" in p04_scopes else pool.submit(legacy.collect_kraken, as_of))
         dominance_job = pool.submit(legacy.dominance, as_of)
         aggregate_job = pool.submit(legacy.collect_coinalyze, as_of, coinalyze_key, client=shared)
         paper_job = pool.submit(portfolio, as_of)
         context_job = pool.submit(legacy.collect_context, as_of)
         cmc_job = pool.submit(legacy.coinmarketcap.collect, as_of, cmc_key, "coinmarketcap" in permissions)
-        pulse = build_private_pulse(spot, as_of, settings, **inputs)
+        pulse = build_private_pulse(spot, as_of, settings, **pulse_inputs)
         kraken, shares, context = kraken_job.result(), dominance_job.result(), context_job.result()
         aggregate = legacy.optional_result(aggregate_job, {"fonte": "Coinalyze", "estado": "FONTE INDISPONÍVEL",
             "ativos": {}, "escopo": "Indicadores agregados sem cobertura nesta execução.", "referencia_utc": ts})
@@ -364,6 +452,8 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
     preliminary = any(row["estado_observacao"] in ("ABAIXO_PRELIMINAR", "RECUPERACAO_PRELIMINAR")
                       for market in pulse["mercados"].values() for row in market["macro_observacao"].values())
     reasons = (["COBERTURA_PULSO_INCOMPLETA"] if status else []) + (["OBSERVACAO_MACRO_PRELIMINAR"] if preliminary else [])
+    if model is not None and model["publica"]["estado"] == "INDISPONIVEL":
+        reasons.append("P04_REFERENCIA_INDISPONIVEL")
     report = {"versao": 1, "tipo": "entrega_pulso_privado_v1", "referencia_utc": ts, "revisoes": revisions,
               "tecnico": pulse if size_ok else None, "estado": "PULSE_INCOMPLETO" if status else "PULSE_COMPLETO",
               "motivo": "TAMANHO_PULSO_EXCEDIDO" if not size_ok else "COBERTURA_PULSO_INCOMPLETA" if status else None,
@@ -377,6 +467,25 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
                                        "run_id": ref["origem"]["run_id"]},
               "solicitar_full": bool(reasons), "motivos_full": reasons,
               "limitacao": "Atualização incremental, não é radar completo nem autorização de execução."}
+    if p04_scopes:
+        report["analitica_p04_entrega"] = p04_metadata(p04_scopes, ts)
+    if model is not None:
+        report["analitica_p04_referencia"] = model["publica"]
+    if "portfolio_diagnostic" in p04_scopes:
+        pointer = model["publica"]
+        compatible = (pointer["estado"] == "REFERENCIA_FULL"
+                      and pointer["fim_modelo_utc"] == utc_text(period_boundary(as_of, "1d")))
+        diagnostics = {}
+        for name in ("30d", "90d"):
+            result = portfolio_diagnostic(model["matrizes"].get(name) if compatible else None, paper,
+                                          validated=compatible and confirmed, as_of=as_of)
+            if not compatible:
+                result["motivo"] = pointer["motivo"] or "MODELO_FULL_INCOMPATIVEL"
+            diagnostics[name] = {"origem_modelo": "REFERENCIA_FULL" if compatible else "INDISPONIVEL",
+                                 "referencia_full_utc": pointer["referencia_utc"],
+                                 "fim_modelo_utc": pointer["fim_modelo_utc"] if compatible else None,
+                                 "diagnostico": result}
+        report["analitica_p04_carteira"] = diagnostics
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", aggregate, indent=None)
     write_json(directory / "carteira.json", paper)
@@ -385,33 +494,35 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
     files = {name: file_measurement(directory / name) for name in PULSE_FILES}
     item = {"estado": "REFERENCIA_FULL", "motivo": None, **ref}
     write_manifest(directory, assemble_manifest(requested, "PULSE", reason, run_id, ts, revisions, status,
-                                                confirmed, item, files))
+                                                confirmed, item, files, p04_active=bool(p04_scopes)))
     return coverage, status
 
 
 def collect_incremental_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                                permissions=(), revisions=None, mode="FULL", enabled=False, run_id=None,
-                               verified_full=None):
+                               verified_full=None, p04_scopes=()):
+    scopes = normalize_p04_scopes(p04_scopes)
     require(type(mode) is str and mode in MODES and type(enabled) is bool, "PARAMETROS_INVALIDOS")
     legacy_options = {"portfolio": portfolio, "coinalyze_key": coinalyze_key, "cmc_key": cmc_key,
                       "permissions": permissions, "revisions": revisions}
     if not enabled:
-        require(mode == "FULL" and run_id is None and verified_full is None, "INCREMENTAL_DESABILITADO")
+        require(mode == "FULL" and run_id is None and verified_full is None and not scopes, "INCREMENTAL_DESABILITADO")
         return legacy.collect_report(directory, as_of, settings, source, **legacy_options)
     require(positive_id(run_id) and callable(portfolio), "PARAMETROS_INVALIDOS")
     cut_epoch(as_of)
     config_hash(settings)
     revisions_valid(revisions)
-    selected, reason, inputs = plan_mode(mode, verified_full, as_of, settings, revisions["motor"], run_id)
+    options = {"p04_scopes": scopes} if scopes else {}
+    selected, reason, inputs = plan_mode(mode, verified_full, as_of, settings, revisions["motor"], run_id, **options)
     require(isinstance(directory, (str, os.PathLike)), "DIRETORIO_INVALIDO")
     directory = Path(directory)
     check_directory(directory)
     if selected == "PULSE":
         return collect_pulse(directory, as_of, settings, source, requested=mode, reason=reason, run_id=run_id,
-                             receipt=verified_full, inputs=inputs, **legacy_options)
+                             receipt=verified_full, inputs=inputs, **legacy_options, **options)
 
     def completed(**result):
         full_completion(**result, as_of=as_of, settings=settings, revisions=revisions, requested=mode, reason=reason,
                         run_id=run_id)
 
-    return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, **legacy_options)
+    return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, **legacy_options, **options)

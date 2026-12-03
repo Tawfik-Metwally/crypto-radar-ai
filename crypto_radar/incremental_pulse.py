@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
 from .analysis import relative_strength
+from .avwap import SLOTS, unavailable_slots
 from .flow import flow_report
 from .market import BENCHMARK, BITSTAMP, MARKETS, utc_text
 from .operational import operational_context
@@ -42,7 +43,11 @@ def macro_observation(reference, live, as_of):
                              "nem cobre todas as varreduras do período.")}
 
 
-def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256, expected_origin, engine_sha):
+def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256, expected_origin, engine_sha,
+                        p04_spot=False):
+    if type(p04_spot) is not bool:
+        raise ValueError("Escopo AVWAP inválido.")
+    options = {"p04": True} if p04_spot else {}
     context = validate_context(context_raw, expected_sha256=expected_sha256, expected_origin=expected_origin,
                                as_of=as_of, settings=settings, engine_sha=engine_sha)
     with ThreadPoolExecutor(max_workers=len(MARKETS) + 1) as pool:
@@ -59,13 +64,17 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
         rows, series = {}, {}
         for period in PULSE_PERIODS:
             candles, error = raw[market][period]
+            invalid = False
             if error is not None:
                 error = "Fonte OHLCV indisponível."
             try:
                 check_candles(candles, period, as_of)
             except ContextRejected:
+                invalid = True
                 candles, error = [], "Série OHLCV inválida ou fora do corte."
-            row, closed = summarize(candles, market, period, as_of, settings, error)
+            row, closed = summarize(candles, market, period, as_of, settings, error, **options)
+            if invalid and p04_spot and market != BITSTAMP and period in SLOTS:
+                row["avwap"] = unavailable_slots(market, native_source(market), period, as_of, "DADOS_INVALIDOS", error)
             current = row["situacao"] == "atualizado"
             updated += current
             rows[period], series[period] = row, closed if current else []
@@ -102,6 +111,10 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
             del windows["30d"]
         instrument["forca_relativa"] = {"janelas": horizons}
     expected = len(MARKETS) * len(PULSE_PERIODS)
+    not_evaluated = list(NOT_EVALUATED)
+    if p04_spot:
+        index = not_evaluated.index("p04")
+        not_evaluated[index:index + 1] = ["p04_residuais", "p04_matrizes", "p04_premium", "p04_carteira"]
     return {"versao": 1, "tipo": "pulso_privado_tecnico_v1", "referencia_utc": utc_text(as_of),
             "escopo": "Atualização técnica intradiária; não é radar completo nem autorização de execução.",
             "contexto_estrategico_ref": {**{key: context[key] for key in ("origem", "referencia_utc", "expira_em_utc")},
@@ -109,4 +122,4 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
             "configuracao_sha256": context["configuracao_sha256"],
             "cobertura": {"atualizados": updated, "esperados": expected},
             "estado": "TECNICO_COMPLETO" if updated == expected else "TECNICO_INCOMPLETO",
-            "mercados": markets, "modulos_nao_avaliados": list(NOT_EVALUATED)}
+            "mercados": markets, "modulos_nao_avaliados": not_evaluated}

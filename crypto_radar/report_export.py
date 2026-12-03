@@ -108,6 +108,67 @@ def swing_markdown(report):
     return lines
 
 
+def p04_lines(report, mode):
+    meta = report["analitica_p04_entrega"]
+    lines = ["", "## Analítica complementar P04", "", meta["limitacao"], f"Corte: {meta['referencia_utc']}."]
+    lines.extend(f"- {scope} · {meta['estado_por_escopo'][scope]}" for scope in meta["escopos"])
+
+    def number(value):
+        return "NA" if value is None else decimal(value)
+
+    def show(value):
+        return "NA" if value is None else str(value)
+
+    def percentage(value):
+        return "NA" if value is None else f"{decimal(100 * value)}%"
+
+    full = mode == "FULL"
+    analytics = report["rotacao_mercado"].get("analitica_p04", {}) if full else {}
+    if "binance_analytics" in meta["escopos"]:
+        instruments = report["mercados"] if full else (report["tecnico"] or {}).get("mercados", {})
+        if not instruments:
+            lines.append("- AVWAP · NA")
+        for instrument in instruments.values():
+            for row in instrument["periodos"].values():
+                for slot in row.get("avwap", {}).get("slots", {}).values():
+                    lines.append(f"- AVWAP {slot['mercado']} {slot['periodo']} ({slot['unidade_cotacao']}) · "
+                                 f"{slot['estado']} · âncora {show(slot['id_ancora'])} · "
+                                 f"conhecida em {show(slot['known_at_utc'])} · corte {slot['fim_exclusivo_utc']} · "
+                                 f"valor {number(slot['valor'])} · distância {number(slot['distancia_pct'])}%.")
+        if full:
+            for asset, row in analytics["residuais"].items():
+                lines.append(f"- Residual {asset} · {row['estado']} · corte {row['fim_utc']} · "
+                             f"{number(row['residual_7d_pp'])} pp · extrapolação {show(row['extrapolacao'])}.")
+            for name, row in analytics["matrizes"].items():
+                betas = ", ".join(f"{market} {number(value)}" for market, value in
+                                  zip(row["mercados"], row["beta_btc"] or (None,) * len(row["mercados"])))
+                lines.append(f"- Matriz {name} · {row['estado']} · n={row['n']} · corte {row['fim_utc']} · betas {betas}.")
+        else:
+            ref = report["analitica_p04_referencia"]
+            lines.append(f"- Modelo FULL {ref['origem']['run_id']} · {ref['estado']} · motivo {show(ref['motivo'])} · "
+                         f"origem {ref['referencia_utc']} · corte {show(ref['fim_modelo_utc'])} · SHA-256 {show(ref['sha256_modelo'])}.")
+            for name in ("estados_residuais", "estados_matrizes"):
+                states = ", ".join(f"{key} {value}" for key, value in (ref[name] or {}).items()) or "NA"
+                lines.append(f"  - {name.removeprefix('estados_')} · {states}")
+    if "kraken_premium" in meta["escopos"]:
+        for symbol, row in report["derivativos"].get("premium_mark_index", {}).items():
+            lines.append(f"- Premium {symbol} · {row['estado']} · {number(row['premium_mark_index_bps'])} bps · "
+                         f"servidor {show(row['server_time_utc'])} · recebido {show(row['conhecido_em_utc'])} · "
+                         f"snapshot posterior ao corte {show(row['snapshot_posterior_ao_corte'])}.")
+    if "portfolio_diagnostic" in meta["escopos"]:
+        rows = analytics["carteira"] if full else report["analitica_p04_carteira"]
+        for name, entry in rows.items():
+            data = entry if full else entry["diagnostico"]
+            end = data["fim_modelo_utc"] if full else entry["fim_modelo_utc"]
+            lines.append(f"- Carteira {name} · {data['estado']} · modelo {show(end)} · "
+                         f"carteira {show(data['referencia_carteira_utc'])} · beta {number(data['beta_carteira'])} · "
+                         f"volatilidade diária {number(data['volatilidade_diaria_pct'])}% · "
+                         f"caixa livre {percentage(data.get('peso_caixa_disponivel'))} · "
+                         f"reservado {percentage(data.get('peso_caixa_reservado'))}.")
+            lines.append(f"  - {data['limitacao']}.")
+    return [*lines, ""]
+
+
 def markdown(report):
     radar, coverage = report["radar_btc"], report["cobertura"]
     levels = radar["niveis"]
@@ -221,6 +282,8 @@ def markdown(report):
             notes.append(f"- **CVD spot 1h · {window['estado']}**. "
                          f"{decimal(window.get('cvd_base'))} {spot['unidade_base']} até {window.get('fim_utc', '—')}.")
         lines.extend(["", *notes, ""])
+    if "analitica_p04_entrega" in report:
+        lines.extend(p04_lines(report, "FULL"))
     return "\n".join(lines)
 
 

@@ -294,9 +294,19 @@ def compare_spot_futures(derivatives, datasets):
 
 
 def collect_kraken(as_of, request=DEFAULT_REQUEST, *, directional=True, p04=False):
+    if p04 and request is DEFAULT_REQUEST:
+        raise ValueError("P04 exige um cliente de teste injetado.")
+    return _collect_kraken_core(as_of, request, directional=directional, p04=p04)
+
+
+def collect_kraken_private(as_of, request=DEFAULT_REQUEST, *, directional=True, p04_premium=False):
+    if type(p04_premium) is not bool:
+        raise ValueError("Escopo de premium inválido.")
+    return _collect_kraken_core(as_of, request, directional=directional, p04=p04_premium)
+
+
+def _collect_kraken_core(as_of, request, *, directional, p04):
     if p04:
-        if request is DEFAULT_REQUEST:
-            raise ValueError("P04 exige um cliente de teste injetado.")
         from .premium import premium_map
 
     result = {"rede": "Kraken Futures", "referencia_utc": utc_text(as_of),

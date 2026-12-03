@@ -8,18 +8,19 @@ from time import monotonic, time
 
 from .coinalyze import Client
 from .coinalyze_aggregate import collect as collect_coinalyze
+from .dependence_extra import paper_confirmed, portfolio_diagnostic
 from .dominance import MAX_AGE
 from .dominance_basket import dominance
 from .flow_comparison import spot_futures_comparison
 from .historical_archive import research_archive, save_private_archive
 from .history import record_report
-from .kraken import SYMBOLS, collect_kraken
+from .kraken import SYMBOLS, collect_kraken, collect_kraken_private
 from .market import BITSTAMP, floor_period, utc_text
 from .operational_archive import consolidate as consolidate_history, selection_plan
 from .parity import ObservedSpot, check_archive
 from .providers import coinalyze_spot, coinmarketcap
 from .providers.context import collect_context
-from .report import build_report, consolidate
+from .report import build_private_report, build_report, consolidate, normalize_p04_scopes, p04_metadata
 from .report_export import save_report
 from .report_quality import has_derivative_value, module_quality
 from .storage import write_json
@@ -83,13 +84,15 @@ def dominance_gate(shares, cmc, now):
 
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
-                   permissions=(), revisions=None, on_full_complete=None):
+                   permissions=(), revisions=None, on_full_complete=None, p04_scopes=()):
+    scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
     probe_deadline = monotonic() + 238
     directory.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=7) as pool:
-        kraken_job = pool.submit(collect_kraken, as_of)
+        kraken_job = (pool.submit(collect_kraken_private, as_of, p04_premium=True)
+                      if "kraken_premium" in scopes else pool.submit(collect_kraken, as_of))
         dominance_job = pool.submit(dominance, as_of)
         archive_job = pool.submit(research_archive, as_of, settings)
         coinalyze_job = pool.submit(collect_coinalyze, as_of, coinalyze_key, client=shared)
@@ -100,7 +103,11 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
         covered = [symbol for symbol in SYMBOLS.values() if has_derivative_value(kraken["mercados"].get(symbol, {}))]
         kraken.update(versao=1, modo="numerico_privado", mercados_com_valores=covered,
                       escopo="Perpétuos lineares da Kraken Futures.")
-        report = build_report(spot, as_of, settings, derivatives=kraken, public=True)
+        if scopes:
+            report = build_private_report(spot, as_of, settings, derivatives=kraken, p04_scopes=scopes)
+            kraken = report["derivativos"]
+        else:
+            report = build_report(spot, as_of, settings, derivatives=kraken, public=True)
         shares = dominance_job.result()
         coinalyze = optional_result(coinalyze_job, {"fonte": "Coinalyze", "estado": "FONTE INDISPONÍVEL", "ativos": {},
             "escopo": "Indicadores agregados sem cobertura nesta execução.", "referencia_utc": utc_text(as_of)})
@@ -128,6 +135,13 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     report["derivativos_agregados"]["arquivo"] = "coinalyze.json"
     report["derivativos_agregados"]["comparacao_cvd_spot_futures_1h"] = spot_futures_comparison(spot.observed, coinalyze)
     report["carteira_simulada"] = paper
+    if scopes:
+        report["analitica_p04_entrega"] = p04_metadata(scopes, report["referencia_utc"])
+        if "portfolio_diagnostic" in scopes:
+            analytics = report["rotacao_mercado"]["analitica_p04"]
+            confirmed = paper_confirmed(paper, as_of)
+            analytics["carteira"] = {name: portfolio_diagnostic(matrix, paper, validated=confirmed, as_of=as_of)
+                                     for name, matrix in analytics["matrizes"].items()}
     report["contexto_institucional"] = context
     technical = report["cobertura_modulos"]["tecnico_principal"]
     report["entrega_operacional"] = availability(technical, manifest, kraken, coinalyze, context, cmc)
