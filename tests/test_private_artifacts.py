@@ -1,5 +1,6 @@
 from base64 import encodebytes
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from email.message import Message
@@ -8,6 +9,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from stat import S_IFLNK
+from struct import pack
 from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
 import tracemalloc
@@ -82,6 +84,17 @@ def edit_central(raw, name, offset, value):
             return bytes(content)
         i += 46 + size + extra + comment
     raise AssertionError(name)
+
+
+def edit_eocd(raw, **fields):
+    offsets = {"disk": (4, 2), "first_disk": (6, 2), "disk_count": (8, 2), "count": (10, 2),
+               "central_size": (12, 4), "central_offset": (16, 4), "comment": (20, 2)}
+    result = bytearray(raw)
+    eocd = raw.rindex(b"PK\x05\x06")
+    for field, value in fields.items():
+        offset, width = offsets[field]
+        result[eocd + offset:eocd + offset + width] = value.to_bytes(width, "little")
+    return bytes(result)
 
 
 class FakeClock:
@@ -231,7 +244,7 @@ class PrivateArtifactsTests(unittest.TestCase):
 
     def rejected(self, fixture, reason, **kwargs):
         result = fixture.read(**kwargs)
-        self.assertEqual((result.receipt, result.reason), (None, reason))
+        self.assertEqual((result.receipt is None, result.reason), (True, reason))
         self.assertLessEqual(len(fixture.requests), 10)
         self.assertTrue(all(response.closed for response in fixture.responses))
         self.assertNotIn(TOKEN, repr(result))
@@ -442,6 +455,94 @@ class PrivateArtifactsTests(unittest.TestCase):
         self.rejected(Fixture(self.files, raw=bytes(modified)), "EVIDENCIA_INVALIDA")
         stored = make_zip(files, compression=ZIP_STORED)
         self.assertIsNotNone(Fixture(self.files, raw=stored).read().receipt)
+
+    def test_eocd_rejects_inconsistent_counts_disks_and_directory_bounds(self):
+        count = len(self.files)
+        end = self.raw.rindex(b"PK\x05\x06")
+        offset = int.from_bytes(self.raw[end + 16:end + 20], "little")
+        for fields in ({"disk_count": count - 1, "count": count - 1}, {"disk_count": count - 1},
+                       {"disk": 1}, {"first_disk": 1}, {"central_offset": offset - 1}, {"comment": 1}):
+            with self.subTest(fields=fields):
+                fixture = Fixture(self.files, raw=edit_eocd(self.raw, **fields))
+                self.assertEqual(self.rejected(fixture, "EVIDENCIA_INVALIDA").api_calls, 6)
+        for raw in (edit_central(self.raw, MANIFEST, 34, b"\x01\x00"), self.raw + b"extra"):
+            self.rejected(Fixture(self.files, raw=raw), "EVIDENCIA_INVALIDA")
+        # O zipfile aceita um comentário central declarado além dos bytes que sobraram.
+        last = next(reversed(self.files))
+        raw = edit_central(self.raw, last, 32, b"\x01\x00")
+        self.rejected(Fixture(self.files, raw=raw), "EVIDENCIA_INVALIDA")
+        commented = edit_eocd(self.raw, comment=2) + b"ok"
+        self.assertIsNotNone(Fixture(self.files, raw=commented).read().receipt)
+
+    def test_zip64_records_must_agree_with_locator_and_eocd(self):
+        classic = self.raw[-22:]
+        count = len(self.files)
+        central_size = int.from_bytes(classic[12:16], "little")
+        central_offset = int.from_bytes(classic[16:20], "little")
+        position = len(self.raw) - len(classic)
+
+        def zip64(*, disk=0, locator_offset=position, disks=1, entries=count, size=44):
+            end = pack("<4sQ2H2L4Q", b"PK\x06\x06", size, 45, 45, disk, 0, entries, entries,
+                       central_size, central_offset)
+            locator = pack("<4sLQL", b"PK\x06\x07", 0, locator_offset, disks)
+            return self.raw[:position] + end + locator + classic
+
+        self.assertIsNotNone(Fixture(self.files, raw=zip64()).read().receipt)
+        for raw in (zip64(disk=1), zip64(locator_offset=position - 1), zip64(disks=2), zip64(disks=0),
+                    zip64(entries=count - 1), zip64(size=43), edit_eocd(zip64(), first_disk=1)):
+            self.rejected(Fixture(self.files, raw=raw), "EVIDENCIA_INVALIDA")
+
+    def test_temporary_storage_and_zip_read_errors_are_controlled(self):
+        detail = f"falha simulada: {TOKEN} {SIGNED}"
+        fixture = self.fixture()
+        with patch.object(reader, "TemporaryDirectory", side_effect=PermissionError(detail)):
+            result = self.rejected(fixture, "FONTE_INDISPONIVEL")
+        self.assertEqual((result.api_calls, result.downloaded_bytes, fixture.requests[-1]), (6, 0, ARTIFACT_URL))
+
+        original_open = Path.open
+        for failed_mode in ("xb", "rb"):
+            def fail_open(path, mode="r", *args, **kwargs):
+                if path.name == "reference.zip" and mode == failed_mode:
+                    raise OSError(detail)
+                return original_open(path, mode, *args, **kwargs)
+
+            with self.subTest(mode=failed_mode), patch.object(Path, "open", fail_open):
+                result = self.rejected(self.fixture(), "FONTE_INDISPONIVEL")
+                self.assertEqual(result.downloaded_bytes, len(self.raw) if failed_mode == "rb" else 0)
+
+        for stage, method in ((reader.zipfile, "_EndRecData"), (reader.ZipFile, "open")):
+            with self.subTest(method=method), patch.object(stage, method, side_effect=OSError(detail)):
+                result = self.rejected(self.fixture(), "FONTE_INDISPONIVEL")
+                self.assertEqual((result.api_calls, result.downloaded_bytes), (6, len(self.raw)))
+
+        @contextmanager
+        def fail_cleanup():
+            with TemporaryDirectory() as directory:
+                yield directory
+            raise PermissionError(detail)
+
+        with patch.object(reader, "TemporaryDirectory", fail_cleanup):
+            result = self.rejected(self.fixture(), "FONTE_INDISPONIVEL")
+            self.assertEqual((result.api_calls, result.downloaded_bytes), (6, len(self.raw)))
+
+    def test_failed_and_short_staging_writes_return_unavailable(self):
+        original_open = Path.open
+        for failure in (OSError(f"disco cheio: {TOKEN} {SIGNED}"), 0):
+            def write(data):
+                if isinstance(failure, OSError):
+                    raise failure
+                return failure
+
+            def open_destination(path, mode="r", *args, **kwargs):
+                if path.name == "reference.zip" and mode == "xb":
+                    destination = BytesIO()
+                    destination.write = write
+                    return destination
+                return original_open(path, mode, *args, **kwargs)
+
+            with self.subTest(short=not isinstance(failure, OSError)), patch.object(Path, "open", open_destination):
+                result = self.rejected(self.fixture(), "FONTE_INDISPONIVEL")
+                self.assertEqual((result.api_calls, result.downloaded_bytes), (6, reader.CHUNK))
 
     def test_manifest_authenticates_every_member_and_binds_context(self):
         for name in (*FULL_FILES, CONTEXT):

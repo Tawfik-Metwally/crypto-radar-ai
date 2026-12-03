@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import ssl
 from stat import S_IFMT, S_IFREG
+from struct import unpack
 from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Optional
@@ -219,7 +220,7 @@ class GitHubReadClient:
                 for data in self._chunks(response, deadline, max_bytes):
                     total += len(data)
                     digest.update(data)
-                    destination.write(data)
+                    require(destination.write(data) == len(data), "FONTE_INDISPONIVEL")
             require(total > 0)
         except ArtifactRejected as error:
             error.downloaded_bytes = max(total, error.downloaded_bytes)
@@ -300,9 +301,60 @@ def listed_artifact(value, run, as_of, current_run_id):
     return artifact_metadata(matches[0], run, as_of, current_run_id)
 
 
-def zip_members(archive):
+def check_zip_end(staged):
+    staged.seek(0, 2)
+    size = staged.tell()
+    require(size >= zipfile.sizeEndCentDir)
+    end = zipfile._EndRecData(staged)
+    require(end is not None)
+    position = end[zipfile._ECD_LOCATION]
+    staged.seek(position)
+    raw = staged.read(zipfile.sizeEndCentDir)
+    require(len(raw) == zipfile.sizeEndCentDir)
+    signature, disk, first_disk, disk_count, count, central_size, central_offset, comment = unpack(zipfile.structEndArchive, raw)
+    require(signature == zipfile.stringEndArchive and position + zipfile.sizeEndCentDir + comment == size)
+    require(disk == first_disk == 0)
+
+    directory_end = position
+    locator_offset = position - zipfile.sizeEndCentDir64Locator
+    if locator_offset >= 0:
+        staged.seek(locator_offset)
+        locator = staged.read(zipfile.sizeEndCentDir64Locator)
+        if locator.startswith(zipfile.stringEndArchive64Locator):
+            require(len(locator) == zipfile.sizeEndCentDir64Locator and end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64)
+            _, locator_disk, directory_end, disks = unpack(zipfile.structEndArchive64Locator, locator)
+            require(locator_disk == 0 and disks == 1 and directory_end + zipfile.sizeEndCentDir64 == locator_offset)
+            staged.seek(directory_end)
+            prefix = staged.read(12)
+            require(len(prefix) == 12 and int.from_bytes(prefix[4:], "little") == zipfile.sizeEndCentDir64 - 12)
+            require(all(value == placeholder or value == end[field] for value, placeholder, field in (
+                (disk_count, 0xffff, zipfile._ECD_ENTRIES_THIS_DISK), (count, 0xffff, zipfile._ECD_ENTRIES_TOTAL),
+                (central_size, 0xffffffff, zipfile._ECD_SIZE), (central_offset, 0xffffffff, zipfile._ECD_OFFSET),
+            )))
+    count = end[zipfile._ECD_ENTRIES_TOTAL]
+    central_size = end[zipfile._ECD_SIZE]
+    require(end[zipfile._ECD_DISK_NUMBER] == end[zipfile._ECD_DISK_START] == 0
+            and end[zipfile._ECD_ENTRIES_THIS_DISK] == count and 0 < count <= MAX_MEMBERS)
+    require(0 < central_size <= MAX_CENTRAL_BYTES, "LIMITE_TAMANHO")
+    start = end[zipfile._ECD_OFFSET]
+    require(start + central_size == directory_end)
+    # O zipfile pode aceitar um último campo variável truncado. Conferir os limites de cada registro.
+    for _ in range(count):
+        require(start + zipfile.sizeCentralDir <= directory_end)
+        staged.seek(start)
+        raw = staged.read(zipfile.sizeCentralDir)
+        require(len(raw) == zipfile.sizeCentralDir and raw.startswith(zipfile.stringCentralDir))
+        fields = unpack(zipfile.structCentralDir, raw)
+        start += zipfile.sizeCentralDir + sum(fields[index] for index in (
+            zipfile._CD_FILENAME_LENGTH, zipfile._CD_EXTRA_FIELD_LENGTH, zipfile._CD_COMMENT_LENGTH,
+        ))
+    require(start == directory_end)
+    return count
+
+
+def zip_members(archive, declared_count):
     members = archive.infolist()
-    require(0 < len(members) <= MAX_MEMBERS)
+    require(len(members) == declared_count)
     names = set()
     total = 0
     for item in members:
@@ -311,7 +363,8 @@ def zip_members(archive):
                 and name.casefold() not in names and not item.is_dir() and not item.external_attr & 0x10
                 and S_IFMT(item.external_attr >> 16) in (0, S_IFREG) and not item.flag_bits & 0x61
                 and item.compress_type in (ZIP_STORED, ZIP_DEFLATED) and item.file_size > 0
-                and 0 <= item.header_offset and 0 < item.compress_size <= archive.start_dir - item.header_offset - 30)
+                and item.volume == 0 and 0 <= item.header_offset
+                and 0 < item.compress_size <= archive.start_dir - item.header_offset - zipfile.sizeFileHeader)
         require(item.file_size <= MEMBER_LIMITS.get(name, MAX_ZIP_BYTES), "LIMITE_TAMANHO")
         names.add(name.casefold())
         total += item.file_size
@@ -356,17 +409,18 @@ def full_contents(path, clock, deadline):
         remaining(clock, deadline)
         with path.open("rb") as staged:
             # Ler EOCD/ZIP64 com a stdlib antes de ZipFile alocar o diretório central.
-            end = zipfile._EndRecData(staged)
-            require(end is not None and 0 < end[zipfile._ECD_ENTRIES_TOTAL] <= MAX_MEMBERS)
-            require(0 < end[zipfile._ECD_SIZE] <= MAX_CENTRAL_BYTES, "LIMITE_TAMANHO")
+            count = check_zip_end(staged)
             with ZipFile(staged) as archive:
-                return verified_members(archive, clock, deadline)
-    except (BadZipFile, EOFError, UnicodeError, DeflateError, NotImplementedError):
+                return verified_members(archive, count, clock, deadline)
+    except BadZipFile as error:
+        reason = "FONTE_INDISPONIVEL" if isinstance(error.__context__, OSError) else "EVIDENCIA_INVALIDA"
+        raise ArtifactRejected(reason) from None
+    except (EOFError, UnicodeError, DeflateError, NotImplementedError):
         raise ArtifactRejected("EVIDENCIA_INVALIDA") from None
 
 
-def verified_members(archive, clock, deadline):
-    members = zip_members(archive)
+def verified_members(archive, count, clock, deadline):
+    members = zip_members(archive, count)
     remaining(clock, deadline)
     require(MANIFEST in members, "SEM_ARTEFATO")
     manifest_measure, manifest_raw = measure_member(archive, members[MANIFEST], clock, deadline)
@@ -422,12 +476,15 @@ def read_verified_full(client, run_id, *, as_of, settings, current_run_id, trust
         artifact = listed_artifact(get(f"{run_path}/artifacts?per_page=10&page=1"), run, as_of, current_run_id)
         artifact_path = f"/actions/artifacts/{artifact['id']}"
         require(artifact_metadata(get(artifact_path), run, as_of, current_run_id) == artifact)
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "reference.zip"
-            with path.open("xb") as destination:
-                digest, downloaded = client.zip_download(artifact["id"], destination, deadline, MAX_ZIP_BYTES)
-            require(digest == artifact["sha"], "HASH_DIVERGENTE")
-            manifest, manifest_sha, manifest_raw, members, radar_sha = full_contents(path, client.clock, deadline)
+        try:
+            with TemporaryDirectory() as directory:
+                path = Path(directory) / "reference.zip"
+                with path.open("xb") as destination:
+                    digest, downloaded = client.zip_download(artifact["id"], destination, deadline, MAX_ZIP_BYTES)
+                require(digest == artifact["sha"], "HASH_DIVERGENTE")
+                manifest, manifest_sha, manifest_raw, members, radar_sha = full_contents(path, client.clock, deadline)
+        except OSError:
+            raise ArtifactRejected("FONTE_INDISPONIVEL") from None
         require(run["started"] <= timestamp(manifest.get("referencia_utc")) <= run["updated"])
         origin = {"run_id": run_id, "motor_sha": trust.engine_sha, "workflow_sha": run["head_sha"], "radar_sha256": radar_sha}
         receipt = VerifiedFull(repo=run["repo"], workflow=WORKFLOW, branch=run["branch"], conclusion=run["conclusion"],
