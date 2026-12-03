@@ -217,6 +217,127 @@ class IncrementalCoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ContextRejected, "CONTEXTO_INVALIDO"):
             self.validate({**self.context, "versao": True})
 
+    def test_all_pivot_paths_reject_confirmation_before_right_wings(self):
+        settings = replace(SETTINGS, lados_pivo=3)
+        _, observed, _, raw = full_fixture(settings=settings)
+        monthly = context_from(raw, observed.observed, settings)
+        paths = {
+            "suporte": ("suporte",), "resistencia": ("resistencia",),
+            "rompimento": ("ultimo_rompimento", "pivo"),
+            "pavio": ("ultimo_pavio", "pivo"),
+            "protecao": ("ultimo_fundo_protegido", "pivo"),
+        }
+        for name, path in (*paths.items(), ("nivel", ()), ("mensal", ("suporte",))):
+            with self.subTest(path=name):
+                period = "1M" if name == "mensal" else "1d"
+                context = monthly if name == "mensal" else self.context
+                config = settings if name == "mensal" else SETTINGS
+                altered = deepcopy(context)
+                instrument = altered["mercados"][BITSTAMP]
+                row = instrument["periodos"][period]
+                pivot = row
+                for segment in path:
+                    pivot = pivot[segment]
+                if name == "nivel":
+                    pivot = next(level for level in instrument["niveis_1d_1w"] if level["periodo"] == period)
+                start = timestamp(pivot["inicio_utc"])
+                self.assertEqual(timestamp(pivot["confirmado_em_utc"]),
+                                 period_boundary(start, period, config.lados_pivo + 1))
+                early = period_boundary(start, period, 1)
+                if name in ("rompimento", "pavio", "protecao"):
+                    parent, event_time = {
+                        "rompimento": ("ultimo_rompimento", "ocorrido_em_utc"),
+                        "pavio": ("ultimo_pavio", "ocorrido_em_utc"),
+                        "protecao": ("ultimo_fundo_protegido", "protegido_em_utc"),
+                    }[name]
+                    self.assertLess(early, timestamp(row[parent][event_time]))
+                pivot["confirmado_em_utc"] = utc_text(early)
+                source = SyntheticSpot()
+                with self.assertRaisesRegex(ContextRejected, "^CONTEXTO_INVALIDO$"):
+                    self.pulse(source, altered, settings=config)
+                self.assertEqual((source.calls, source.ticks), ([], 0))
+
+    def test_choch_and_explicit_absence_of_protection(self):
+        def bearish_then_break(bars):
+            output = []
+            for i, bar in enumerate(bars):
+                close = 240 - i * 0.24 + 7 * sin(i / 2.4)
+                if i == len(bars) - 2:
+                    close += 30
+                output.append(replace(bar, open=close, high=close + 1, low=close - 1, close=close))
+            return output
+
+        def flat(bars):
+            return [replace(bar, open=120, high=121, low=119, close=120) for bar in bars]
+
+        source = SyntheticSpot({(BITSTAMP, "1d"): bearish_then_break, (ETH, "1d"): flat})
+        _, observed, _, raw = full_fixture(source=source)
+        context = context_from(raw, observed.observed)
+        tail = closed_tail(observed.observed[BITSTAMP, "1d"])
+        detail = swing_structure(tail, list(price_pivots(tail, SETTINGS.lados_pivo)), atr_wilder(tail),
+                                 BITSTAMP, "1d", detailed=True)
+        daily = context["mercados"][BITSTAMP]["periodos"]["1d"]
+        event = daily["ultimo_rompimento"]
+        self.assertEqual(event, detail["eventos"][-1])
+        self.assertEqual((event["tipo"], event["tendencia_anterior"], event["direcao"]),
+                         ("CHoCH", "baixista", "altista"))
+        self.assertEqual(event["confirmado_em_utc"], utc_text(tail[-1].end))
+        self.assertEqual(daily["ultimo_fundo_protegido"], detail["ultimo_fundo_protegido"])
+        self.assertEqual(daily["ultimo_fundo_protegido"]["rompimento_id"], event["id"])
+        eth = context["mercados"][ETH]["periodos"]["1d"]
+        self.assertIsNone(eth["ultimo_fundo_protegido"])
+        self.assertEqual(eth["estado_fundo_protegido"], "AUSENTE")
+        observed_now = self.pulse(SyntheticSpot(), context)["mercados"][ETH]["macro_observacao"]["1d"]
+        self.assertEqual(observed_now["estado_observacao"], "SEM_FUNDO_PROTEGIDO")
+
+    def test_out_of_range_aggressor_volume_is_invalid_in_closed_and_live_candles(self):
+        for index in (-2, -1):
+            for field, total in (("taker_buy_base", "volume"), ("taker_buy_quote", "volume_quote")):
+                with self.subTest(index=index, field=field):
+                    def excessive(bars):
+                        bar = bars[index]
+                        bars[index] = replace(bar, **{field: getattr(bar, total) + 1})
+                        return bars
+
+                    macro_key = ETH, "1d"
+                    with self.assertRaisesRegex(ContextRejected, "^CONTEXTO_INVALIDO$"):
+                        context_from(self.raw, {**self.observed.observed,
+                                                 macro_key: excessive(list(self.observed.observed[macro_key]))})
+                    source = SyntheticSpot({(ETH, "5m"): excessive})
+                    pulse = self.pulse(source)
+                    self.assertEqual(pulse["cobertura"], {"atualizados": 29, "esperados": 30})
+                    eth = pulse["mercados"][ETH]
+                    slot = eth["periodos"]["5m"]
+                    self.assertIsNone(slot["ultimo_fechado"])
+                    self.assertIsNone(slot["em_formacao"])
+                    self.assertIsNone(eth["fluxo_cvd"]["ultimo_delta_5m"])
+                    self.assertNotEqual(eth["fluxo_cvd"]["janelas"]["12h"]["estado"], "CONFIRMADO")
+                    self.assertEqual(len(source.calls), 30)
+                    self.assertEqual(source.ticks, 1)
+
+    def test_missing_and_exact_aggressor_volume_remain_valid(self):
+        def adjust(bars):
+            closed, live = bars[-2:]
+            return [*bars[:-2], replace(closed, taker_buy_base=closed.volume, taker_buy_quote=closed.volume_quote),
+                    replace(live, volume_quote=None, taker_buy_base=None)]
+
+        pulse = self.pulse(SyntheticSpot({(ETH, "5m"): adjust}))
+        self.assertEqual(pulse["cobertura"]["atualizados"], 30)
+        eth = pulse["mercados"][ETH]
+        self.assertEqual(eth["periodos"]["5m"]["ultimo_fechado"]["fluxo"]["proporcao_compra_agressora"], 1)
+        self.assertIsNone(eth["periodos"]["5m"]["intrabar"]["delta_agressao"])
+        self.assertEqual(eth["fluxo_cvd"]["janelas"]["12h"]["estado"], "CONFIRMADO")
+
+        def missing_closed(bars):
+            bars[-2] = replace(bars[-2], taker_buy_quote=None)
+            return bars
+
+        pulse = self.pulse(SyntheticSpot({(ETH, "5m"): missing_closed}))
+        self.assertEqual(pulse["cobertura"]["atualizados"], 30)
+        eth = pulse["mercados"][ETH]
+        self.assertNotIn("fluxo", eth["periodos"]["5m"]["ultimo_fechado"])
+        self.assertNotEqual(eth["fluxo_cvd"]["janelas"]["12h"]["estado"], "CONFIRMADO")
+
     def test_pulse_matches_full_intraday_flow_and_strength(self):
         source = SyntheticSpot()
         pulse = self.pulse(source)

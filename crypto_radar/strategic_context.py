@@ -116,6 +116,8 @@ def check_candles(candles, period, cut):
                 and finite(bar.volume) and bar.volume >= 0)
         require(all(value is None or finite(value) and value >= 0
                     for value in (bar.volume_quote, bar.taker_buy_base, bar.taker_buy_quote)))
+        require(bar.taker_buy_base is None or bar.taker_buy_base <= bar.volume)
+        require(bar.taker_buy_quote is None or bar.volume_quote is None or bar.taker_buy_quote <= bar.volume_quote)
         previous_end = bar.end
 
 
@@ -135,13 +137,18 @@ def boundary(value, period):
     return stamp
 
 
-def check_pivot(pivot, period, end, kind=None, *, level=False):
+def check_pivot(pivot, period, end, wings, kind=None, *, level=False):
     exact(pivot, *PIVOT, *(("periodo", "pavio_superior_fracao", "volume_relativo") if level else ()))
     require(pivot["tipo"] in ("fundo", "topo") and (kind is None or pivot["tipo"] == kind))
     positive(pivot["preco"])
     start = boundary(pivot["inicio_utc"], period)
     confirmed = boundary(pivot["confirmado_em_utc"], period)
     require(start < confirmed <= end)
+    try:
+        expected = period_boundary(start, period, wings + 1)
+    except (ValueError, ArithmeticError, OSError) as error:
+        raise ContextRejected(INVALID) from error
+    require(confirmed == expected)
     if level:
         wick, volume = pivot["pavio_superior_fracao"], pivot["volume_relativo"]
         require(wick is None or finite(wick) and 0 <= wick <= 1)
@@ -149,20 +156,20 @@ def check_pivot(pivot, period, end, kind=None, *, level=False):
     return confirmed
 
 
-def observed_candle(row, period, end, confirmation_field):
+def observed_candle(row, period, end, wings, confirmation_field):
     start = boundary(row["ocorrido_em_utc"], period)
     confirmed = boundary(row[confirmation_field], period)
     require(confirmed <= end and start == period_boundary(confirmed, period, -1))
     kind = {"altista": "topo", "baixista": "fundo"}.get(row["direcao"]) if type(row["direcao"]) is str else None
-    require(kind is not None and check_pivot(row["pivo"], period, start, kind) <= start)
+    require(kind is not None and check_pivot(row["pivo"], period, start, wings, kind) <= start)
     positive(row["limiar"])
     return start, confirmed
 
 
-def check_event(event, market, period, end):
+def check_event(event, market, period, end, wings):
     exact(event, "id", "tipo", "direcao", "tendencia_anterior", "ocorrido_em_utc", "confirmado_em_utc",
           "pivo", "fechamento", "limiar", "atr_anterior", "acompanhamento")
-    start, confirmed = observed_candle(event, period, end, "confirmado_em_utc")
+    start, confirmed = observed_candle(event, period, end, wings, "confirmado_em_utc")
     pivot = event["pivo"]
     identifier = f"{market}/{period}/estrutura/{pivot['tipo']}/{epoch(pivot['inicio_utc'])}/{start}"
     require(event["id"] == identifier and event["tipo"] in ("BOS", "CHoCH", "ROMPIMENTO")
@@ -191,7 +198,7 @@ def check_event(event, market, period, end):
         positive(follow["fechamento"])
 
 
-def check_macro(row, market, period, end):
+def check_macro(row, market, period, end, wings):
     exact(row, *ROW)
     require(epoch(row["fim_fechado_utc"]) == end, "NOVO_FECHAMENTO")
     require(type(row["fechados_consecutivos"]) is int and row["fechados_consecutivos"] > 0)
@@ -208,14 +215,14 @@ def check_macro(row, market, period, end):
             and row["tendencia_pivos"] in TRENDS)
     for name, kind in (("suporte", "fundo"), ("resistencia", "topo")):
         if row[name] is not None:
-            check_pivot(row[name], period, end, kind)
+            check_pivot(row[name], period, end, wings, kind)
     event, protection, wick = (row[key] for key in ("ultimo_rompimento", "ultimo_fundo_protegido", "ultimo_pavio"))
     if event is not None:
-        check_event(event, market, period, end)
+        check_event(event, market, period, end, wings)
     if protection is not None:
         exact(protection, "pivo", "protegido_em_utc", "rompimento_id", "perdido_em_utc")
         protected = boundary(protection["protegido_em_utc"], period)
-        require(check_pivot(protection["pivo"], period, protected, "fundo") < protected <= end)
+        require(check_pivot(protection["pivo"], period, protected, wings, "fundo") < protected <= end)
         token = protection["rompimento_id"]
         require(type(token) is str and re.fullmatch(rf"{re.escape(market)}/{period}/estrutura/topo/-?\d{{1,12}}/-?\d{{1,12}}", token)
                 is not None and int(token.rsplit("/", 1)[-1]) == period_boundary(protected, period, -1))
@@ -224,7 +231,7 @@ def check_macro(row, market, period, end):
     require(row["estado_fundo_protegido"] == protected_state(protection))
     if wick is not None:
         exact(wick, "pivo", "limiar", "extremo", "direcao", "ocorrido_em_utc", "observado_no_fechamento_utc")
-        observed_candle(wick, period, end, "observado_no_fechamento_utc")
+        observed_candle(wick, period, end, wings, "observado_no_fechamento_utc")
         positive(wick["extremo"])
 
 
@@ -256,13 +263,13 @@ def validate_context(raw, *, expected_sha256, expected_origin, as_of, settings, 
         require(instrument["fonte_ohlcv"] == native_source(market), ORIGIN)
         exact(instrument["periodos"], *MACRO_PERIODS)
         for p, end in ends.items():
-            check_macro(instrument["periodos"][p], market, p, end)
+            check_macro(instrument["periodos"][p], market, p, end, settings.lados_pivo)
         levels = instrument["niveis_1d_1w"]
         require(type(levels) is list)
         for level in levels:
             require(type(level) is dict and level.get("periodo") in ("1d", "1w"))
             period = level["periodo"]
-            check_pivot(level, period, ends[period], level=True)
+            check_pivot(level, period, ends[period], settings.lados_pivo, level=True)
     return context
 
 
