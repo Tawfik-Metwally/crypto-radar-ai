@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from crypto_radar import incremental_delivery as delivery, kraken, private_delivery as legacy, report, report_export
 from crypto_radar import premium
-from crypto_radar.dependence_extra import common_matrix, paper_confirmed, portfolio_diagnostic
+from crypto_radar.dependence_extra import BENCHMARK, common_matrix, daily_residual, paper_confirmed, portfolio_diagnostic
 from crypto_radar.incremental_pulse import build_private_pulse
 from crypto_radar.market import BITSTAMP, MarketError, floor_period, period_boundary, utc_text
 from test_incremental_core import CUT, ENGINE, ETH, SETTINGS, SyntheticSpot
@@ -21,7 +21,9 @@ from test_incremental_delivery import (
     CURRENT, FULL_ONLY, NEW_CUT, NEW_REVISIONS, REVISIONS, changed_manifest, paper, read, rebound_full, receipt,
     sqlite_projection, world,
 )
-from test_p04_analytics import AS_OF, DAILY_END, FullMarket, diagnostic_book, kraken_response, model_series
+from test_p04_analytics import (
+    AS_OF, DAILY_END, FullMarket, btc_returns, daily_bars, diagnostic_book, kraken_response, model_series,
+)
 
 SCOPES = ("binance_analytics", "kraken_premium", "portfolio_diagnostic")
 
@@ -123,6 +125,28 @@ def off_fingerprints(backend=delivery):
                 evidence = backend.VerifiedFull(**vars(receipt(path)))
                 files["sqlite"] = delivery.canonical_bytes([list(row) for row in sqlite_projection(path / "historico.sqlite3")])
             hashes[mode] = {key: sha256(data).hexdigest() for key, data in sorted(files.items())}
+    return hashes
+
+
+def on_fingerprints(backend=delivery):
+    hashes = {}
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        evidence = None
+        for mode, cut in (("FULL", CUT), ("PULSE", NEW_CUT)):
+            path, source = root / mode, P04Market()
+            with analytic_world(cut) as (calls, requests), patch.object(backend, "time", return_value=cut):
+                result = backend.collect_incremental_report(path, cut, SETTINGS, source, enabled=True, mode=mode,
+                    revisions=REVISIONS if mode == "FULL" else NEW_REVISIONS, run_id=42 if mode == "FULL" else 43,
+                    verified_full=evidence, portfolio=calls["portfolio"], p04_scopes=SCOPES)
+                counts = domain_calls(calls, requests, source)
+            if mode == "FULL":
+                evidence = backend.VerifiedFull(**vars(receipt(path)))
+            stem = "radar" if mode == "FULL" else "pulso_privado"
+            files = {name: (path / name).read_bytes() for name in (stem + ".json", stem + ".md", delivery.MANIFEST)}
+            files["chamadas"] = delivery.canonical_bytes({"result": list(result), "counts": counts,
+                                                         "candles": [list(call) for call in sorted(source.calls)]})
+            hashes[mode] = {name: sha256(raw).hexdigest() for name, raw in files.items()}
     return hashes
 
 
@@ -457,6 +481,140 @@ class P04IncrementalDeliveryTests(unittest.TestCase):
             self.assertEqual(pulse["analitica_p04_referencia"]["estado"], "REFERENCIA_FULL")
             self.assertEqual(pulse["analitica_p04_referencia"]["estados_matrizes"]["30d"], "DADOS_INSUFICIENTES")
             self.assertIsNone(pulse["analitica_p04_carteira"]["30d"]["diagnostico"]["beta_carteira"])
+
+    def test_rehashed_inconsistent_models_preserve_valid_context(self):
+        evidence = self.full[SCOPES][0]
+        impossible = [[1, .9, .9, 0], [.9, 1, -.9, 0], [.9, -.9, 1, 0], [0, 0, 0, 1]]
+        negative_fourth = [[1 if i == j else -.4 for j in range(4)] for i in range(4)]
+        zero_row = [[1, .1, 0, 0], [.1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        small = [[value * 1e-16 for value in row] for row in impossible]
+        extreme = [[1e-300, 1e300, 0, 0], [1e300, 1e-300, 0, 0], [0, 0, 1e-300, 0], [0, 0, 0, 1e-300]]
+        matrices = {
+            "beta": lambda row: row["beta_btc"].__setitem__(1, 999),
+            "beta nulo": lambda row: row["beta_btc"].__setitem__(1, None),
+            "pearson": lambda row: row["pearson"][0].__setitem__(1, .25),
+            "pearson nulo": lambda row: row["pearson"][0].__setitem__(1, None),
+            "estado parcial": lambda row: row.update(estado="PARCIAL", motivo="constante"),
+            "estado calculado": lambda row: row.update(covariancia_diaria=[[0] * 4 for _ in range(4)],
+                pearson=[[None] * 4 for _ in range(4)], beta_btc=[None] * 4),
+            "diagonal zero": lambda row: row.update(covariancia_diaria=zero_row, beta_btc=[1, .1, 0, 0],
+                pearson=[[None if 1 in (i, j) else int(i == j) for j in range(4)] for i in range(4)],
+                estado="PARCIAL", motivo="constante"),
+            "menor negativo": lambda row: row.update(covariancia_diaria=impossible, pearson=impossible,
+                                                       beta_btc=impossible[0]),
+            "menor de ordem quatro negativo": lambda row: row.update(covariancia_diaria=negative_fourth,
+                pearson=negative_fourth, beta_btc=negative_fourth[0]),
+            "menor negativo abaixo do piso": lambda row: row.update(covariancia_diaria=small,
+                pearson=[[None] * 4 for _ in range(4)], beta_btc=[None] * 4, estado="PARCIAL", motivo="piso"),
+            "covariância fora de escala": lambda row: row.update(
+                covariancia_diaria=extreme, pearson=[[None] * 4 for _ in range(4)],
+                beta_btc=[None] * 4, estado="PARCIAL", motivo="piso"),
+        }
+        residuals = {
+            "sem regressão": lambda row: row.update(regressao=None),
+            "sem medida": lambda row: row.update(residual_7d_pp=None),
+            "chave extra": lambda row: row["regressao"].update(extra=0),
+            "amostra float": lambda row: row["regressao"].update(amostra=90.0),
+            "variância no piso": lambda row: row["regressao"].update(variancia_btc=delivery.VAR_FLOOR),
+            "R² inválido": lambda row: row["regressao"].update(r2=True),
+            "HAC não contém beta": lambda row: row["regressao"].update(beta_ic95_hac=[-4, -3]),
+            "domínio invertido": lambda row: row["regressao"].update(dominio_btc_pct=[1, -1]),
+            "extrapolação elegível": lambda row: row.update(estado="EXTRAPOLACAO", extrapolacao=True, motivo="teste"),
+            "calculado extrapolado": lambda row: row.update(extrapolacao=True),
+            "NA com medida": lambda row: row.update(estado="INCONCLUSIVO", motivo="teste", regressao=None,
+                extrapolacao=None, elegivel_r1=False, retorno_ativo_7d_pct=None, retorno_btc_7d_pct=None,
+                relativa_7d_pct=None),
+        }
+        for group, key, mutations in (("matrizes", "30d", matrices), ("residuais", "ETH", residuals)):
+            for name, edit in mutations.items():
+                with self.subTest(name=name):
+                    changed = bind_model(evidence, lambda model: edit(model[group][key]))
+                    selected, _, inputs = delivery.plan_mode("AUTO", changed, NEW_CUT, SETTINGS, ENGINE, 43,
+                                                              p04_scopes=SCOPES)
+                    self.assertEqual(selected, "PULSE")
+                    reference = inputs["p04_reference"]
+                    pointer = reference["publica"]
+                    self.assertEqual((pointer["estado"], pointer["motivo"], reference["matrizes"]),
+                                     ("INDISPONIVEL", "MODELO_FULL_INCOMPATIVEL", {}))
+                    for field in ("fim_modelo_utc", "versao_metodologia", "sha256_modelo", "estados_residuais",
+                                  "estados_matrizes"):
+                        self.assertIsNone(pointer[field])
+
+    def test_invalid_model_pulse_and_auto_keep_core_and_never_recollect(self):
+        evidence = self.full[SCOPES][0]
+        invalid = bind_model(evidence, lambda model: model["matrizes"]["30d"]["beta_btc"].__setitem__(1, 999))
+        cash = {**book(NEW_CUT), "caixa_usd": 1000, "caixa_disponivel_usd": 900, "posicoes": {}, "exposicao_usd": 0}
+        with TemporaryDirectory() as tmp, analytic_world(NEW_CUT, overrides={"portfolio": lambda _: cash}) as (calls, _):
+            path = Path(tmp)
+            run_delivery(path, NEW_CUT, "PULSE", P04Market(), calls, scopes=SCOPES, evidence=evidence)
+            valid = read(path, "pulso_privado.json")
+            self.assertEqual(valid["analitica_p04_carteira"]["30d"]["diagnostico"]["beta_carteira"], 0)
+        for mode in ("PULSE", "AUTO"):
+            with self.subTest(mode=mode), TemporaryDirectory() as tmp, analytic_world(
+                    NEW_CUT, overrides={"portfolio": lambda _: cash}) as (calls, requests), patch.object(
+                    report, "analyze_extra", side_effect=AssertionError("PULSE não recalcula modelos")):
+                path, source = Path(tmp), P04Market()
+                sqlite = path / "historico.sqlite3"
+                sqlite.write_bytes(b"anterior")
+                self.assertEqual(run_delivery(path, NEW_CUT, mode, source, calls, scopes=SCOPES, evidence=invalid)[1], 0)
+                pulse = read(path, "pulso_privado.json")
+                self.assertEqual(pulse["tecnico"]["mercados"], valid["tecnico"]["mercados"])
+                self.assertEqual(pulse["tecnico"]["cobertura"], valid["tecnico"]["cobertura"])
+                self.assertEqual(pulse["estado"], valid["estado"])
+                self.assertEqual(read(path)["modo"], "PULSE")
+                self.assertEqual(sqlite.read_bytes(), b"anterior")
+                self.assertTrue(pulse["solicitar_full"])
+                self.assertEqual(pulse["motivos_full"].count("P04_REFERENCIA_INDISPONIVEL"), 1)
+                for window in pulse["analitica_p04_carteira"].values():
+                    self.assertIsNone(window["diagnostico"]["beta_carteira"])
+                    self.assertEqual(window["diagnostico"]["motivo"], "MODELO_FULL_INCOMPATIVEL")
+                counts = domain_calls(calls, requests, source)
+                self.assertEqual((counts["candles"], counts["ticks"]), (30, 1))
+                self.assertEqual({period for _, period, _, _ in source.calls}, set(delivery.PULSE_PERIODS))
+                self.assertTrue(all(counts[key] == 0 for key in FULL_ONLY))
+                calls["portfolio"].assert_called_once_with(NEW_CUT)
+        for scopes in ((), (SCOPES[1],)):
+            with patch.object(delivery, "check_model", side_effect=AssertionError("Escopo não avalia o modelo")):
+                self.assertEqual(delivery.plan_mode("PULSE", invalid, NEW_CUT, SETTINGS, ENGINE, 43,
+                                                    p04_scopes=scopes)[0], "PULSE")
+
+    def test_producer_models_allow_singular_constant_and_unavailable_windows(self):
+        ev = self.full[SCOPES][0]
+        day = period_boundary(CUT, "1d")
+        shift = day - DAILY_END
+
+        def aligned(bars):
+            return [replace(bar, start=bar.start + shift, end=bar.end + shift) for bar in bars]
+
+        series = {market: {"1d": aligned(periods["1d"])} for market, periods in model_series().items()}
+        flat = {"1d": aligned(daily_bars([0] * 97))}
+        matrices = [common_matrix(data, day, 30) for data in (
+            series, {**series, ETH: flat}, {**series, BENCHMARK: flat}, dict.fromkeys(series, flat), {},
+        )]
+        self.assertEqual([matrix["estado"] for matrix in matrices],
+                         ["CALCULADO", "PARCIAL", "PARCIAL", "PARCIAL", "DADOS_INSUFICIENTES"])
+        self.assertEqual(matrices[2]["beta_btc"], [None] * 4)
+        self.assertEqual(matrices[3]["covariancia_diaria"], [[0] * 4 for _ in range(4)])
+        asset, btc = series[ETH]["1d"], series[BENCHMARK]["1d"]
+        extrapolated = aligned(daily_bars(btc_returns(96) + [.02]))
+        residuals = [daily_residual(asset, base, ETH, day) for base in (btc, extrapolated, flat["1d"], [])]
+        self.assertEqual([row["estado"] for row in residuals],
+                         ["CALCULADO", "EXTRAPOLACAO", "INCONCLUSIVO", "DADOS_INSUFICIENTES"])
+        for index, matrix in enumerate(matrices):
+            residual = residuals[index % len(residuals)]
+
+            def use_producer(model):
+                model["matrizes"]["30d"] = matrix
+                model["residuais"]["ETH"] = residual
+
+            with self.subTest(matrix=index, residual=residual["estado"]):
+                changed = bind_model(ev, use_producer)
+                inputs = delivery.plan_mode("PULSE", changed, NEW_CUT, SETTINGS, ENGINE, 43, p04_scopes=SCOPES)[2]
+                model = inputs["p04_reference"]
+                self.assertEqual(model["publica"]["estado"], "REFERENCIA_FULL")
+                self.assertEqual(model["publica"]["estados_matrizes"]["30d"], matrix["estado"])
+                self.assertEqual(model["publica"]["estados_residuais"]["ETH"], residual["estado"])
+                self.assertEqual(model["matrizes"]["30d"], matrix)
 
     def test_pulse_invalid_candles_missing_window_and_size_gate(self):
         evidence = self.full[SCOPES][0]

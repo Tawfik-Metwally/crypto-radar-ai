@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import combinations, permutations
+from math import fsum, isclose, prod, sqrt
 import os
 from pathlib import Path
 from stat import S_ISREG
@@ -11,7 +13,7 @@ from time import time
 
 from . import private_delivery as legacy
 from .dependence_extra import (
-    BENCHMARK, CALCULATED, INSUFFICIENT, INVALID, MARKETS as MODEL_MARKETS, STALE, finite, paper_confirmed,
+    BENCHMARK, CALCULATED, INSUFFICIENT, INVALID, MARKETS as MODEL_MARKETS, STALE, VAR_FLOOR, finite, paper_confirmed,
     portfolio_diagnostic, validate_matrix,
 )
 from .incremental_pulse import PULSE_PERIODS, build_private_pulse
@@ -39,6 +41,9 @@ REFERENCE = ("historico_licenciado", "historico_operacional", "paridade_spot", "
 PREFLIGHT_REASONS = ("SEM_CONTEXTO", "EVIDENCIA_INVALIDA", "CONTEXTO_INVALIDO", "HASH_DIVERGENTE",
                      "PROVENIENCIA_DIVERGENTE", "CONFIGURACAO_DIVERGENTE", "CONTEXTO_EXPIRADO",
                      "NOVO_FECHAMENTO", "COBERTURA_INSUFICIENTE")
+MODEL_REL_TOL = 1e-10
+MODEL_ABS_TOL = 1e-12
+PSD_TOL = 1e-10  # Adimensional, aplicado após normalizar a covariância.
 
 
 @dataclass(frozen=True)
@@ -168,6 +173,83 @@ def check_evidence(receipt, as_of, engine_sha, run_id):
     return manifest, radar
 
 
+def model_close(value, expected):
+    return finite(value) and finite(expected) and isclose(value, expected, rel_tol=MODEL_REL_TOL, abs_tol=MODEL_ABS_TOL)
+
+
+def check_residual_values(row):
+    measures = [row[key] for key in ("retorno_ativo_7d_pct", "retorno_btc_7d_pct", "relativa_7d_pct", "residual_7d_pp")]
+    state, regression, reason = row["estado"], row["regressao"], row["motivo"]
+    if state not in (CALCULATED, "EXTRAPOLACAO"):
+        require(all(value is None for value in measures) and regression is None and row["extrapolacao"] is None
+                and row["elegivel_r1"] is False and type(reason) in (str, dict) and bool(reason))
+        return
+    outside = state == "EXTRAPOLACAO"
+    require(all(finite(value) for value in measures) and row["extrapolacao"] is outside
+            and row["elegivel_r1"] is (not outside)
+            and (type(reason) is str and bool(reason) if outside else reason is None))
+    exact(regression, "amostra", "beta", "intercepto_pct", "r2", "erro_residual_pct", "variancia_btc",
+          "beta_ic95_hac", "beta_winsorizado", "beta_sem_maior_movimento_btc", "dominio_btc_pct")
+    r2 = regression["r2"]
+    require(type(regression["amostra"]) is int and regression["amostra"] == 90
+            and all(finite(regression[key]) for key in ("beta", "intercepto_pct", "erro_residual_pct", "variancia_btc"))
+            and regression["variancia_btc"] > VAR_FLOOR and regression["erro_residual_pct"] >= 0
+            and (r2 is None or finite(r2) and 0 <= r2 <= 1)
+            and all(regression[key] is None or finite(regression[key])
+                    for key in ("beta_winsorizado", "beta_sem_maior_movimento_btc")))
+    for bounds in (regression["beta_ic95_hac"], regression["dominio_btc_pct"]):
+        require(type(bounds) is list and len(bounds) == 2 and all(finite(value) for value in bounds)
+                and bounds[0] <= bounds[1])
+    low, high = regression["beta_ic95_hac"]
+    beta = regression["beta"]
+    require((low <= beta or model_close(beta, low)) and (beta <= high or model_close(beta, high)))
+
+
+def principal_determinant(matrix, indices):
+    terms = []
+    for columns in permutations(indices):
+        inversions = sum(left > right for left, right in combinations(columns, 2))
+        term = prod(matrix[i, j] for i, j in zip(indices, columns))
+        terms.append(-term if inversions % 2 else term)
+    return fsum(terms)
+
+
+def check_covariance(cov):
+    positive = {i: sqrt(row[i]) for i, row in enumerate(cov) if row[i] > 0}
+    require(all(all(value == 0 for value in row) for i, row in enumerate(cov) if i not in positive))
+    normalized = {(i, j): 1.0 if i == j else cov[i][j] / left / right
+                  for i, left in positive.items() for j, right in positive.items()}
+    require(all(finite(value) and abs(value) <= 1 + PSD_TOL for value in normalized.values()))
+    for order in range(1, len(positive) + 1):
+        require(all(principal_determinant(normalized, indices) >= -PSD_TOL
+                    for indices in combinations(positive, order)))
+
+
+def check_matrix_values(row, finish):
+    cov, betas = validate_matrix(row, finish)
+    deviation = [sqrt(values[i]) if values[i] > VAR_FLOOR else None for i, values in enumerate(cov)]
+    reason = row["motivo"]
+    if None in deviation:
+        require(row["estado"] == "PARCIAL" and type(reason) in (str, dict) and bool(reason))
+    else:
+        require(row["estado"] == CALCULATED and reason is None)
+    for values, beta in zip(cov, betas):
+        require(beta is None if deviation[0] is None else model_close(beta, values[0] / cov[0][0]))
+    pearson = row["pearson"]
+    size = len(deviation)
+    require(type(pearson) is list and len(pearson) == size
+            and all(type(values) is list and len(values) == size for values in pearson))
+    for i, left in enumerate(deviation):
+        for j, right in enumerate(deviation):
+            value = pearson[i][j]
+            if left is None or right is None:
+                require(value is None)
+            else:
+                expected = 1.0 if i == j else cov[i][j] / left / right
+                require(finite(expected) and model_close(value, max(-1.0, min(1.0, expected))) and -1 <= value <= 1)
+    check_covariance(cov)
+
+
 def check_model(block, end):
     require(type(block) is dict and block.keys() in (
         {"versao_metodologia", "residuais", "matrizes"}, {"versao_metodologia", "residuais", "matrizes", "carteira"}))
@@ -190,13 +272,8 @@ def check_model(block, end):
                 and type(row["n_treino"]) is int and row["n_treino"] == 90
                 and type(row["n_avaliacao"]) is int and row["n_avaliacao"] == 7
                 and row["estado"] in (CALCULATED, "EXTRAPOLACAO", "INCONCLUSIVO", INVALID, INSUFFICIENT, STALE)
-                and type(row["hac_lags"]) is int and row["hac_lags"] == 3
-                and (row["extrapolacao"] is None or type(row["extrapolacao"]) is bool)
-                and type(row["elegivel_r1"]) is bool
-                and (row["regressao"] is None or type(row["regressao"]) is dict)
-                and all(row[key] is None or finite(row[key]) for key in
-                        ("retorno_ativo_7d_pct", "retorno_btc_7d_pct", "relativa_7d_pct", "residual_7d_pp"))
-                and (row["estado"] != "EXTRAPOLACAO" or row["elegivel_r1"] is False))
+                and type(row["hac_lags"]) is int and row["hac_lags"] == 3)
+        check_residual_values(row)
     for days in (30, 90):
         row = matrices[f"{days}d"]
         exact(row, "estado", "motivo", "mercados", "n", "periodo", "inicio_utc", "fim_utc",
@@ -204,12 +281,7 @@ def check_model(block, end):
         require(type(row["n"]) is int and row["n"] == days and row["mercados"] == list(MODEL_MARKETS)
                 and row["periodo"] == "1d" and row["fim_utc"] == finish and row["inicio_utc"] == utc_text(end - days * DAY))
         if row["estado"] in (CALCULATED, "PARCIAL"):
-            validate_matrix(row, finish)
-            pearson = row["pearson"]
-            size = len(MODEL_MARKETS)
-            require(type(pearson) is list and len(pearson) == size and all(
-                type(values) is list and len(values) == size
-                and all(value is None or finite(value) and -1 <= value <= 1 for value in values) for values in pearson))
+            check_matrix_values(row, finish)
         else:
             require(row["estado"] in (INVALID, INSUFFICIENT, STALE)
                     and all(row[key] is None for key in ("covariancia_diaria", "pearson", "beta_btc")))
@@ -231,7 +303,7 @@ def model_reference(radar, origin):
     end = period_boundary(epoch(reference), "1d")
     try:
         check_model(block, end)
-    except ValueError:
+    except (ArithmeticError, ValueError):
         pointer["motivo"] = "MODELO_FULL_INCOMPATIVEL"
         return result
     model = {key: block[key] for key in ("versao_metodologia", "residuais", "matrizes")}
