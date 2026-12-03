@@ -14,8 +14,8 @@ from .incremental_pulse import PULSE_PERIODS, build_private_pulse
 from .market import floor_period, utc_text
 from .storage import write_bytes, write_json
 from .strategic_context import (
-    ContextRejected, build_context, canonical_bytes, check_candles, check_origin, config_hash, cut_epoch, decode,
-    epoch, exact, hex_digest, validate_context,
+    MAX_CONTEXT_BYTES, ContextRejected, build_context, canonical_bytes, check_candles, check_origin, config_hash,
+    cut_epoch, decode, epoch, exact, hex_digest, validate_context,
 )
 
 MANIFEST = "manifesto_incremental.json"
@@ -140,7 +140,7 @@ def check_evidence(receipt, as_of, engine_sha, run_id):
     require(raw == canonical_bytes(manifest))
     check_full_manifest(manifest, receipt)
     require(type(receipt.radar_raw) is bytes and 0 < len(receipt.radar_raw) <= MAX_RADAR_BYTES
-            and type(receipt.context_raw) is bytes)
+            and type(receipt.context_raw) is bytes and 0 < len(receipt.context_raw) <= MAX_CONTEXT_BYTES)
     entries = manifest["arquivos"]
     for name, body in (("radar.json", receipt.radar_raw), (CONTEXT, receipt.context_raw)):
         require(entries[name] == {"sha256": sha256(body).hexdigest(), "bytes": len(body)})
@@ -149,12 +149,12 @@ def check_evidence(receipt, as_of, engine_sha, run_id):
     require(type(radar) is dict and type(radar.get("versao")) is int and radar["versao"] == 1
             and radar.get("versao_algoritmo") == "2.2" and full_coverage(radar)
             and radar.get("referencia_utc") == manifest["referencia_utc"] and radar.get("revisoes") == manifest["revisoes"])
-    return manifest
+    return manifest, radar
 
 
 def context_inputs(receipt, as_of, settings, engine_sha, run_id):
     try:
-        manifest = check_evidence(receipt, as_of, engine_sha, run_id)
+        manifest, radar = check_evidence(receipt, as_of, engine_sha, run_id)
     except ValueError as error:
         raise ValueError("EVIDENCIA_INVALIDA") from error
     item = manifest["contexto"]
@@ -164,6 +164,10 @@ def context_inputs(receipt, as_of, settings, engine_sha, run_id):
                                expected_origin=inputs["expected_origin"], engine_sha=engine_sha, as_of=as_of,
                                settings=settings)
     require(all(context[key] == item[key] for key in ("referencia_utc", "expira_em_utc")))
+    configuration = radar.get("configuracao")
+    require(paper_confirmed(radar.get("carteira_simulada"), epoch(radar["referencia_utc"]))
+            and type(configuration) is dict
+            and sha256(canonical_bytes(configuration)).hexdigest() == context["configuracao_sha256"])
     return inputs
 
 
@@ -250,6 +254,8 @@ def full_completion(directory, report, observed, status, *, as_of, settings, rev
         item["motivo"] = "CARTEIRA_NAO_CONFIRMADA"
     elif not full_coverage(report) or len(files) != len(FULL_FILES) or any(not entry["bytes"] for entry in files.values()):
         item["motivo"] = "COBERTURA_INSUFICIENTE"
+    elif files["radar.json"]["bytes"] > MAX_RADAR_BYTES:
+        item["motivo"] = "TAMANHO_RADAR_EXCEDIDO"
     else:
         try:
             context = build_context((directory / "radar.json").read_bytes(), observed, settings, run_id=run_id,

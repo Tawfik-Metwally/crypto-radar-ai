@@ -105,6 +105,26 @@ def changed_manifest(evidence, edit):
     return replace(evidence, manifest_raw=raw, manifest_sha256=sha256(raw).hexdigest())
 
 
+def rebound_full(evidence, edit_radar, edit_context=None):
+    radar = json.loads(evidence.radar_raw)
+    edit_radar(radar)
+    radar_raw = delivery.canonical_bytes(radar)
+    origin = {**evidence.origin, "radar_sha256": sha256(radar_raw).hexdigest()}
+    context = json.loads(evidence.context_raw)
+    context["origem"] = origin
+    if edit_context is not None:
+        edit_context(context)
+    context_raw = delivery.canonical_bytes(context)
+    context_sha = sha256(context_raw).hexdigest()
+
+    def bind(manifest):
+        manifest["contexto"].update(origem=origin, sha256=context_sha)
+        manifest["arquivos"]["radar.json"] = {"sha256": origin["radar_sha256"], "bytes": len(radar_raw)}
+        manifest["arquivos"][delivery.CONTEXT] = {"sha256": context_sha, "bytes": len(context_raw)}
+
+    return changed_manifest(replace(evidence, origin=origin, radar_raw=radar_raw, context_raw=context_raw), bind)
+
+
 def make_full(directory, source, calls, *, enabled=True):
     opts = {"enabled": True, "run_id": 42} if enabled else {}
     return delivery.collect_incremental_report(directory, CUT, SETTINGS, source, portfolio=calls["portfolio"],
@@ -379,6 +399,77 @@ class IncrementalDeliveryTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 self.assertEqual(read(path)["motivo_modo"], code)
                 calls["portfolio"].assert_called_once_with(NEW_CUT)
+
+    def test_semantically_conflicting_full_radar_is_rejected_even_with_rebound_digests(self):
+        def edit_temporal(radar, temporal):
+            radar["carteira_simulada"]["integridade_operacional"]["temporal"] = temporal
+
+        mutations = {
+            "carteira_ausente": lambda radar: radar.pop("carteira_simulada"),
+            "estado_bloqueado": lambda radar: edit_temporal(radar, {"state": "BLOQUEADO"}),
+            "corte_pulse": lambda radar: radar["carteira_simulada"].update(referencia_utc=utc_text(floor_period(NEW_CUT, 60))),
+            "alias_temporal": lambda radar: edit_temporal(radar, {"estado": "VERIFICADO"}),
+            "configuracao_divergente": lambda radar: radar["configuracao"].update(historico=SETTINGS.historico + 1),
+            "configuracao_ausente": lambda radar: radar.pop("configuracao"),
+        }
+        for name, edit in mutations.items():
+            evidence = rebound_full(self.evidence, edit)
+            context = delivery.validate_context(evidence.context_raw,
+                expected_sha256=json.loads(evidence.manifest_raw)["arquivos"][delivery.CONTEXT]["sha256"],
+                expected_origin=evidence.origin, as_of=NEW_CUT, settings=SETTINGS, engine_sha=ENGINE)
+            self.assertEqual(context["referencia_utc"], utc_text(CUT))
+            with self.subTest(case=name), TemporaryDirectory() as tmp, world(NEW_CUT) as calls:
+                self.assert_reject_then_auto_full(Path(tmp) / "out", calls, evidence)
+
+        conflicting = rebound_full(self.evidence, mutations["configuracao_divergente"],
+                                   lambda context: context.update(
+                                       configuracao_sha256=delivery.config_hash(replace(SETTINGS, historico=251))))
+        self.assertEqual(delivery.plan_mode("AUTO", conflicting, NEW_CUT, SETTINGS, ENGINE, 43)[:2],
+                         ("FULL", "CONFIGURACAO_DIVERGENTE"))
+
+    def assert_reject_then_auto_full(self, path, calls, evidence):
+        source = SyntheticSpot()
+        with self.assertRaisesRegex(ValueError, "^EVIDENCIA_INVALIDA$"):
+            self.collect(path, calls, source=source, verified_full=evidence)
+        self.assertFalse(path.exists())
+        self.assertEqual((source.calls, source.ticks), ([], 0))
+        for name in CURRENT:
+            calls[name].assert_not_called()
+        _, status = self.collect(path, calls, source=source, mode="AUTO", verified_full=evidence)
+        self.assertEqual(status, 0)
+        self.assertEqual(read(path)["motivo_modo"], "EVIDENCIA_INVALIDA")
+        self.assertEqual((len(source.calls), source.ticks), (45, 1))
+        calls["portfolio"].assert_called_once_with(NEW_CUT)
+        calls["build_report"].assert_called_once()
+
+    def test_full_producer_does_not_build_context_when_radar_exceeds_reader_limit(self):
+        with TemporaryDirectory() as tmp, world() as calls, patch.object(
+                delivery, "MAX_RADAR_BYTES", len(self.files["radar.json"]) - 1), patch.object(
+                delivery, "build_context") as builder:
+            directory = Path(tmp)
+            source = SyntheticSpot()
+            self.assertEqual(make_full(directory, source, calls), self.full_result)
+            manifest = self.assert_files(directory, delivery.FULL_FILES, sqlite=True)
+            self.assertEqual(manifest["status_coleta"], 0)
+            item = manifest["contexto"]
+            self.assertEqual((item["estado"], item["motivo"]), ("INDISPONIVEL", "TAMANHO_RADAR_EXCEDIDO"))
+            self.assertTrue(all(value is None for key, value in item.items() if key not in ("estado", "motivo")))
+            for name in delivery.FULL_FILES:
+                self.assertEqual((directory / name).read_bytes(), self.files[name])
+            calls["portfolio"].assert_called_once_with(CUT)
+            self.assertEqual((len(source.calls), source.ticks), (45, 1))
+            builder.assert_not_called()
+
+    def test_oversize_context_is_rejected_before_hashing_or_decoding(self):
+        evidence = rebound_full(self.evidence, lambda _: None,
+                                lambda context: context.update(excesso="x" * delivery.MAX_CONTEXT_BYTES))
+        self.assertGreater(len(evidence.context_raw), delivery.MAX_CONTEXT_BYTES)
+        with TemporaryDirectory() as tmp, world(NEW_CUT) as calls, patch.object(
+                delivery, "validate_context", wraps=delivery.validate_context) as validator, patch.object(
+                delivery, "sha256", wraps=sha256) as digest:
+            self.assert_reject_then_auto_full(Path(tmp) / "out", calls, evidence)
+            validator.assert_not_called()
+            self.assertNotIn(unittest.mock.call(evidence.context_raw), digest.call_args_list)
 
     def test_pulse_gates_sanitize_series_and_keep_paper_once(self):
         def invalid_volume(bars):
