@@ -130,7 +130,7 @@ class Response(BytesIO):
 
 
 class Fixture:
-    def __init__(self, files, *, raw=None):
+    def __init__(self, files, *, raw=None, run_id=RUN, cut=CUT, head=HEAD, artifact_id=ID):
         self.raw = make_zip(files.items()) if raw is None else raw
         self.clock = FakeClock()
         self.open_step = 0
@@ -140,21 +140,27 @@ class Fixture:
         self.seen = Counter()
         self.responses = []
         self.overrides = {}
+        self.pages = {}
+        self.run_url = f"{ROOT}/actions/runs/{run_id}"
+        self.list_url = f"{self.run_url}/artifacts?per_page=10&page=1"
+        self.artifact_url = f"{ROOT}/actions/artifacts/{artifact_id}"
+        self.zip_url = f"{self.artifact_url}/zip"
         repo = {"id": REPO_ID, "full_name": reader.REPO, "private": True}
-        self.run = {"id": RUN, "workflow_id": WORKFLOW_ID, "path": f"{reader.WORKFLOW_PATH}@main", "head_branch": "main",
+        self.run = {"id": run_id, "workflow_id": WORKFLOW_ID, "path": f"{reader.WORKFLOW_PATH}@main", "head_branch": "main",
                     "event": "workflow_dispatch", "status": "completed", "conclusion": "success", "run_attempt": 1,
-                    "head_sha": HEAD, "repository": repo, "head_repository": deepcopy(repo),
-                    "created_at": utc_text(CUT - 30), "run_started_at": utc_text(CUT - 10), "updated_at": utc_text(CUT + 10)}
-        self.artifact = {"id": ID, "name": reader.ARTIFACT, "expired": False, "expires_at": utc_text(CUT + 172800),
-                         "created_at": utc_text(CUT + 2), "size_in_bytes": len(self.raw) + 1,
+                    "head_sha": head, "repository": repo, "head_repository": deepcopy(repo), "run_number": run_id - 30,
+                    "created_at": utc_text(cut - 30), "run_started_at": utc_text(cut - 10), "updated_at": utc_text(cut + 10)}
+        self.artifact = {"id": artifact_id, "name": reader.ARTIFACT, "expired": False, "expires_at": utc_text(cut + 172800),
+                         "created_at": utc_text(cut + 2), "size_in_bytes": len(self.raw) + 1,
                          "digest": f"sha256:{sha256(self.raw).hexdigest()}",
-                         "workflow_run": {"id": RUN, "repository_id": REPO_ID, "head_repository_id": REPO_ID,
-                                          "head_branch": "main", "head_sha": HEAD}}
+                         "workflow_run": {"id": run_id, "repository_id": REPO_ID, "head_repository_id": REPO_ID,
+                                          "head_branch": "main", "head_sha": head}}
         self.workflow = {"id": WORKFLOW_ID, "path": reader.WORKFLOW_PATH}
         self.listing = {"total_count": 1, "artifacts": [self.artifact]}
-        self.sources = {url: {"type": "file", "path": path, "encoding": "base64", "size": len(source),
-                              "content": encodebytes(source).decode("ascii"), "download_url": "https://fora.invalid"}
-                        for url, path, source in zip(CONTENT_URLS, (reader.WORKFLOW_PATH, reader.LAUNCHER_PATH), (WORKFLOW, LAUNCHER))}
+        self.sources = {f"{ROOT}/contents/{path}?ref={head}": {
+            "type": "file", "path": path, "encoding": "base64", "size": len(source),
+            "content": encodebytes(source).decode("ascii"), "download_url": "https://fora.invalid",
+        } for path, source in ((reader.WORKFLOW_PATH, WORKFLOW), (reader.LAUNCHER_PATH, LAUNCHER))}
 
     def read(self, **kwargs):
         client = reader.GitHubReadClient(TOKEN, opener=self, clock=self.clock)
@@ -174,11 +180,11 @@ class Fixture:
             assert headers == {"authorization": f"Bearer {TOKEN}", "accept": "application/vnd.github+json",
                                "x-github-api-version": "2026-03-10"}
             key = url.path + (f"?{url.query}" if url.query else "")
-            if key == ZIP_URL:
+            if key == self.zip_url:
                 status, body, response_headers = 302, b"", [("Location", self.signed)]
             else:
-                value = {WORKFLOW_URL: self.workflow, RUN_URL: self.run, LIST_URL: self.listing,
-                         ARTIFACT_URL: self.artifact, **self.sources}[key]
+                value = {WORKFLOW_URL: self.workflow, self.run_url: self.run, self.list_url: self.listing,
+                         self.artifact_url: self.artifact, **self.sources, **self.pages}[key]
                 body = canonical_bytes(value)
         else:
             assert key == self.signed and headers == {}
@@ -401,6 +407,18 @@ class PrivateArtifactsTests(unittest.TestCase):
                 client.json_get(WORKFLOW_URL, 20, reader.MAX_JSON_BYTES)
             opened.assert_called_once()
         self.assertTrue(response.closed)
+
+    def test_discovery_allowlist_rejects_other_queries_without_request(self):
+        fixture = self.fixture()
+        expected = ROOT + reader.RUNS_PAGE
+        fixture.pages[expected] = {"total_count": 0, "workflow_runs": []}
+        client = reader.GitHubReadClient(TOKEN, opener=fixture, clock=fixture.clock)
+        self.assertEqual(client.json_get(expected, 20, reader.MAX_JSON_BYTES), fixture.pages[expected])
+        for candidate in (expected + "&status=success", expected.replace("page=1", "page=2"),
+                          expected.replace("branch=main", "branch=review"), "https://api.github.com" + expected):
+            with self.subTest(candidate=candidate), self.assertRaisesRegex(reader.ArtifactRejected, "EVIDENCIA_INVALIDA"):
+                client.json_get(candidate, 20, reader.MAX_JSON_BYTES)
+        self.assertEqual(fixture.requests, [expected])
 
     def test_caps_by_header_and_stream_and_cooperative_budget(self):
         fixture = self.fixture()

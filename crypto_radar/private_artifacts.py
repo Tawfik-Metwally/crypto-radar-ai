@@ -4,9 +4,9 @@ from base64 import b64decode
 from binascii import Error as Base64Error
 from contextlib import contextmanager
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 import re
 import ssl
@@ -23,7 +23,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as DeflateError
 
 from .incremental_delivery import (
-    CONTEXT, FULL_FILES, MANIFEST, MAX_MANIFEST_BYTES, MAX_RADAR_BYTES, PREFLIGHT_REASONS, VerifiedFull,
+    CONTEXT, FULL_FILES, MANIFEST, MAX_MANIFEST_BYTES, MAX_RADAR_BYTES, PREFLIGHT_REASONS, PULSE_FILES, VerifiedFull,
     context_inputs, positive_id,
 )
 from .paper_integrity import IntegrityError, strict_load, time_utc
@@ -38,6 +38,7 @@ WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
 LAUNCHER_PATH = "scripts/coletar-radar.py"
 API_HOST = "https://api.github.com"
 API_ROOT = f"/repos/{REPO}"
+RUNS_PAGE = f"/actions/workflows/{WORKFLOW}/runs?branch={BRANCH}&event=workflow_dispatch&per_page=10&page=1"
 API_VERSION = "2026-03-10"
 CHUNK = 64 * 1024
 MIB = 1024 * 1024
@@ -50,11 +51,12 @@ REQUEST_SECONDS = 5
 MEMBER_LIMITS = {name: 4 * MIB for name in (*FULL_FILES, "pulso_privado.md")}
 MEMBER_LIMITS.update({MANIFEST: MAX_MANIFEST_BYTES, CONTEXT: MAX_CONTEXT_BYTES, "radar.json": MAX_RADAR_BYTES,
                       "market_data.json.gz": MAX_ZIP_BYTES, "pulso_privado.json": MAX_RADAR_BYTES})
-KEPT_MEMBERS = {MANIFEST, CONTEXT, "radar.json"}
+KEPT_MEMBERS = {MANIFEST, CONTEXT, "radar.json", "pulso_privado.json"}
 MAX_MEMBERS = len(FULL_FILES) + 2
 # Cabeçalho central fixo e três campos opcionais de comprimento uint16 por membro.
 MAX_CENTRAL_BYTES = MAX_MEMBERS * (46 + 3 * 65535)
-API_PATH = re.compile(re.escape(API_ROOT) + r"/(?:actions/(?:workflows/" + re.escape(WORKFLOW)
+API_PATH = re.compile(re.escape(API_ROOT + RUNS_PAGE) + "|" + re.escape(API_ROOT)
+                      + r"/(?:actions/(?:workflows/" + re.escape(WORKFLOW)
                       + r"|runs/[1-9][0-9]*(?:/artifacts\?per_page=10&page=1)?|artifacts/[1-9][0-9]*(?:/zip)?)"
                       + r"|contents/(?:" + "|".join(map(re.escape, (WORKFLOW_PATH, LAUNCHER_PATH)))
                       + r")\?ref=[0-9a-f]{40})")
@@ -196,6 +198,10 @@ class GitHubReadClient:
         except ArtifactRejected as error:
             error.downloaded_bytes = total
             raise
+        except IncompleteRead as error:
+            rejected = ArtifactRejected("FONTE_INDISPONIVEL")
+            rejected.downloaded_bytes = total + len(error.partial)
+            raise rejected from None
 
     def json_get(self, path, deadline, max_bytes):
         try:
@@ -242,21 +248,33 @@ def validate_sha(value, size):
         raise ArtifactRejected("EVIDENCIA_INVALIDA") from None
 
 
-def run_metadata(value, run_id, workflow_id, as_of):
-    require(positive_id(value.get("id")) and value["id"] == run_id and positive_id(value.get("workflow_id"))
-            and value["workflow_id"] == workflow_id and value.get("path") in (WORKFLOW_PATH, f"{WORKFLOW_PATH}@main")
-            and value.get("head_branch") == BRANCH and value.get("event") == "workflow_dispatch"
-            and value.get("status") == "completed" and value.get("conclusion") == "success"
-            and type(value.get("run_attempt")) is int and value["run_attempt"] == 1)
+def run_identity(value, run_id, workflow_id):
+    require(type(value) is dict and positive_id(value.get("id")) and value["id"] == run_id
+            and positive_id(value.get("workflow_id")) and value["workflow_id"] == workflow_id
+            and value.get("path") in (WORKFLOW_PATH, f"{WORKFLOW_PATH}@main")
+            and value.get("head_branch") == BRANCH and value.get("event") == "workflow_dispatch")
     validate_sha(value.get("head_sha"), 40)
     repositories = [value.get(key) for key in ("repository", "head_repository")]
     require(all(type(repo) is dict and positive_id(repo.get("id")) and repo.get("full_name") == REPO
                 and repo.get("private") is True for repo in repositories) and repositories[0]["id"] == repositories[1]["id"])
+    return {"id": run_id, "repo_id": repositories[0]["id"], "head_sha": value["head_sha"], "path": value["path"],
+            "event": value["event"], "branch": value["head_branch"], "repo": repositories[0]["full_name"],
+            "workflow_id": value["workflow_id"]}
+
+
+def first_attempt(value):
+    return type(value.get("run_attempt")) is int and value["run_attempt"] == 1
+
+
+def run_metadata(value, run_id, workflow_id, as_of, *, numbered=False):
+    run = run_identity(value, run_id, workflow_id)
+    require(value.get("status") == "completed" and value.get("conclusion") == "success" and first_attempt(value))
     created, started, updated = (timestamp(value.get(key)) for key in ("created_at", "run_started_at", "updated_at"))
     require(created <= started <= updated <= as_of)
-    return {"id": run_id, "repo_id": repositories[0]["id"], "head_sha": value["head_sha"], "path": value["path"],
-            "created": created, "started": started, "updated": updated, "event": value["event"],
-            "conclusion": value["conclusion"], "branch": value["head_branch"], "repo": repositories[0]["full_name"]}
+    if numbered:
+        require(positive_id(value.get("run_number")))
+        run["run_number"] = value["run_number"]
+    return {**run, "created": created, "started": started, "updated": updated, "conclusion": value["conclusion"]}
 
 
 def verify_source(value, path, trusted_digest):
@@ -404,14 +422,14 @@ def measure_member(archive, info, clock, deadline):
     return {"sha256": digest.hexdigest(), "bytes": total}, bytes(raw) if keep else None
 
 
-def full_contents(path, clock, deadline):
+def archive_contents(path, clock, deadline, *, allow_pulse):
     try:
         remaining(clock, deadline)
         with path.open("rb") as staged:
             # Ler EOCD/ZIP64 com a stdlib antes de ZipFile alocar o diretório central.
             count = check_zip_end(staged)
             with ZipFile(staged) as archive:
-                return verified_members(archive, count, clock, deadline)
+                return verified_members(archive, count, clock, deadline, allow_pulse=allow_pulse)
     except BadZipFile as error:
         reason = "FONTE_INDISPONIVEL" if isinstance(error.__context__, OSError) else "EVIDENCIA_INVALIDA"
         raise ArtifactRejected(reason) from None
@@ -419,88 +437,146 @@ def full_contents(path, clock, deadline):
         raise ArtifactRejected("EVIDENCIA_INVALIDA") from None
 
 
-def verified_members(archive, count, clock, deadline):
+def verified_members(archive, count, clock, deadline, *, allow_pulse):
     members = zip_members(archive, count)
     remaining(clock, deadline)
     require(MANIFEST in members, "SEM_ARTEFATO")
     manifest_measure, manifest_raw = measure_member(archive, members[MANIFEST], clock, deadline)
     manifest = load_json(manifest_raw)
     require(manifest_raw == canonical_bytes(manifest))
-    require(manifest.get("modo") != "PULSE", "NAO_FULL")
-    require(manifest.get("modo") == "FULL")
-    require(CONTEXT in members, "SEM_ARTEFATO")
-    expected = set(FULL_FILES) | {CONTEXT}
+    mode = manifest.get("modo")
+    if mode == "PULSE":
+        require(allow_pulse, "NAO_FULL")
+        expected, keep = PULSE_FILES, {"pulso_privado.json"}
+    else:
+        require(mode == "FULL")
+        require(CONTEXT in members, "SEM_ARTEFATO")
+        expected, keep = (*FULL_FILES, CONTEXT), {"radar.json", CONTEXT}
+    expected_names = set(expected)
     entries = manifest.get("arquivos")
-    require(members.keys() == expected | {MANIFEST} and type(entries) is dict and entries.keys() == expected)
+    require(members.keys() == expected_names | {MANIFEST} and type(entries) is dict and entries.keys() == expected_names)
     retained, measurements = {}, {}
-    for name in (*FULL_FILES, CONTEXT):
+    for name in expected:
         measured, raw = measure_member(archive, members[name], clock, deadline)
         entry = entries[name]
         require(type(entry) is dict and type(entry.get("bytes")) is int and entry == measured, "HASH_DIVERGENTE")
         measurements[name] = measured
-        if name in KEPT_MEMBERS:
+        if name in keep:
             retained[name] = raw
-    return manifest, manifest_measure["sha256"], manifest_raw, retained, measurements["radar.json"]["sha256"]
+    return manifest, manifest_measure["sha256"], manifest_raw, retained, measurements
 
 
-def read_verified_full(client, run_id, *, as_of, settings, current_run_id, trust, reuse_authorized=False, p04_scopes=()):
-    if (type(reuse_authorized) is not bool or not all(map(positive_id, (run_id, current_run_id)))
-            or run_id == current_run_id or type(trust) is not TrustedDelivery):
+def validate_parameters(as_of, settings, current_run_id, trust, reuse_authorized, p04_scopes):
+    if type(reuse_authorized) is not bool or not positive_id(current_run_id) or type(trust) is not TrustedDelivery:
         raise ValueError("Parâmetros inválidos")
     cut_epoch(as_of)
     config_hash(settings)
     hex_digest(trust.engine_sha, 40)
     hex_digest(trust.workflow_sha256, 64)
     hex_digest(trust.launcher_sha256, 64)
-    scopes = normalize_p04_scopes(p04_scopes)
-    if not reuse_authorized:
-        return ArtifactLookup(None, "REUSO_NAO_AUTORIZADO", 0, 0)
+    return normalize_p04_scopes(p04_scopes)
 
-    deadline = client.clock() + READ_SECONDS
-    calls = downloaded = 0
 
-    def get(endpoint):
-        nonlocal calls
-        remaining(client.clock, deadline)
-        calls += 1
-        return client.json_get(API_ROOT + endpoint, deadline, MAX_JSON_BYTES)
+@dataclass(frozen=True)
+class _Envelope:
+    run: dict = field(repr=False)
+    artifact: dict = field(repr=False)
+    manifest: dict = field(repr=False)
+    manifest_sha: str
+    manifest_raw: bytes = field(repr=False)
+    members: dict = field(repr=False)
+    measurements: dict = field(repr=False)
 
-    run_path = f"/actions/runs/{run_id}"
-    try:
-        workflow = get(f"/actions/workflows/{WORKFLOW}")
-        workflow_id = workflow.get("id")
-        require(positive_id(workflow_id) and workflow.get("path") == WORKFLOW_PATH)
-        run = run_metadata(get(run_path), run_id, workflow_id, as_of)
-        for path, digest in ((WORKFLOW_PATH, trust.workflow_sha256), (LAUNCHER_PATH, trust.launcher_sha256)):
-            verify_source(get(f"/contents/{path}?ref={run['head_sha']}"), path, digest)
-        artifact = listed_artifact(get(f"{run_path}/artifacts?per_page=10&page=1"), run, as_of, current_run_id)
-        artifact_path = f"/actions/artifacts/{artifact['id']}"
-        require(artifact_metadata(get(artifact_path), run, as_of, current_run_id) == artifact)
+    def full_receipt(self, trust):
+        require(self.manifest["modo"] == "FULL", "NAO_FULL")
+        run, artifact = self.run, self.artifact
+        origin = {"run_id": run["id"], "motor_sha": trust.engine_sha, "workflow_sha": run["head_sha"],
+                  "radar_sha256": self.measurements["radar.json"]["sha256"]}
+        return VerifiedFull(repo=run["repo"], workflow=WORKFLOW, branch=run["branch"], conclusion=run["conclusion"],
+                            event=run["event"], run_id=run["id"], artifact_id=artifact["id"],
+                            artifact_sha256=artifact["sha"], artifact_expires_at=artifact["expires"],
+                            manifest_sha256=self.manifest_sha, origin=origin, manifest_raw=self.manifest_raw,
+                            context_raw=self.members[CONTEXT], radar_raw=self.members["radar.json"])
+
+
+class _ArtifactRead:
+    def __init__(self, client, as_of, current_run_id, trust):
+        self.client, self.as_of, self.current_run_id, self.trust = client, as_of, current_run_id, trust
+        self.deadline = client.clock() + READ_SECONDS
+        self.calls = self.downloaded = 0
+
+    def check_time(self):
+        remaining(self.client.clock, self.deadline)
+
+    def get(self, endpoint):
+        self.check_time()
+        self.calls += 1
+        return self.client.json_get(API_ROOT + endpoint, self.deadline, MAX_JSON_BYTES)
+
+    def _contents(self, artifact, *, allow_pulse):
+        budget = min(MAX_ZIP_BYTES, 2 * MAX_ZIP_BYTES - self.downloaded)
         try:
             with TemporaryDirectory() as directory:
                 path = Path(directory) / "reference.zip"
                 with path.open("xb") as destination:
-                    digest, downloaded = client.zip_download(artifact["id"], destination, deadline, MAX_ZIP_BYTES)
+                    try:
+                        digest, downloaded = self.client.zip_download(artifact["id"], destination, self.deadline, budget)
+                    except ArtifactRejected as error:
+                        self.downloaded += error.downloaded_bytes
+                        raise
+                    self.downloaded += downloaded
                 require(digest == artifact["sha"], "HASH_DIVERGENTE")
-                manifest, manifest_sha, manifest_raw, members, radar_sha = full_contents(path, client.clock, deadline)
+                return archive_contents(path, self.client.clock, self.deadline, allow_pulse=allow_pulse)
         except OSError:
             raise ArtifactRejected("FONTE_INDISPONIVEL") from None
+
+    def envelope(self, run_id, *, allow_pulse=False, predecessor=None, workflow_hint=None, ended_by=None,
+                 validate_full=None):
+        run_path = f"/actions/runs/{run_id}"
+        workflow = self.get(f"/actions/workflows/{WORKFLOW}")
+        workflow_id = workflow.get("id")
+        require(positive_id(workflow_id) and workflow.get("path") == WORKFLOW_PATH)
+        require(workflow_hint is None or workflow_id == workflow_hint)
+        numbered = workflow_hint is not None
+        latest_end = self.as_of if ended_by is None else ended_by
+        run = run_metadata(self.get(run_path), run_id, workflow_id, latest_end, numbered=numbered)
+        require(predecessor is None or predecessor == run)
+        for path, digest in ((WORKFLOW_PATH, self.trust.workflow_sha256), (LAUNCHER_PATH, self.trust.launcher_sha256)):
+            verify_source(self.get(f"/contents/{path}?ref={run['head_sha']}"), path, digest)
+        artifact = listed_artifact(self.get(f"{run_path}/artifacts?per_page=10&page=1"), run, self.as_of, self.current_run_id)
+        artifact_path = f"/actions/artifacts/{artifact['id']}"
+        require(artifact_metadata(self.get(artifact_path), run, self.as_of, self.current_run_id) == artifact)
+        manifest, manifest_sha, manifest_raw, members, measurements = self._contents(artifact, allow_pulse=allow_pulse)
         require(run["started"] <= timestamp(manifest.get("referencia_utc")) <= run["updated"])
-        origin = {"run_id": run_id, "motor_sha": trust.engine_sha, "workflow_sha": run["head_sha"], "radar_sha256": radar_sha}
-        receipt = VerifiedFull(repo=run["repo"], workflow=WORKFLOW, branch=run["branch"], conclusion=run["conclusion"],
-                               event=run["event"], run_id=run["id"], artifact_id=artifact["id"],
-                               artifact_sha256=digest, artifact_expires_at=artifact["expires"], manifest_sha256=manifest_sha,
-                               origin=origin, manifest_raw=manifest_raw, context_raw=members[CONTEXT], radar_raw=members["radar.json"])
+        envelope = _Envelope(run, artifact, manifest, manifest_sha, manifest_raw, members, measurements)
+        result = envelope if validate_full is None else validate_full(envelope)
+        require(run_metadata(self.get(run_path), run_id, workflow_id, latest_end, numbered=numbered) == run)
+        require(artifact_metadata(self.get(artifact_path), run, self.as_of, self.current_run_id) == artifact)
+        self.check_time()
+        return result
+
+
+def read_verified_full(client, run_id, *, as_of, settings, current_run_id, trust, reuse_authorized=False, p04_scopes=()):
+    if not positive_id(run_id) or run_id == current_run_id:
+        raise ValueError("Parâmetros inválidos")
+    scopes = validate_parameters(as_of, settings, current_run_id, trust, reuse_authorized, p04_scopes)
+    if not reuse_authorized:
+        return ArtifactLookup(None, "REUSO_NAO_AUTORIZADO", 0, 0)
+    read = _ArtifactRead(client, as_of, current_run_id, trust)
+
+    def validate_full(envelope):
+        receipt = envelope.full_receipt(trust)
         context_inputs(receipt, as_of, settings, trust.engine_sha, current_run_id, p04_scopes=scopes)
-        require(run_metadata(get(run_path), run_id, workflow_id, as_of) == run)
-        require(artifact_metadata(get(artifact_path), run, as_of, current_run_id) == artifact)
-        remaining(client.clock, deadline)
+        return receipt
+
+    try:
+        receipt = read.envelope(run_id, validate_full=validate_full)
     except ArtifactRejected as error:
-        return ArtifactLookup(None, error.reason, calls, max(downloaded, error.downloaded_bytes))
+        return ArtifactLookup(None, error.reason, read.calls, read.downloaded)
     except ContextRejected as error:
-        return ArtifactLookup(None, error.code, calls, downloaded)
+        return ArtifactLookup(None, error.code, read.calls, read.downloaded)
     except ValueError as error:
         if str(error) not in PREFLIGHT_REASONS:
             raise
-        return ArtifactLookup(None, str(error), calls, downloaded)
-    return ArtifactLookup(receipt, "REFERENCIA_VERIFICADA", calls, downloaded)
+        return ArtifactLookup(None, str(error), read.calls, read.downloaded)
+    return ArtifactLookup(receipt, "REFERENCIA_VERIFICADA", read.calls, read.downloaded)
