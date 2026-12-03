@@ -83,7 +83,7 @@ def dominance_gate(shares, cmc, now):
 
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
-                   permissions=(), revisions=None):
+                   permissions=(), revisions=None, on_full_complete=None):
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
     probe_deadline = monotonic() + 238
@@ -148,5 +148,9 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
                 "dominancia_dias": sample_days, "dominancia_cesta": shares["estado"], "dominancia_global_atualizada": global_ok,
                 "historico_licenciado": history_ok, "coinalyze": coinalyze["estado"],
                 "historico_operacional_exportados": operating[0]["exportados"], "coinmarketcap": cmc["estado"]}
-    return coverage, int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
-                         or not dominance_ok or not history_ok)
+    status = int(technical["atualizados"] != technical["esperados"] or len(covered) != len(SYMBOLS)
+                 or not dominance_ok or not history_ok)
+    result = coverage, status
+    if on_full_complete is not None:
+        on_full_complete(directory=directory, report=report, observed=spot.observed, coverage=coverage, status=status)
+    return result
