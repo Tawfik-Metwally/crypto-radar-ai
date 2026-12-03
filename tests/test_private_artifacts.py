@@ -499,15 +499,37 @@ class PrivateArtifactsTests(unittest.TestCase):
         central_offset = int.from_bytes(classic[16:20], "little")
         position = len(self.raw) - len(classic)
 
-        def zip64(*, disk=0, locator_offset=position, disks=1, entries=count, size=44):
-            end = pack("<4sQ2H2L4Q", b"PK\x06\x06", size, 45, 45, disk, 0, entries, entries,
+        def zip64(*, disk=0, locator_offset=position, disks=1, entries=count, size=44, signature=b"PK\x06\x06"):
+            end = pack("<4sQ2H2L4Q", signature, size, 45, 45, disk, 0, entries, entries,
                        central_size, central_offset)
             locator = pack("<4sLQL", b"PK\x06\x07", 0, locator_offset, disks)
             return self.raw[:position] + end + locator + classic
 
-        self.assertIsNotNone(Fixture(self.files, raw=zip64()).read().receipt)
+        result = Fixture(self.files, raw=zip64()).read()
+        self.assertIsNotNone(result.receipt, result.reason)
+        with_comment = edit_eocd(zip64(), disk_count=0xffff, count=0xffff, central_size=0xffffffff,
+                                 central_offset=0xffffffff, comment=2) + b"ok"
+        result = Fixture(self.files, raw=with_comment).read()
+        self.assertIsNotNone(result.receipt, result.reason)
+
+        def normalized(raw, reported_location):
+            end = reader.zipfile._EndRecData(BytesIO(raw))
+            end[reader.zipfile._ECD_LOCATION] = reported_location
+            return end
+
+        commented_classic = edit_eocd(self.raw, comment=2) + b"ok"
+        for raw, offsets in ((commented_classic, (position,)), (with_comment, (position + 76, position))):
+            for offset in offsets:
+                with self.subTest(reported_location=offset, zip64=raw == with_comment):
+                    metadata = normalized(raw, offset)
+                    with patch.object(reader.zipfile, "_EndRecData", return_value=metadata):
+                        self.assertEqual(reader.check_zip_end(BytesIO(raw)), count)
+
         for raw in (zip64(disk=1), zip64(locator_offset=position - 1), zip64(disks=2), zip64(disks=0),
-                    zip64(entries=count - 1), zip64(size=43), edit_eocd(zip64(), first_disk=1)):
+                    zip64(entries=count - 1), zip64(size=43), edit_eocd(zip64(), first_disk=1),
+                    zip64(signature=b"PK\x06\x00"), zip64()[:-1], zip64() + b"trailing",
+                    edit_eocd(zip64(), disk_count=count - 1),
+                    edit_eocd(self.raw, disk_count=0xffff, count=0xffff)):
             self.rejected(Fixture(self.files, raw=raw), "EVIDENCIA_INVALIDA")
 
     def test_temporary_storage_and_zip_read_errors_are_controlled(self):

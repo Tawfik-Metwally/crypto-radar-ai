@@ -322,40 +322,52 @@ def listed_artifact(value, run, as_of, current_run_id):
 def check_zip_end(staged):
     staged.seek(0, 2)
     size = staged.tell()
-    require(size >= zipfile.sizeEndCentDir)
-    end = zipfile._EndRecData(staged)
-    require(end is not None)
-    position = end[zipfile._ECD_LOCATION]
-    staged.seek(position)
-    raw = staged.read(zipfile.sizeEndCentDir)
+    header_size = zipfile.sizeEndCentDir
+    require(size >= header_size)
+    tail_size = min(size, 65535 + header_size)
+    staged.seek(size - tail_size)
+    tail = staged.read(tail_size)
+    require(len(tail) == tail_size)
+    last_header = tail[-header_size:]
+    # O offset interno do zipfile pode apontar para o EOCD64, não para este header.
+    if last_header.startswith(zipfile.stringEndArchive) and last_header[-2:] == b"\0\0":
+        index = tail_size - header_size
+    else:
+        index = tail.rfind(zipfile.stringEndArchive)
+    require(index >= 0)
+    position = size - tail_size + index
+    raw = tail[index:index + header_size]
     require(len(raw) == zipfile.sizeEndCentDir)
     signature, disk, first_disk, disk_count, count, central_size, central_offset, comment = unpack(zipfile.structEndArchive, raw)
-    require(signature == zipfile.stringEndArchive and position + zipfile.sizeEndCentDir + comment == size)
+    require(signature == zipfile.stringEndArchive and position + header_size + comment == size)
     require(disk == first_disk == 0)
 
     directory_end = position
+    effective = (signature, disk, first_disk, disk_count, count, central_size, central_offset)
     locator_offset = position - zipfile.sizeEndCentDir64Locator
     if locator_offset >= 0:
         staged.seek(locator_offset)
         locator = staged.read(zipfile.sizeEndCentDir64Locator)
+        require(len(locator) == zipfile.sizeEndCentDir64Locator)
         if locator.startswith(zipfile.stringEndArchive64Locator):
-            require(len(locator) == zipfile.sizeEndCentDir64Locator and end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64)
             _, locator_disk, directory_end, disks = unpack(zipfile.structEndArchive64Locator, locator)
             require(locator_disk == 0 and disks == 1 and directory_end + zipfile.sizeEndCentDir64 == locator_offset)
             staged.seek(directory_end)
-            prefix = staged.read(12)
-            require(len(prefix) == 12 and int.from_bytes(prefix[4:], "little") == zipfile.sizeEndCentDir64 - 12)
-            require(all(value == placeholder or value == end[field] for value, placeholder, field in (
-                (disk_count, 0xffff, zipfile._ECD_ENTRIES_THIS_DISK), (count, 0xffff, zipfile._ECD_ENTRIES_TOTAL),
-                (central_size, 0xffffffff, zipfile._ECD_SIZE), (central_offset, 0xffffffff, zipfile._ECD_OFFSET),
+            record = staged.read(zipfile.sizeEndCentDir64)
+            require(len(record) == zipfile.sizeEndCentDir64)
+            signature64, size64, _, _, disk64, first64, disk_count64, count64, central_size64, offset64 = unpack(
+                zipfile.structEndArchive64, record)
+            require(signature64 == zipfile.stringEndArchive64 and size64 == 44)
+            effective = (signature64, disk64, first64, disk_count64, count64, central_size64, offset64)
+            require(all(value in (placeholder, actual) for value, placeholder, actual in zip(
+                (disk_count, count, central_size, central_offset), (0xffff, 0xffff, 0xffffffff, 0xffffffff), effective[3:],
             )))
-    count = end[zipfile._ECD_ENTRIES_TOTAL]
-    central_size = end[zipfile._ECD_SIZE]
-    require(end[zipfile._ECD_DISK_NUMBER] == end[zipfile._ECD_DISK_START] == 0
-            and end[zipfile._ECD_ENTRIES_THIS_DISK] == count and 0 < count <= MAX_MEMBERS)
+    _, disk, first_disk, disk_count, count, central_size, start = effective
+    require(disk == first_disk == 0 and disk_count == count and 0 < count <= MAX_MEMBERS)
     require(0 < central_size <= MAX_CENTRAL_BYTES, "LIMITE_TAMANHO")
-    start = end[zipfile._ECD_OFFSET]
-    require(start + central_size == directory_end)
+    require(start + central_size == directory_end and (position != directory_end or start != 0xffffffff))
+    end = zipfile._EndRecData(staged)
+    require(end is not None and tuple(end[:7]) == effective)
     # O zipfile pode aceitar um último campo variável truncado. Conferir os limites de cada registro.
     for _ in range(count):
         require(start + zipfile.sizeCentralDir <= directory_end)
