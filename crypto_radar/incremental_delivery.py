@@ -17,6 +17,7 @@ from .dependence_extra import (
     portfolio_diagnostic, validate_matrix,
 )
 from .incremental_pulse import PULSE_PERIODS, build_private_pulse
+from .informational_evidence import informational_lines
 from .market import DAY, period_boundary, utc_text
 from .report import normalize_p04_scopes, p04_metadata
 from .report_export import p04_lines
@@ -459,6 +460,8 @@ def pulse_markdown(report, coverage):
                              f"observação preliminar {observation['estado_observacao']}")
     if "analitica_p04_entrega" in report:
         lines.extend(p04_lines(report, "PULSE"))
+    if report["tecnico"] is not None:
+        lines.extend(informational_lines(report["tecnico"]["mercados"]))
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -493,7 +496,7 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
         paper_job = pool.submit(portfolio, as_of)
         context_job = pool.submit(legacy.collect_context, as_of)
         cmc_job = pool.submit(legacy.coinmarketcap.collect, as_of, cmc_key, "coinmarketcap" in permissions)
-        pulse = build_private_pulse(spot, as_of, settings, **pulse_inputs)
+        pulse = build_private_pulse(spot, as_of, settings, informational=True, **pulse_inputs)
         kraken, shares, context = kraken_job.result(), dominance_job.result(), context_job.result()
         aggregate = legacy.optional_result(aggregate_job, {"fonte": "Coinalyze", "estado": "FONTE INDISPONÍVEL",
             "ativos": {}, "escopo": "Indicadores agregados sem cobertura nesta execução.", "referencia_utc": ts})
@@ -597,4 +600,5 @@ def collect_incremental_report(directory, as_of, settings, source, *, portfolio,
         full_completion(**result, as_of=as_of, settings=settings, revisions=revisions, requested=mode, reason=reason,
                         run_id=run_id)
 
-    return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, **legacy_options, **options)
+    return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, informational=True,
+                                 **legacy_options, **options)

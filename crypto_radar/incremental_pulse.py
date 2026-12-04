@@ -5,10 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from .analysis import relative_strength
 from .avwap import SLOTS, unavailable_slots
 from .flow import flow_report
+from .informational_evidence import FIELD, market_evidence
 from .market import BENCHMARK, BITSTAMP, MARKETS, utc_text
 from .operational import operational_context
 from .report import collect_market, summarize
-from .strategic_context import ContextRejected, check_candles, native_source, validate_context
+from .strategic_context import ContextRejected, check_candles, epoch, native_source, validate_context
 from .strength import windows_against
 from .swing import split_levels
 from .trade_path import confirmed_levels
@@ -44,12 +45,13 @@ def macro_observation(reference, live, as_of):
 
 
 def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256, expected_origin, engine_sha,
-                        p04_spot=False):
+                        p04_spot=False, informational=False):
     if type(p04_spot) is not bool:
         raise ValueError("Escopo AVWAP inválido.")
     options = {"p04": True} if p04_spot else {}
     context = validate_context(context_raw, expected_sha256=expected_sha256, expected_origin=expected_origin,
                                as_of=as_of, settings=settings, engine_sha=engine_sha)
+    origin_cut = epoch(context["referencia_utc"]) if informational else None
     with ThreadPoolExecutor(max_workers=len(MARKETS) + 1) as pool:
         jobs = [pool.submit(collect_market, source, market, settings.historico, as_of, PULSE_PERIODS)
                 for market in MARKETS]
@@ -61,7 +63,7 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
     markets, all_series = {}, {}
     updated = 0
     for market, (exchange, pair) in MARKETS.items():
-        rows, series = {}, {}
+        rows, series, validated = {}, {}, {}
         for period in PULSE_PERIODS:
             candles, error = raw[market][period]
             invalid = False
@@ -72,6 +74,8 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
             except ContextRejected:
                 invalid = True
                 candles, error = [], "Série OHLCV inválida ou fora do corte."
+            if informational and error is None:
+                validated[period] = candles
             row, closed = summarize(candles, market, period, as_of, settings, error, **options)
             if invalid and p04_spot and market != BITSTAMP and period in SLOTS:
                 row["avwap"] = unavailable_slots(market, native_source(market), period, as_of, "DADOS_INVALIDOS", error)
@@ -85,10 +89,11 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
                     row["ausencias"]["forca_vs_btc"] = "Séries atuais, contínuas e sincronizadas da Binance necessárias."
         reference = context["mercados"][market]
         levels = {"suportes": [], "resistencias": []}
-        if series["1h"]:
+        if series["1h"] or informational:
             current_levels = confirmed_levels({**series, "1d": [], "1w": []}, settings)
             tagged = [{**item, "origem": "ATUAL"} for item in current_levels]
             tagged.extend({**item, "origem": "REFERENCIA_FULL"} for item in reference["niveis_1d_1w"])
+        if series["1h"]:
             supports, resistances = split_levels(tagged, series["1h"][-1].close)
             levels = {"suportes": supports[:5], "resistencias": resistances[:5]}
         live = rows["5m"]["em_formacao"] if series["5m"] else None
@@ -96,6 +101,9 @@ def build_private_pulse(source, as_of, settings, *, context_raw, expected_sha256
                       "niveis_referencia": levels, "macro_observacao": {
                           period: macro_observation(ref, live, as_of) for period, ref in reference["periodos"].items()}}
         instrument["operacional"] = operational_context(instrument, series, levels, as_of, settings)
+        if informational:
+            instrument[FIELD] = market_evidence(market, instrument, validated, as_of, settings, levels,
+                                                tagged=tagged, reference=reference, origin_cut=origin_cut)
         if market in ticks:
             instrument["tick_preco"], instrument["fonte_tick_preco"] = ticks[market]
         if market != BITSTAMP:

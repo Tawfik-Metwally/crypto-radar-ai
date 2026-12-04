@@ -284,6 +284,10 @@ def markdown(report):
         lines.extend(["", *notes, ""])
     if "analitica_p04_entrega" in report:
         lines.extend(p04_lines(report, "FULL"))
+    if any("evidencia_informacional" in item for item in report["mercados"].values()):
+        from .informational_evidence import informational_lines
+
+        lines.extend(informational_lines(report["mercados"]))
     return "\n".join(lines)
 
 

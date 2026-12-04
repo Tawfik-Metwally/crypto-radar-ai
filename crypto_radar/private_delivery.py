@@ -14,6 +14,7 @@ from .dominance_basket import dominance
 from .flow_comparison import spot_futures_comparison
 from .historical_archive import research_archive, save_private_archive
 from .history import record_report
+from .informational_evidence import attach_full_evidence
 from .kraken import SYMBOLS, collect_kraken, collect_kraken_private
 from .market import BITSTAMP, floor_period, utc_text
 from .operational_archive import consolidate as consolidate_history, selection_plan
@@ -84,7 +85,7 @@ def dominance_gate(shares, cmc, now):
 
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
-                   permissions=(), revisions=None, on_full_complete=None, p04_scopes=()):
+                   permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -149,6 +150,8 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     report["comparacao"] = record_comparison(directory / "historico.sqlite3", report)
     report["qualidade"] = module_quality(report)
     report["sintese"] = consolidate(report)
+    if informational:
+        attach_full_evidence(report, spot.observed, as_of, settings)
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)
