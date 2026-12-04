@@ -16,9 +16,10 @@ import zlib
 
 from crypto_radar import incremental_delivery as delivery
 from crypto_radar import private_delivery as legacy
+from crypto_radar.informational_evidence import informational_lines
 from crypto_radar.incremental_pulse import PULSE_PERIODS
 from crypto_radar.market import BITSTAMP, MARKETS, REPORT_PERIODS, MarketError, floor_period, utc_text
-from crypto_radar.storage import write_bytes
+from crypto_radar.storage import write_bytes, write_json
 from test_incremental_core import CUT, ENGINE, ETH, SETTINGS, WORKFLOW, SyntheticSpot
 
 NEW_CUT = CUT + 300
@@ -222,23 +223,111 @@ class IncrementalDeliveryTests(unittest.TestCase):
             self.assertEqual(manifest["arquivos"][name], {"sha256": sha256(raw).hexdigest(), "bytes": len(raw)})
         return manifest
 
+    def assert_full_legacy_files(self, disabled, incremental, scratch):
+        field = "evidencia_informacional"
+        before = json.loads(disabled["radar.json"])
+        after = json.loads(incremental["radar.json"])
+        self.assertEqual(set(before["mercados"]), set(MARKETS))
+        self.assertEqual(set(after["mercados"]), set(MARKETS))
+        for market in MARKETS:
+            self.assertNotIn(field, before["mercados"][market], "DI presente no FULL legado")
+            item = after["mercados"][market]
+            self.assertIn(field, item, "DI ausente no FULL incremental")
+            block = item[field]
+            self.assertIsInstance(block, dict)
+            self.assertIs(type(block["versao"]), int)
+            self.assertEqual(block["versao"], 1)
+            self.assertEqual(block["mercado"], market)
+
+        # O join do renderer acrescenta um LF antes da primeira linha vazia do
+        # bloco. A última linha vazia mantém o LF final da seção.
+        lines = informational_lines(after["mercados"])
+        heading = "## Evidência informacional"
+        self.assertEqual(lines[:3], ["", heading, ""])
+        self.assertEqual(lines[-1], "")
+        self.assertEqual(len(lines), len(MARKETS) + 5)
+        suffix = ("\n" + "\n".join(lines)).encode("utf-8")
+        markdown = incremental["radar.md"]
+        self.assertEqual(markdown.split(b"\n").count(heading.encode("utf-8")), 1)
+        self.assertTrue(markdown.endswith(suffix), "seção DI final diferente do renderer")
+        self.assertEqual(markdown.removesuffix(suffix), disabled["radar.md"], "linhas Markdown legadas divergentes")
+
+        # A serialização original também impede que chaves JSON duplicadas
+        # sejam ocultadas pela decodificação antes da projeção.
+        write_json(scratch, after)
+        self.assertEqual(scratch.read_bytes(), incremental["radar.json"], "serialização incremental divergente")
+        projected = deepcopy(after)
+        for market in MARKETS:
+            del projected["mercados"][market][field]
+        self.assertTrue(projected == before, "campos JSON legados divergentes")
+        write_json(scratch, projected)
+        self.assertEqual(scratch.read_bytes(), disabled["radar.json"], "bytes JSON legados divergentes")
+        for name in delivery.FULL_FILES:
+            if name not in ("radar.json", "radar.md"):
+                self.assertEqual(incremental[name], disabled[name], f"bytes divergentes em {name}")
+
+    def assert_full_legacy_negative_controls(self, disabled, scratch):
+        field = "evidencia_informacional"
+        controls = (
+            ("campo legado adulterado", "campos JSON legados divergentes"),
+            ("DI incremental ausente", "DI ausente no FULL incremental"),
+            ("DI no legado", "DI presente no FULL legado"),
+            ("linha Markdown legada adulterada", "linhas Markdown legadas divergentes"),
+            ("outro arquivo adulterado", "bytes divergentes em kraken.json"),
+        )
+        for label, expected in controls:
+            with self.subTest(negative_control=label):
+                before, after = dict(disabled), dict(self.files)
+                if label == "linha Markdown legada adulterada":
+                    first, separator, rest = after["radar.md"].partition(b"\n")
+                    after["radar.md"] = first + b" adulterada" + separator + rest
+                elif label == "outro arquivo adulterado":
+                    after["kraken.json"] += b"\n"
+                else:
+                    report = json.loads(after["radar.json"])
+                    item = report["mercados"][BITSTAMP]
+                    if label == "DI no legado":
+                        original = json.loads(before["radar.json"])
+                        original["mercados"][BITSTAMP][field] = item[field]
+                        write_json(scratch, original)
+                        before["radar.json"] = scratch.read_bytes()
+                    else:
+                        if label == "DI incremental ausente":
+                            del item[field]
+                        else:
+                            report["referencia_utc"] = utc_text(CUT - 60)
+                        write_json(scratch, report)
+                        after["radar.json"] = scratch.read_bytes()
+                with self.assertRaisesRegex(AssertionError, expected):
+                    self.assert_full_legacy_files(before, after, scratch)
+
     def test_default_full_and_opt_in_preserve_legacy_bytes_and_sqlite_projection(self):
         with TemporaryDirectory() as tmp, world() as calls:
             directory = Path(tmp)
             source = SyntheticSpot()
             self.assertEqual(make_full(directory, source, calls, enabled=False), self.full_result)
             self.assertEqual({p.name for p in directory.iterdir()}, {*delivery.FULL_FILES, "historico.sqlite3"})
-            for name in delivery.FULL_FILES:
-                self.assertEqual((directory / name).read_bytes(), self.files[name])
+            disabled = {name: (directory / name).read_bytes() for name in delivery.FULL_FILES}
             self.assertEqual(sqlite_projection(directory / "historico.sqlite3"), self.sqlite)
             self.assertEqual(Counter(self.full_calls), Counter(source.calls))
             self.assertEqual((len(source.calls), source.ticks, self.full_ticks), (45, 1, 1))
             self.assertEqual({key: mock.call_count for key, mock in calls.items()}, self.full_counts)
             calls["portfolio"].assert_called_once_with(CUT)
+        with TemporaryDirectory() as tmp:
+            scratch = Path(tmp) / "projection.json"
+            self.assert_full_legacy_files(disabled, self.files, scratch)
+            self.assert_full_legacy_negative_controls(disabled, scratch)
         value = json.loads(self.evidence.manifest_raw)
+        self.assertEqual(self.evidence.radar_raw, self.files["radar.json"])
+        self.assertEqual(self.evidence.context_raw, self.files[delivery.CONTEXT])
+        self.assertEqual(set(value["arquivos"]), set(self.files))
+        for name, raw in self.files.items():
+            self.assertEqual(value["arquivos"][name], {"sha256": sha256(raw).hexdigest(), "bytes": len(raw)})
         self.assertEqual(value["modo"], "FULL")
         self.assertEqual(value["contexto"]["origem"], self.evidence.origin)
         self.assertEqual(value["contexto"]["estado"], "DISPONIVEL")
+        self.assertEqual(json.loads(self.evidence.context_raw)["origem"], self.evidence.origin)
+        self.assertEqual(value["contexto"]["sha256"], sha256(self.evidence.context_raw).hexdigest())
         self.assertEqual(value["arquivos"]["radar.json"]["sha256"], sha256(self.evidence.radar_raw).hexdigest())
         self.assertEqual(value["arquivos"][delivery.CONTEXT]["bytes"], len(self.evidence.context_raw))
 
