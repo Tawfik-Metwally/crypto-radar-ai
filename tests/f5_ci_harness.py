@@ -4,6 +4,7 @@ from collections import Counter
 from concurrent.futures import thread as legacy_thread
 from contextlib import contextmanager
 import errno
+from hashlib import sha256
 from importlib import import_module
 import json
 import os
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import CodeType
 import unittest
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -72,6 +74,9 @@ SOURCE_SUFFIXES = {".py", ".pyc", ".pyd", ".zip"}
 WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _RESULT = "F5_CI_RESULT "
 _MAX_LOG = 512*1024
+_TRADES_MODULE = "crypto_radar.f5_trades"
+_TRADES_PATH = _ROOT / "crypto_radar" / "f5_trades.py"
+_TRADES_SHA256 = "21232ed8980eebd0d58fadeec3417bfcd715f0ecedd258473b61b07737ce788b"
 SANDBOX = None
 READ_ROOTS = ()
 _group = None
@@ -83,6 +88,8 @@ runtime = False
 fds = {}
 raw_open = None
 raw_start = None
+_trades_initializer = None
+_trades_init_count = 0
 
 
 def deny(event):
@@ -172,7 +179,46 @@ def guard(event, args):
         deny(event)
 
 
+def _cpython_311():
+    return sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 11)
+
+
+def _pin_trades_initializer():
+    if not _cpython_311():
+        return None
+    if not S_ISREG(_plain(_TRADES_PATH).st_mode):
+        raise RuntimeError("F5_TRADES_SOURCE_INVALID")
+    raw = _TRADES_PATH.read_bytes()
+    if sha256(raw).hexdigest() != _TRADES_SHA256:
+        raise RuntimeError("F5_TRADES_SOURCE_INVALID")
+    module = compile(raw, str(_TRADES_PATH), "exec", dont_inherit=True, optimize=0)
+    candidates = [code for code in module.co_consts if isinstance(code, CodeType)
+                  and code.co_name == "<dictcomp>" and code.co_firstlineno == 9]
+    if len(candidates) != 1:
+        raise RuntimeError("F5_TRADES_INITIALIZER_INVALID")
+    return module, candidates[0]
+
+
+def _matches_trades_initializer(frame, pin, group, count):
+    if pin is None or group not in _GROUPS or count != 0:
+        return False
+    module, expression = pin
+    code, parent = frame.f_code, frame.f_back
+    filename = str(_TRADES_PATH)
+    return (frame.f_globals.get("__name__") == _TRADES_MODULE
+            and code.co_name == "<dictcomp>" and code.co_firstlineno == 9
+            and code.co_filename == filename and code == expression
+            and parent is not None and parent.f_globals is frame.f_globals
+            and parent.f_code.co_name == "<module>" and parent.f_code.co_filename == filename
+            and parent.f_code == module and any(code is const for const in parent.f_code.co_consts))
+
+
+def _profile_is_active(process, threads):
+    return process is profile and threads is profile
+
+
 def profile(frame, event, _):
+    global _trades_init_count
     if event != "call":
         return
     module = frame.f_globals.get("__name__", "")
@@ -181,7 +227,11 @@ def profile(frame, event, _):
         calls["network_get_json"] += 1
         raise AssertionError("UNAUTHORIZED_PROVIDER")
     if (module in {"crypto_radar.f5_book", "crypto_radar.f5_slow", "crypto_radar.f5_recompose",
-                   "crypto_radar.f5_quota_sim"} or module == "crypto_radar.f5_trades" and name != "<module>"):
+                   "crypto_radar.f5_quota_sim"} or module == _TRADES_MODULE and name != "<module>"):
+        if module == _TRADES_MODULE and _cpython_311() and _matches_trades_initializer(
+                frame, _trades_initializer, _group, _trades_init_count):
+            _trades_init_count += 1
+            return
         calls["prohibited_f5"] += 1
         raise AssertionError("UNAUTHORIZED_F5")
     if module == "crypto_radar.f5_complement" and name in {"basis_context", "profile_context"}:
@@ -414,7 +464,7 @@ def _remove_inert_store_userbase():
 
 
 def child_main():
-    global SANDBOX, READ_ROOTS, _group, _ready, raw_open, raw_start
+    global SANDBOX, READ_ROOTS, _group, _ready, raw_open, raw_start, _trades_initializer
     launch = dict(argc=len(sys.argv) == 3, group=len(sys.argv) == 3 and sys.argv[1] in _GROUPS,
                   initial_group_empty=_group is None, debug=__debug__, no_bytecode=sys.dont_write_bytecode,
                   cwd=Path.cwd().resolve() == _ROOT, no_domain_imports=not _modules(),
@@ -455,16 +505,28 @@ def child_main():
     # The controls are reported separately; suite counters describe test behavior.
     effects.clear()
     module, name, _ = _GROUPS[_group]
+    _trades_initializer = _pin_trades_initializer()
     threading.setprofile(profile)
     sys.setprofile(profile)
+    profile_before = _profile_is_active(sys.getprofile(), threading.getprofile())
     try:
+        if not profile_before:
+            raise RuntimeError("F5_PROFILER_INACTIVE")
         suite = unittest.TestLoader().loadTestsFromTestCase(getattr(import_module(module), name))
         result = unittest.TextTestRunner(resultclass=_Results, verbosity=2).run(suite)
     finally:
+        profile_after = _profile_is_active(sys.getprofile(), threading.getprofile())
         sys.setprofile(None)
         threading.setprofile(None)
+        print("F5_PROFILER " + json.dumps(dict(group=_group, before=profile_before, after=profile_after,
+              trades_init_count=_trades_init_count), sort_keys=True), flush=True)
     imported = _modules()
     unexpected = dict(attempts - probes)
+    trades = sys.modules.get(_TRADES_MODULE)
+    bases = vars(trades).get("_BASES") if trades is not None else None
+    trades_initialized = type(bases) is dict and bases == {
+        f"BINANCE:{asset}USDT": asset for asset in ("BTC", "ETH", "PENDLE", "FET")
+    }
     for key, data in (("CALLS", calls), ("EFFECTS", effects), ("IMPORTS", imported)):
         print(_PREFIX[_group] + "_" + key + " " + json.dumps(data, sort_keys=True), flush=True)
     print("UNEXPECTED EVENTS", unexpected, flush=True)
@@ -473,6 +535,8 @@ def child_main():
                    unexpected=unexpected, probes=dict(probes), scratch_control=control,
                    calls=dict(calls), effects=dict(effects), imports=imported, runtime_clean=not runtime,
                    fds_clean=not fds, threads_clean=not _workers(),
+                   trades_initialized=trades_initialized, trades_init_count=_trades_init_count,
+                   profile_intact=profile_before and profile_after,
                    expected_failures=len(result.expectedFailures), unexpected_successes=len(result.unexpectedSuccesses))
     print(_RESULT + json.dumps(summary, sort_keys=True), flush=True)
     _validate_summary(_group, summary)
@@ -486,7 +550,10 @@ def _validate_summary(group, result):
             or type(result.get("pid")) is not int or result["pid"] <= 0
             or any(type(result.get(k)) is not int or result[k] != 0 for k in nil)
             or result.get("unexpected") != {} or result.get("probes") != _PROBES
-            or not all(result.get(k) is True for k in ("runtime_clean", "fds_clean", "threads_clean"))
+            or not all(result.get(k) is True for k in ("runtime_clean", "fds_clean", "threads_clean",
+                                                       "profile_intact", "trades_initialized"))
+            or type(result.get("trades_init_count")) is not int
+            or result["trades_init_count"] != int(_cpython_311())
             or type(result.get("imports")) is not list
             or not all(type(name) is str and name in _allowlist(group) for name in result["imports"])):
         raise ValueError("F5_CHILD_RESULT_INVALID")

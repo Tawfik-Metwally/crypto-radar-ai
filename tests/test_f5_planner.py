@@ -47,9 +47,9 @@ def signature(**values):
 
 class PlannerTests(TestCase):
     def test_P_C01_FULL_ignores_reference_and_external(self):
-        macro=node("macro",15)
+        macro=node("macro",15) | {"reference_policy":"ESTRATEGICO_V1"}
         ext=[node("v3",16),node("hist",17)]
-        ref=evidence(macro,kind="REFERENCE")
+        ref=evidence(macro,kind="REFERENCE",reference_policy="ESTRATEGICO_V1")
         for mode,reuse in (("FULL",True),("AUTO",False)):
             with self.subTest(mode=mode):
                 r=run([macro,*ext],[ref],mode=mode,reuse=reuse)
@@ -59,9 +59,10 @@ class PlannerTests(TestCase):
 
     def test_P_C02_valid_auto_evidence_and_derived_invalidation(self):
         macro, intra = node("macro",15),node("intra",3)
+        macro["reference_policy"]="ESTRATEGICO_V1"
         hybrid=node("d11",11,deps=("intra","macro"))
         final=node("d12",12,deps=("d11",))
-        prev=evidence(macro,kind="REFERENCE")
+        prev=evidence(macro,kind="REFERENCE",reference_policy="ESTRATEGICO_V1")
         result=records(run([final,macro,hybrid,intra],[prev,evidence(intra),
                 evidence(hybrid,input_signature=signature(intra="b"*64,macro="a"*64))]))
         self.assertEqual((result["macro"]["acao"],result["macro"]["valid_until"],result["macro"]["origem"]),
@@ -82,11 +83,11 @@ class PlannerTests(TestCase):
     def test_P_C04_midnight_cap_and_no_renewal(self):
         midnight=epoch(2031,1,1)
         origin=epoch(2030,12,31,18)
-        a=node("macro",15,expected_end=origin)
+        a=node("macro",15,expected_end=origin) | {"reference_policy":"ESTRATEGICO_V1"}
         for expiry in (midnight,epoch(2031,1,2)):
             with self.subTest(given_expiry=expiry):
                 ev=evidence(a,kind="REFERENCE",as_of_origin=origin,known_at=origin,observed_at=origin,
-                            valid_until=expiry,clock_cut=origin)
+                            valid_until=expiry,clock_cut=origin,reference_policy="ESTRATEGICO_V1")
                 r=records(run([a],[ev],market_cut=midnight-1,decision_cut=midnight-1))["macro"]
                 self.assertEqual((r["acao"],r["valid_until"]),("REUTILIZAR",midnight))
                 self.assertEqual(revalidate(r,consumption_cut=midnight-1)["estado"],"EVIDENCIA_VALIDA")
@@ -98,9 +99,11 @@ class PlannerTests(TestCase):
             before=period_boundary(cut,period,-1)
             with self.subTest(period=period):
                 a,b=node("changed",expected_end=expected),node("same",expected_end=before)
+                a["reference_policy"]=b["reference_policy"]="SINTETICO_FIXTURE"
                 def ev(n):
                     return evidence(n,kind="REFERENCE",closed_end=before,as_of_origin=before,known_at=before,
-                                    observed_at=before,clock_cut=before,valid_until=cut+1)
+                                    observed_at=before,clock_cut=before,valid_until=cut+1,
+                                    reference_policy="SINTETICO_FIXTURE")
                 r=records(run([a,b],[ev(a),ev(b)],market_cut=cut,decision_cut=cut))
                 self.assertEqual((r["changed"]["acao"],r["same"]["acao"]),("CONSULTAR","REUTILIZAR"))
 
@@ -127,16 +130,18 @@ class PlannerTests(TestCase):
                 self.assertEqual((r["acao"],r["cost_reserved"]),("BLOQUEADO",0))
 
     def test_P_C08_rights_and_no_consult(self):
-        a=node("a")
+        a=node("a") | {"reference_policy":"SINTETICO_FIXTURE"}
         for field in ("rights_use","rights_reuse"):
             for value in (None,False):
                 with self.subTest(field=field,value=value):
-                    ev=evidence(a,kind="REFERENCE",as_of_origin=T-1)
+                    ev=evidence(a,kind="REFERENCE",as_of_origin=T-1,reference_policy="SINTETICO_FIXTURE")
                     if value is None:
                         del ev[field]
                     else:
                         ev[field]=value
-                    self.assertEqual(records(run([a],[ev]))["a"]["acao"],"BLOQUEADO")
+                    result=records(run([a],[ev]))["a"]
+                    self.assertEqual(result["acao"],"BLOQUEADO")
+                    self.assertEqual(result["motivo"],"DIREITO_PENDENTE")
         a["consult_allowed"]=False
         self.assertEqual(records(run([a]))["a"]["estado"],"NA")
 
@@ -270,3 +275,34 @@ class PlannerTests(TestCase):
         self.assertEqual(sum(r["acao"]=="CONSULTAR" for r in result["nos"]),7)
         self.assertEqual(records(result)["sufficiency"]["estado"],"PLANEJADO")
         self.assertLessEqual(len(json.dumps(result,allow_nan=False,sort_keys=True,separators=(",",":")).encode()),256*1024)
+
+    def test_P_C19_reference_policy_must_be_explicit_and_match(self):
+        strategic = "ESTRATEGICO_V1"
+        synthetic = "SINTETICO_FIXTURE"
+        cases = (
+            ("strategic", strategic, strategic, True),
+            ("synthetic", synthetic, synthetic, True),
+            ("missing_node", None, strategic, False),
+            ("missing_record", strategic, None, False),
+            ("missing_both", None, None, False),
+            ("invalid", "INVALIDA", "INVALIDA", False),
+            ("strategic_to_synthetic", strategic, synthetic, False),
+            ("synthetic_to_strategic", synthetic, strategic, False),
+        )
+        for label, node_policy, record_policy, accepted in cases:
+            with self.subTest(case=label):
+                target = node("a",15)
+                ref = evidence(target,kind="REFERENCE")
+                if node_policy is not None:
+                    target["reference_policy"] = node_policy
+                if record_policy is not None:
+                    ref["reference_policy"] = record_policy
+                row = records(run([target],[ref]))["a"]
+                if accepted:
+                    self.assertEqual((row["acao"],row["origem"],row["valid_until"],row["reference_policy"]),
+                                     ("REUTILIZAR","ORIGIN",T+7200,record_policy))
+                else:
+                    self.assertEqual((row["acao"],row["estado"],row["motivo"],row["cost_reserved"]),
+                                     ("BLOQUEADO","BLOQUEADO","POLITICA_REFERENCIA_INVALIDA",0))
+                    for field in ("origem","valid_until","input_digest","evidence_kind"):
+                        self.assertIsNone(row[field], field)
