@@ -10,7 +10,7 @@ Base AI: dd14ac23e64a3b563b225e0d82e4a1b08381bb51. Somente código público/fixt
 
 ## Fronteira de confiança (obrigatória)
 
-`options`: {fetch, fetchFile, release, evidence, now, seenRuns, labels, f5Labels}. Use funções nativas GitHub `fetch({url})` e `fetch_file({repository_full_name,path,ref,encoding})`; preserve `result.content` integral e `result.sha`. Não transcrever/normalizar bytes. `now` deve vir de relógio UTC confiável; `seenRuns` é cursor independente autenticado/persistido pelo Coordenador (IDs já consumidos; não o inventar/vazio por padrão). Código não grava cursor.
+`options`: {fetch, fetchFile, release, evidence, now, clock, seenRuns, labels, f5Labels}. Use funções nativas GitHub `fetch({url})` e `fetch_file({repository_full_name,path,ref,encoding})`; preserve `result.content` integral e `result.sha`. Não transcrever/normalizar bytes. `now` deve vir de relógio UTC confiável e `clock` deve fornecer leitura atual de segundos UTC confiáveis no início/fim; `seenRuns` é cursor independente autenticado/persistido pelo Coordenador (IDs já consumidos; não o inventar/vazio por padrão). Código não grava cursor.
 
 `release`: {engine, engineTree, dispatcher, workflowHash, launcherHash, basePolicyHash, f5PolicyHash, f5GitPolicyHash} obtidos do release aceito independentemente, não do recibo. `evidence`: {identity, manifest:{sha256,bytes}, policyRaw, provenance:"INDEPENDENT_PIN", f5?}. identity tem campos exatos SourceAuthority do leitor Python. Exigir run_id, modo solicitado/efetivo, corte, validade, manifesto e vínculo financeiro provenientes de evidência independente autorizada. `evidence.f5`: {authority:RunAuthority, policyRaw, gitPolicyRaw, gitPolicyHash, legacy:{manifesto_incremental.json:{sha256,bytes}, radar.json ou pulso_privado.json:{sha256,bytes}}}. Autoridade/políticas devem ser estabelecidas por dispatcher e evidência externa, não pelo índice/recibo do produtor. O literal provenance não comprova origem; quem chama deve verificá-la. Se manifest/corte/commit financeiro/principal não puderem ser estabelecidos independentemente sem ZIP, o objetivo real fica bloqueado (base ou extensão conforme dependência). Não preencher por observação visual. A interface não é prova CR-PROOF-V1/V3.
 
@@ -22,7 +22,9 @@ Política inicial A2 apenas FULL/AUTO→FULL (542 folhas possíveis), contagens 
 
 ## Testes e evidência
 
-Execução real em ECMAScript V8 isolado, respostas sintéticas, inclusive adapter nativo simulado; nenhuma nova sonda agendada ou dado real. Testes preservados nos commits anteriores; delta corrige callback assíncrono, isolamento de metadado F5, âncora de manifesto e fronteira de conector. Sem afirmar execução do Python reader integral: DNS do sandbox não resolveu github.com; a árvore pinada só pôde ser lida via conector. Resta equivalência integral offline com referência pinada e prova de disponibilidade do JS/âncoras no ambiente agendado, sob decisão do Coordenador. Resultados/bytes abaixo são da fixture simplificada, não economia de tokens.
+JS V8 isolado, respostas sintéticas, sem nova sonda/agendamento. Grupos aprovados e medidas abaixo. O fixture exporter `runTests(createVerifier, createConnectorConsumer, true)` devolve quatro fixtures inventadas. `oracle_compare.py` executa o leitor Python real sobre as mesmas quatro fixtures quando a árvore pinada está disponível (não é requisito do consumidor, usa Node somente offline). Esse comparativo integral está preparado, não executado nesta sessão: sandbox não resolveu github.com. Não fingir paridade integral.
+
+Oráculo focal realmente executado em CPython 3.13.5 Linux: recuperado `trader_view.py` do pacote anteriormente aprovado e aplicados exclusivamente os deltas do pin; blob Git ef48b754da43f5f6f9d2d91198190de13f0d6fdb recalculado. Carregada função real read_sections isoladamente, imports relativos não usados removidos do AST, helpers necessários de JSON/catálogo/tempo injetados conforme fonte inspecionada; não import da árvore integral. Fixture V1 index SHA256 51771eb736d7ca31b6c99d509a85d008a76668d5c5ed140c8508d80bc18e9845 (25.515 B) e resultado canônico SHA256 7675388bc85a745ebf1c08b192cf474b2d7634a864b2819e6887f80f08120f55 coincidem byte a byte com JS. 5/5 controles: positivo e seleção uma página, truncamento, expiração, política alterada, JSON UTF-8 floats. Corpus separado 523 binary64 finitos, 12.081 B, SHA256 5689938fdc878a3ea50b1c9cf3148a9f73a9ab3dd9a2dc31f36a671d5451e3f5 calculado em Python e conferido em JS. Amostra não prova equivalência universal. Sem executar referência integral de transporte/F5; falta acesso à árvore ou ambiente do Agente, que Coordenador decide. Disponibilidade de JS/âncoras no agendamento ainda não provada. Sem métricas de economia de tokens.
 
 [
   {
@@ -101,6 +103,45 @@ Execução real em ECMAScript V8 isolado, respostas sintéticas, inclusive adapt
   },
   {
     "name": "native connector adapter with authenticated response shapes (synthetic)",
+    "pass": true
+  },
+  {
+    "name": "Python binary64 canonical corpus",
+    "pass": true
+  },
+  {
+    "mode": "FULL",
+    "q1": 10,
+    "reads": [
+      "recibo_transporte.json",
+      "index.json",
+      "overview.json",
+      "parts/00000.json",
+      "f5/index.json",
+      "f5/series/00000.json",
+      "f5/quality.json"
+    ],
+    "bytes": 33216
+  },
+  {
+    "mode": "PULSE",
+    "q1": 5,
+    "reads": [
+      "recibo_transporte.json",
+      "index.json",
+      "overview.json",
+      "f5/index.json",
+      "f5/series/00000.json",
+      "f5/quality.json"
+    ],
+    "bytes": 35266
+  },
+  {
+    "name": "FULL and PULSE F5 Q1, selective and extra-path isolation",
+    "pass": true
+  },
+  {
+    "name": "float leaves return numbers; stale cursor and missing anchor block",
     "pass": true
   }
 ]

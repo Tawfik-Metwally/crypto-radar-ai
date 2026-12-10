@@ -4,9 +4,9 @@ function createConnectorConsumer(createVerifier){
   const need=(x,c)=>{if(!x)throw Error(c)}, hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x), pos=x=>Number.isSafeInteger(x)&&x>0,eq=(a,b)=>v.canon(a)===v.canon(b);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   // No I/O until an independent run authority, release pins, clock and replay cursor are present.
-  async function consume({fetch,fetchFile,release,evidence,now,seenRuns,labels,f5Labels=[],fixture=false}){
-    need(typeof fetch==="function"&&typeof fetchFile==="function"&&release&&evidence&&evidence.identity&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
-    const a=evidence.identity;v.identity(a,fixture);
+  async function consume({fetch,fetchFile,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false}){
+    need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&evidence&&evidence.identity&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
+    const a=evidence.identity;v.identity(a,fixture);let start=await clock();need(Number.isSafeInteger(start)&&now<=start&&start<Math.min(a.expires_at,a.cut+86400),"NA_CLOCK");now=start;
     need(evidence.provenance==="INDEPENDENT_PIN"&&evidence.manifest&&evidence.manifest.sha256===a.manifest_sha256&&pos(evidence.manifest.bytes)&&evidence.manifest.bytes<=128*1024&&typeof evidence.policyRaw==="string"&&v.digest(evidence.policyRaw)===a.policy_sha256,"NA_ANCORAS");
     need(release.engine===a.engine&&release.dispatcher===a.dispatcher&&release.basePolicyHash===a.policy_sha256&&hex(release.engineTree,40)&&hex(release.workflowHash,64)&&hex(release.launcherHash,64)&&now>=a.cut&&now<Math.min(a.expires_at,a.cut+86400)&&!seenRuns.some(id=>id>=a.run_id),"NA_RELEASE_OU_REPLAY");
     let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0;
@@ -29,7 +29,7 @@ function createConnectorConsumer(createVerifier){
     let list=await get(REPO,"/actions/runs/"+a.run_id+"/artifacts?per_page=10&page=1");need(Number.isSafeInteger(list.total_count)&&list.total_count>0&&list.total_count<=10&&Array.isArray(list.artifacts)&&list.artifacts.length===list.total_count,"ARTIFACT_LIST");let details=Object.create(null);for(let x of list.artifacts){if(["radar-privado","historico-radar-privado"].includes(x.name)){need(pos(x.id)&&!own(details,x.id),"ARTIFACT_ID");details[x.id]=await get(REPO,"/actions/artifacts/"+x.id)}else if(x.name==="fase5-privado"&&anchor.f5){try{need(pos(x.id)&&!own(details,x.id),"F5_ARTIFACT_ID");details[x.id]=await get(REPO,"/actions/artifacts/"+x.id)}catch(e){/* F5 fails closed in core */}}}
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k]),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
-    return {...result,transport:{metadataCalls,metadataBytes,codeCalls,codeBytes,viewCalls},cursor_update_required:false};
+    let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");if(result.fase5.state==="DISPONIVEL"&&Object.values(result.fase5.sections).some(row=>row.state==="DISPONIVEL"&&end>=row.valid_until))result.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};return {...result,transport:{metadataCalls,metadataBytes,codeCalls,codeBytes,viewCalls},cursor_write_performed:false,cursor_requires_independent_persistence:true};
   }
   return {consume};
 }
