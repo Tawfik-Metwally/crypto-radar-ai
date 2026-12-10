@@ -199,7 +199,7 @@ class Runtime(unittest.TestCase):
         grants = verify_policy(raw, auth)
         keys = technical_keys(auth.mode)
         records = {k:dict(estado="AVALIADO", known_at_s=CUT+i) for i,k in enumerate(keys)}
-        expected = dict(tecnico=dict(atualizados=5, esperados=5, estado="COMPLETO"),
+        expected = dict(escopo="COBERTURA_TECNICA_F5", tecnico=dict(atualizados=5, esperados=5, estado="COMPLETO"),
                         known_at_s=CUT+4, valid_until_s=CUT+86400)
         self.assertEqual(quality(records,grants,auth,CUT+10,CUT+86410), expected)
         with patch("crypto_radar.f5_runtime_metrics.quality_checked",
@@ -306,6 +306,16 @@ class Runtime(unittest.TestCase):
             for name, candidate, metadata, now in cases:
                 with self.subTest(name=name):
                     self.assertEqual(read(candidate,metadata,now)["estado"], "NA")
+            # The producer rejects decision clocks more than 360s after cut.
+            # Rebind the synthetic transport to prove the reader enforces it too.
+            payload, index = (json.loads(files[p]) for p in FILES)
+            payload.update(decision_s=CUT+361, valid_until_s=CUT+361+86400)
+            delayed = canonical_bytes(payload)
+            index["payload"] = measured(delayed)
+            inner = canonical_bytes(index)
+            self.assertEqual(read({PAYLOAD:delayed, INDEX:inner}, replace(expected,
+                uploaded_at_s=CUT+362, expires_at_s=CUT+363,
+                payload=measure_pair(delayed), index=measure_pair(inner)), CUT+362)["estado"], "NA")
             oversize = b" "*(512*1024+1)
             self.assertEqual(read({**files,PAYLOAD:oversize},
                                   replace(expected,payload=measure_pair(oversize)))["estado"], "NA")

@@ -161,7 +161,8 @@ def _read(files, expected, policy_bytes, now, seen, fixture):
            and canonical_bytes(payload["legacy"]) == canonical_bytes(legacy) and payload["modules"] == MODULES)
     decision, expiry = payload["decision_s"], payload["valid_until_s"]
     demand(_epoch(decision) and _epoch(expiry)
-           and authority.cut <= decision <= expected.uploaded_at_s <= now < expiry == decision+TTL)
+           and authority.cut <= decision <= expected.uploaded_at_s <= now < expiry == decision+TTL
+           and decision-authority.cut <= 360)
     rows = payload["series"]
     demand(_exact(rows, *("/".join(k) for k in CATALOG)))
     for market_period in CATALOG:
@@ -173,6 +174,7 @@ def _read(files, expected, policy_bytes, now, seen, fixture):
         demand(all(authorized(grants.get(k), decision) and grants[k]["rights"]["quality"] for k in keys)
                and all(rows["/".join(k)]["estado"] == "AVALIADO" for k in keys))
         demand(canonical_bytes(q1) == canonical_bytes(dict(
+            escopo="COBERTURA_TECNICA_F5",
             tecnico=dict(estado="COMPLETO", atualizados=len(keys), esperados=len(keys)),
             known_at_s=max(rows["/".join(k)]["known_at_s"] for k in keys),
             valid_until_s=min(expiry, *(grants[k]["until_s"] for k in keys)))))

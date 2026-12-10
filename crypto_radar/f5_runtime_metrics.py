@@ -157,6 +157,6 @@ def quality(series_by_key, grants, authority, decision, expiry):
     expected = dict(estado="COMPLETO", atualizados=len(keys), esperados=len(keys))
     if out != expected:
         return unavailable("NA_MODULO_Q1")
-    value = dict(tecnico=expected, known_at_s=max(row["known_at_s"] for row in covered),
+    value = dict(escopo="COBERTURA_TECNICA_F5", tecnico=expected, known_at_s=max(row["known_at_s"] for row in covered),
                  valid_until_s=min(expiry, *(grants[k]["until_s"] for k in keys)))
     return value if len(canonical_bytes(value)) <= _QUALITY_CAP else unavailable("NA_LIMITE")
