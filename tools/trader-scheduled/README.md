@@ -22,9 +22,17 @@ Política inicial A2 apenas FULL/AUTO→FULL (542 folhas possíveis), contagens 
 
 ## Testes e evidência
 
-JS V8 isolado, respostas sintéticas, sem nova sonda/agendamento. Grupos aprovados e medidas abaixo. O fixture exporter `runTests(createVerifier, createConnectorConsumer, true)` devolve quatro fixtures inventadas. `oracle_compare.py` executa o leitor Python real sobre as mesmas quatro fixtures quando a árvore pinada está disponível (não é requisito do consumidor, usa Node somente offline). Esse comparativo integral está preparado, não executado nesta sessão: sandbox não resolveu github.com. Não fingir paridade integral.
+Validação residual DEC-276 em cima da árvore completa de `09a9cac7`: execute
+`python -I -B -X utf8 tools/trader-scheduled/oracle_compare.py` com o Node
+já disponível. O comparativo focal executa as quatro fixtures sobre
+`read_committed` e uma quinta no sentido produtor Python → leitor JS, usando
+somente dados sintéticos. O código JS roda em contexto sem APIs do host.
+A reconciliação final aplica a validade global verificada do F5, inclusive
+quando a seção solicitada é NA ou vence depois do complemento.
 
-Oráculo focal realmente executado em CPython 3.13.5 Linux: recuperado `trader_view.py` do pacote anteriormente aprovado e aplicados exclusivamente os deltas do pin; blob Git ef48b754da43f5f6f9d2d91198190de13f0d6fdb recalculado. Carregada função real read_sections isoladamente, imports relativos não usados removidos do AST, helpers necessários de JSON/catálogo/tempo injetados conforme fonte inspecionada; não import da árvore integral. Fixture V1 index SHA256 51771eb736d7ca31b6c99d509a85d008a76668d5c5ed140c8508d80bc18e9845 (25.515 B) e resultado canônico SHA256 7675388bc85a745ebf1c08b192cf474b2d7634a864b2819e6887f80f08120f55 coincidem byte a byte com JS. 5/5 controles: positivo e seleção uma página, truncamento, expiração, política alterada, JSON UTF-8 floats. Corpus separado 523 binary64 finitos, 12.081 B, SHA256 5689938fdc878a3ea50b1c9cf3148a9f73a9ab3dd9a2dc31f36a671d5451e3f5 calculado em Python e conferido em JS. Amostra não prova equivalência universal. Sem executar referência integral de transporte/F5; falta acesso à árvore ou ambiente do Agente, que Coordenador decide. Disponibilidade de JS/âncoras no agendamento ainda não provada. Sem métricas de economia de tokens.
+Entrega inicial: JS V8 isolado, respostas sintéticas, sem nova sonda ou agendamento. Os grupos e medidas daquele ensaio seguem abaixo. Naquela sessão a árvore integral não estava acessível.
+
+Oráculo focal inicial em CPython 3.13.5 Linux: recuperado `trader_view.py` do pacote anteriormente aprovado e aplicados exclusivamente os deltas do pin; blob Git ef48b754da43f5f6f9d2d91198190de13f0d6fdb recalculado. Carregada função real read_sections isoladamente, imports relativos não usados removidos do AST, helpers necessários de JSON/catálogo/tempo injetados conforme fonte inspecionada. Fixture V1 index SHA256 51771eb736d7ca31b6c99d509a85d008a76668d5c5ed140c8508d80bc18e9845 (25.515 B) e resultado canônico SHA256 7675388bc85a745ebf1c08b192cf474b2d7634a864b2819e6887f80f08120f55 coincidem byte a byte com JS. 5/5 controles: positivo e seleção uma página, truncamento, expiração, política alterada, JSON UTF-8 floats. Corpus separado 523 binary64 finitos, 12.081 B, SHA256 5689938fdc878a3ea50b1c9cf3148a9f73a9ab3dd9a2dc31f36a671d5451e3f5 calculado em Python e conferido em JS. A equivalência fica limitada aos cenários validados. Disponibilidade de JS e âncoras no agendamento ainda depende de prova operacional.
 
 [
   {

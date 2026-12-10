@@ -1,8 +1,8 @@
-async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false){
+async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null){
  const v=createVerifier(),{REPO,WF,REF}=v.constants,cut=1893456000,now=cut+120,commit="a".repeat(40),tree="b".repeat(40),dispatcher="c".repeat(40),engine="d".repeat(40),h="e".repeat(64);
  const mk=()=>{const a={repo:REPO,workflow:WF,branch:"main",run_id:101,attempt:1,engine,dispatcher,cut,expires_at:cut+86400,mode:"FULL",requested:"AUTO",scope:"SINTETICO_TESTE",manifest_sha256:h,policy_sha256:"",portfolio_head:"f".repeat(40),sqlite_sha256:null};let path=["mercados","BITSTAMP:BTCUSD","periodos","4h","rsi14"],label="market/BITSTAMP:BTCUSD/4h",policy={version:1,scope:a.scope,purpose:"TRADER_PESSOAL_NAO_COMERCIAL",grants:[{source:"radar.json",path,from_s:cut-100,until_s:cut+3600,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false},evidence:h}]};let pr=v.canon(policy);a.policy_sha256=v.digest(pr);let repo={full_name:REPO,private:true,id:10},time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),run={id:101,workflow_id:5,path:WF,head_branch:"main",event:"workflow_dispatch",status:"completed",conclusion:"success",run_attempt:1,head_sha:dispatcher,repository:repo,head_repository:repo,created_at:time(cut-10),run_started_at:time(cut-5),updated_at:time(cut+100)},art={id:102,name:"radar-privado",size_in_bytes:123,expired:false,digest:"sha256:"+h,created_at:time(cut+60),expires_at:time(cut+86400),workflow_run:{id:101,repository_id:10,head_repository_id:10,head_branch:"main",head_sha:dispatcher}},meta={repo,ref:{ref:"refs/heads/"+REF,object:{sha:commit,type:"commit"}},commit:{sha:commit,commit:{tree:{sha:tree}}},tree:{sha:tree,truncated:false,tree:[]},workflow:{id:5,path:WF},run,list:{total_count:1,artifacts:[art]},details:{102:art}},anchor={identity:a,manifest:{sha256:h,bytes:100},policyRaw:pr,engineTree:tree,workflowHash:h,launcherHash:h,provenance:"INDEPENDENT_PIN",latestRunId:101};let value={rsi14:42},cat=v.catalog("FULL"),sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}])),files={},over={version:1,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,coverage:{section:"report/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"},context:{estado:"INDISPONIVEL"},families:{},limitations:["SEM_AUTORIZACAO_OPERACIONAL"],detailed_index:"index.json",page_pattern:"parts/NNNNN.json"},part="parts/00000.json";files["overview.json"]=v.canon(over);files[part]=v.canon({items:[{section:label,path:["rsi14"],value:42}]});files["parts/00001.json"]=v.canon({items:[]});sections[label]={source:"radar.json",path:cat[label].slice(1),state:"DISPONIVEL",reason:null,origin_cut:cut,valid_until:cut+3600,reused:false,projection:"PARCIAL",value:v.measure(v.canon(value)),parts:[{file:part,item:0,path:["rsi14"]}]};let index={version:1,scope:a.scope,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,legacy_manifest:{sha256:h,bytes:100},coverage:over.coverage,modules:{},limitations:over.limitations,overview:v.measure(files["overview.json"]),files:Object.fromEntries([part,"parts/00001.json"].map(p=>[p,v.measure(files[p])])),sections,context:{estado:"INDISPONIVEL"}};let receipt={version:1,status:"PROVISORIO",identity:a,index:null,overview:index.overview,artifacts:v.artifacts(a,meta,now),valid_until:cut+3600};function seal(){files["index.json"]=v.canon(index);receipt.index=v.measure(files["index.json"]);files["recibo_transporte.json"]=v.canon(receipt);meta.tree.tree=[...(Object.keys(files).some(p=>p.startsWith("parts/"))?[{path:"parts",type:"tree",mode:"040000",sha:tree}]:[]),...Object.entries(files).map(([path,raw])=>({path,type:"blob",mode:"100644",sha:v.oid(raw),size:v.measure(raw).bytes}))];if(Object.keys(files).some(x=>x.startsWith("f5/")))meta.tree.tree.push({path:"f5",type:"tree",mode:"040000",sha:tree},{path:"f5/series",type:"tree",mode:"040000",sha:tree})}
  function readBlob(c,p){return {commit:c,path:p,oid:v.oid(files[p]),raw:files[p]}}seal();return {anchor,meta,now,seenRuns:[],labels:[label,"report/cobertura"],readBlob,fixture:true,files,index,receipt,seal,part,label}}
- let results=[],fixtures=[];function capture(name,x,o){if(exportFixtures)fixtures.push(JSON.parse(JSON.stringify({name,anchor:x.anchor,meta:x.meta,now:x.now,labels:x.labels,f5Labels:x.f5Labels||[],files:x.files,expected:o.sections,expectedF5:o.fase5,reads:o.reads})));}async function test(name,fn){try{await fn();results.push({name,pass:true})}catch(e){results.push({name,pass:false,error:String(e)})}}const yes=x=>{if(!x)throw Error("assert")},reject=async fn=>{let failed=false;try{await fn()}catch(e){failed=true}yes(failed)};
+ let results=[],fixtures=[];function capture(name,x,o){if(exportFixtures)fixtures.push(JSON.parse(JSON.stringify({name,anchor:x.anchor,meta:x.meta,now:x.now,labels:x.labels,f5Labels:x.f5Labels||[],files:x.files,expected:o.sections,expectedF5:o.fase5,reads:o.reads})));}async function test(name,fn){if(only&&!only.includes(name))return;try{await fn();results.push({name,pass:true})}catch(e){results.push({name,pass:false,error:String(e)})}}const yes=x=>{if(!x)throw Error("assert")},reject=async fn=>{let failed=false;try{await fn()}catch(e){failed=true}yes(failed)};
  await test("hash vectors",async()=>{yes(v.selfCheck());yes(v.digest("")==="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");yes(v.oid("hello\n")==="ce013625030ba8dba906f756967f9e9ca394464a")});
  await test("canonical types and Unicode",async()=>{let s='{"a":1.0,"b":1e-05,"c":"á😀","z":-0.0}';yes(v.canon(v.parse(s,128))===s);await reject(()=>v.parse('{"a":1,"a":2}',128));await reject(()=>v.parse('{"a":1e-5}',128));await reject(()=>v.parse('{"a":9007199254740993}',128));await reject(()=>v.parse('{"z":1,"a":2}',128))});
  await test("FULL/AUTO selective",async()=>{let x=mk(),o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42&&o.sections["report/cobertura"].state==="NA"&&o.authorization_operational===false&&o.reads.length===4&&!o.reads.includes("parts/00001.json"));results.push({measure:o.bytes,reads:o.reads});capture("V1_AUTO_FULL",x,o)});
@@ -84,6 +84,50 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
    let o=await v.verify(x);yes(o.fase5.state==="DISPONIVEL"&&o.fase5.sections.quality.data.tecnico.esperados===ids.length&&o.fase5.sections[l].state==="DISPONIVEL"&&o.fase5.sections[v.fLabels[2]].state==="NA"&&o.reads.filter(p=>p.startsWith("f5/series/")).length===1);capture("V2_Q1_"+mode,x,o);results.push({mode,q1:ids.length,reads:o.reads,bytes:o.bytes});
    x.meta.tree.tree.push({...x.meta.tree.tree.find(z=>z.path===v.seriesPath(ids[0].i))});o=await v.verify(x);yes(o.fase5.reason==="NA_VINCULO_INVALIDO"&&o.state==="DIAGNOSTICO");
+   x.meta.tree.tree.pop();
+   if(mode==="FULL")await test("Global F5 expiry during final reconciliation",async()=>{
+    const shortened=cut+180, omitted=ids[1], omittedLabel=v.fLabels[omitted.i];
+    let grants=v.parse(gPolicy,65536);
+    grants.grants.find(row=>row.identity.market===omitted.id.market&&row.identity.period===omitted.id.period).until_s=shortened;
+    const gitRaw=v.canon(grants), gitDigest=v.digest(gitRaw);
+    d.sections[omittedLabel].valid_until=shortened;
+    d.quality.valid_until=shortened;
+    d.valid_until=shortened;d.git_policy_sha256=gitDigest;
+    const wf="synthetic workflow\n";
+    const launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,
+      F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitDigest}).map(([k,val])=>k+' = "'+val+'"\n').join("");
+    auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);
+    x.anchor.f5={...x.anchor.f5,gitPolicyRaw:gitRaw,gitPolicyHash:gitDigest};
+    x.files["f5/index.json"]=v.canon(d);
+    Object.assign(x.receipt.fase5,{index:v.measure(x.files["f5/index.json"]),valid_until:shortened,git_policy_sha256:gitDigest});
+    x.seal();
+    const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,
+      launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitDigest};
+    const root="https://api.github.com/repos/"+REPO, ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai";
+    const routes={[root]:x.meta.repo,[root+"/branches?per_page=100"]:[{name:REF,commit:{sha:commit}}],
+      [root+"/commits/"+commit]:x.meta.commit,[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,
+      [root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,
+      [root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]:{total_count:1,workflow_runs:[x.meta.run]},
+      [root+"/actions/runs/101"]:x.meta.run,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}},
+      [root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,
+      [root+"/actions/artifacts/102"]:x.meta.details[102],[root+"/actions/artifacts/103"]:art};
+    const fetch=async({url})=>{yes(Object.hasOwn(routes,url));return {result:{content:JSON.stringify(routes[url])}}};
+    const fetchFile=async({path,ref})=>{const raw=ref===dispatcher?(path===WF?wf:launch):x.files[path];
+      return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
+    const native=createConnectorConsumer(createVerifier);
+    for(const f5Labels of [[l],[v.fLabels[2]]]){
+      for(const end of [shortened-1,shortened]){
+        const times=[now,end];
+        const result=await native.consume({fetch,fetchFile,release,evidence:x.anchor,now,clock:()=>times.shift(),
+          seenRuns:[],labels:x.labels,f5Labels,fixture:true});
+        yes(times.length===0&&result.sections[x.label].data.rsi14===42);
+        yes(!result.reads.includes(v.seriesPath(omitted.i)));
+        if(end<shortened){
+          yes(result.fase5.state==="DISPONIVEL"&&result.fase5.sections[f5Labels[0]].state===(f5Labels[0]===l?"DISPONIVEL":"NA"));
+        }else yes(result.fase5.state==="NA"&&result.fase5.reason==="NA_VINCULO_INVALIDO");
+      }
+    }
+   });
   }
  });
  await test("float leaves return numbers; stale cursor and missing anchor block",async()=>{
