@@ -1,0 +1,145 @@
+"""Bind a Trader view to Git blobs and independently retrieved Actions metadata."""
+from dataclasses import asdict, dataclass
+from hashlib import sha1
+import re
+
+from . import private_artifacts as actions
+from . import trader_view as view
+from .strategic_context import canonical_bytes
+
+BRANCH = "trader-view"
+REF = f"refs/heads/{BRANCH}"
+RECEIPT = "recibo_transporte.json"
+RADAR = actions.ARTIFACT
+HISTORY = "historico-radar-privado"
+MAX_RECEIPT = 8192
+MAX_PAYLOAD = 4 * 1024 * 1024
+PART = re.compile(r"parts/[0-9]{5}\.json")
+
+
+@dataclass(frozen=True)
+class GitCommit:
+    """Commit selected independently on the dedicated private ref."""
+    repo: str
+    ref: str
+    oid: str
+    private: bool
+
+
+@dataclass(frozen=True)
+class GitBlob:
+    """Bytes and Git blob id from the authenticated contents read at commit."""
+    commit: str
+    path: str
+    oid: str
+    raw: bytes
+
+
+def git_oid(raw):
+    return sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
+
+
+def allowed_path(name):
+    return type(name) is str and (name in (RECEIPT, view.INDEX, view.OVERVIEW) or PART.fullmatch(name))
+
+
+def ceiling(name):
+    if name == view.INDEX:
+        return view.MAX_INDEX
+    if name == RECEIPT:
+        return MAX_RECEIPT
+    return view.MAX_PART
+
+
+def canonical_object(raw, cap):
+    value = view.read_object(raw, cap)
+    view.require(canonical_bytes(value) == raw, "TRANSPORTE_CANONICO")
+    return value
+
+
+def actions_receipt(identity, workflow, run, artifacts, now, *, completed):
+    """Normalize direct platform responses. Metadata alone does not prove ZIP bytes."""
+    view.valid_identity(identity)
+    view.require(view.clock(now) and type(workflow) is dict and workflow.get("path") == view.WORKFLOW
+                 and actions.positive_id(workflow.get("id")) and type(artifacts) in (list, tuple),
+                 "TRANSPORTE_EXECUCAO")
+    workflow_id = workflow["id"]
+    if completed:
+        official = actions.run_metadata(run, identity.run_id, workflow_id, now)
+        upper = official["updated"]
+    else:
+        official = actions.run_identity(run, identity.run_id, workflow_id)
+        view.require(actions.first_attempt(run) and run.get("status") == "in_progress"
+                     and run.get("conclusion") is None, "TRANSPORTE_EXECUCAO")
+        official["started"] = actions.timestamp(run.get("run_started_at"))
+        upper = now
+    official["updated"] = upper
+    view.require(official["head_sha"] == identity.dispatcher and official["started"] <= identity.cut <= upper,
+                 "TRANSPORTE_EXECUCAO")
+    required = {RADAR}
+    if identity.sqlite_sha256 is not None:
+        required.add(HISTORY)
+    found = {}
+    view.require(1 <= len(artifacts) <= 2, "TRANSPORTE_ARTEFATOS")
+    for item in artifacts:
+        name = item["name"]
+        view.require(name not in found and name in (RADAR, HISTORY)
+                     and (name != HISTORY or identity.mode == "FULL"), "TRANSPORTE_ARTEFATOS")
+        measured = actions.artifact_metadata({**item, "name":RADAR}, official, now, identity.run_id)
+        view.require(identity.cut <= measured["created"] and (not found or
+                     measured["id"] not in {v["id"] for v in found.values()}), "TRANSPORTE_ARTEFATOS")
+        found[name] = measured
+    view.require(required <= found.keys(), "TRANSPORTE_ARTEFATOS")
+    return found
+
+
+def make_receipt(identity, index, overview, workflow, run, artifacts, now):
+    checked = actions_receipt(identity, workflow, run, artifacts, now, completed=False)
+    doc = canonical_object(index, view.MAX_INDEX)
+    view.require(canonical_bytes(doc["identity"]) == canonical_bytes(asdict(identity))
+                 and doc["overview"] == view.measure(overview) and doc["producer_status"] == "PROVISORIO"
+                 and doc["authorization_operational"] is False and view.clock(doc["valid_until"])
+                 and now < doc["valid_until"] <= min(identity.expires_at, identity.cut + view.DAY),
+                 "TRANSPORTE_INDICE")
+    return canonical_bytes(dict(version=1, status="PROVISORIO", identity=asdict(identity),
+                           index=view.measure(index), overview=view.measure(overview), artifacts=checked,
+                           valid_until=min(doc["valid_until"], *(item["expires"] for item in checked.values()))))
+
+
+def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, run, artifacts, now, labels, fixture=False):
+    """Verify selected sections from one immutable commit and a successful run.
+
+    selection, identity and API metadata come from the authenticated caller.
+    read_blob(commit, path) must use that exact private repo and commit, never a ref.
+    No artifact ZIP download or independent proof of the portfolio occurs here.
+    """
+    view.valid_identity(identity)
+    view.require(type(selection) is GitCommit and selection.repo == view.REPO and selection.ref == REF
+                 and selection.private is True and view.hex_ok(selection.oid, 40)
+                 and type(fixture) is bool and identity.scope == ("SINTETICO_TESTE" if fixture else "PRIVADO"),
+                 "TRANSPORTE_GIT")
+    checked = actions_receipt(identity, workflow, run, artifacts, now, completed=True)
+
+    def read(name):
+        view.require(allowed_path(name), "TRANSPORTE_PATH")
+        blob = read_blob(selection.oid, name)
+        view.require(type(blob) is GitBlob and blob.commit == selection.oid and blob.path == name
+                     and type(blob.raw) is bytes and 0 < len(blob.raw) <= ceiling(name)
+                     and git_oid(blob.raw) == blob.oid, "TRANSPORTE_BLOB")
+        return blob.raw
+
+    receipt = canonical_object(read(RECEIPT), MAX_RECEIPT)
+    view.require(receipt.keys() == {"version","status","identity","index","overview","artifacts","valid_until"}
+                 and type(receipt["version"]) is int and receipt["version"] == 1
+                 and receipt["status"] == "PROVISORIO"
+                 and canonical_bytes(receipt["identity"]) == canonical_bytes(asdict(identity))
+                 and canonical_bytes(receipt["artifacts"]) == canonical_bytes(checked)
+                 and view.clock(receipt["valid_until"]) and now < receipt["valid_until"], "TRANSPORTE_RECIBO")
+    index = read(view.INDEX)
+    doc = canonical_object(index, view.MAX_INDEX)
+    view.require(receipt["index"] == view.measure(index) and receipt["overview"] == doc["overview"]
+                 and receipt["valid_until"] == min(doc["valid_until"],*(item["expires"] for item in checked.values())),
+                 "TRANSPORTE_INDICE")
+    verified = view.ViewReceipt(identity, view.digest(index), selection.oid, "completed", "success", "workflow_dispatch")
+    return view.read_sections(index, read, receipt=verified, policy_bytes=policy_bytes, now=now, labels=labels,
+                              fixture=fixture)
