@@ -166,7 +166,27 @@ def require_na(row):
                  and row["reason"] in NA)
 
 
-def read_extension(read, request, receipt, identity, workflow, run, base_artifacts, now):
+def index_rows(doc):
+    """Validate the section catalog and row schemas before either transport uses them."""
+    rows, q1 = doc.get("sections"), doc.get("quality")
+    view.require(_exact(rows,*SERIES))
+
+    def check(row, path, *extra):
+        view.require(type(row) is dict)
+        if row.get("state") == "NA":
+            require_na(row)
+        else:
+            view.require(_exact(row,"state","path","measurement","valid_until",*extra)
+                         and row["state"] == "DISPONIVEL" and row["path"] == path
+                         and delivery.measurement(row["measurement"],ceiling(path)))
+
+    for label,(_,path) in SERIES.items():
+        check(rows[label],path,"known_at_s")
+    check(q1,QUALITY)
+    return rows,q1
+
+
+def read_extension(read, request, receipt, identity, workflow, run, base_artifacts, now, check_inventory):
     view.require(type(request) is ReadRequest and type(request.labels) is tuple
                  and len(set(request.labels))==len(request.labels)
                  and set(request.labels)<=set((*SERIES,"quality")))
@@ -199,31 +219,24 @@ def read_extension(read, request, receipt, identity, workflow, run, base_artifac
                  and sidecar_until==decision+TTL)
     limit = min(sidecar_until,receipt["valid_until"],artifact["expires"])
     ends = []
-    rows = doc["sections"]
-    view.require(_exact(rows,*SERIES))
-    for label,(key,path) in SERIES.items():
+    rows,q1 = index_rows(doc)
+    for label,(key,_) in SERIES.items():
         row = rows[label]
-        if row.get("state")=="NA":
-            require_na(row)
+        if row["state"]=="NA":
             continue
-        view.require(_exact(row,"state","path","measurement","known_at_s","valid_until")
-                     and row["state"]=="DISPONIVEL" and row["path"]==path
-                     and delivery.measurement(row["measurement"],ceiling(path))
-                     and allowed(key,f5,git,a,decision,now)
+        view.require(allowed(key,f5,git,a,decision,now)
                      and view.clock(row["known_at_s"]) and f5[key]["from_s"]<=row["known_at_s"]<=decision
                      and view.clock(row["valid_until"]) and row["valid_until"]==expiry((key,),f5,git,limit))
         ends.append(row["valid_until"])
-    q1, keys = doc["quality"],technical_keys(a.mode)
+    keys = technical_keys(a.mode)
     technical = [rows["/".join(key)] for key in keys]
-    if q1.get("state")=="NA":
-        require_na(q1)
-    else:
-        view.require(_exact(q1,"state","path","measurement","valid_until") and q1["state"]=="DISPONIVEL"
-                     and q1["path"]==QUALITY and delivery.measurement(q1["measurement"],_QUALITY_CAP)
-                     and all(row["state"]=="DISPONIVEL" and f5[k]["rights"]["quality"] for k,row in zip(keys,technical))
+    if q1["state"]=="DISPONIVEL":
+        view.require(all(row["state"]=="DISPONIVEL" and f5[k]["rights"]["quality"] for k,row in zip(keys,technical))
                      and view.clock(q1["valid_until"]) and q1["valid_until"]==expiry(keys,f5,git,limit))
         ends.append(q1["valid_until"])
     view.require(ends and valid==min(ends))
+    check_inventory({INDEX:len(raw), **{row["path"]:row["measurement"]["bytes"]
+                     for row in (*rows.values(),q1) if row["state"]=="DISPONIVEL"}})
     out = {}
     for label in request.labels:
         row = q1 if label=="quality" else rows[label]

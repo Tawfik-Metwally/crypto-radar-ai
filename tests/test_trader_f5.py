@@ -63,7 +63,8 @@ def project(case, **changes):
     return f5.projection(c.files,**(args|changes))
 
 
-def read(case, additions, details, *, f5_request=None, get=None, receipt_change=None):
+def read(case, additions, details, *, f5_request=None, receipt_change=None,
+         inventory_change=lambda inventory: inventory, request=True):
     c = case
     data = {**c.d.files,**additions}
     receipt = decode(c.receipt)
@@ -73,11 +74,16 @@ def read(case, additions, details, *, f5_request=None, get=None, receipt_change=
         receipt_change(receipt)
     data[t.RECEIPT] = canonical_bytes(receipt)
     reader = Mock(side_effect=lambda sha,path:t.GitBlob(sha,path,t.git_oid(data[path]),data[path]))
-    selection = t.GitCommit(view.REPO,t.REF,"8"*40,True)
+    selection = t.GitCommit(view.REPO,t.REF,"8"*40,True,"9"*40)
+    directories = sorted({str(parent.as_posix()) for path in data for parent in Path(path).parents
+                          if parent != Path(".")})
+    entries = tuple(t.GitEntry(name,"040000","tree","a"*40) for name in directories)
+    entries += tuple(t.GitEntry(name,"100644","blob",t.git_oid(raw),len(raw)) for name,raw in data.items())
+    inventory = inventory_change(t.GitInventory(selection.oid,selection.tree,False,entries))
     opts = dict(identity=c.d.identity,policy_bytes=c.d.policy,workflow=c.d.workflow,run=c.d.done,
                 artifacts=c.d.artifacts,now=c.d.now,labels=["report/comparacao"],fixture=True,
-                f5=f5_request or f5.ReadRequest(c.anchor,c.f5_raw,c.git,c.artifact,(KEY,"quality")))
-    return t.read_committed(selection,get or reader,**opts),reader
+                f5=(f5_request or f5.ReadRequest(c.anchor,c.f5_raw,c.git,c.artifact,(KEY,"quality"))) if request else None)
+    return t.read_committed(selection,reader,inventory=inventory,**opts),reader
 
 
 class TraderF5Tests(unittest.TestCase):
@@ -129,6 +135,77 @@ class TraderF5Tests(unittest.TestCase):
             self.assertEqual(result["fase5"],f5.UNAVAILABLE)
             with self.assertRaises(ValueError):
                 read(case,extras,details,receipt_change=lambda receipt: receipt.update(index={}))
+
+    def test_malformed_index_rows_preserve_base(self):
+        with TemporaryDirectory() as tmp:
+            case = build_case(Path(tmp))
+            extras, details = project(case)
+            base,_ = read(case,{},None,request=False,inventory_change=lambda _:None)
+            for location in ("series","quality","catalog"):
+                for value in ([],None,1,"invalid",False,{}):
+                    with self.subTest(location=location,value=value):
+                        doc = decode(extras[f5.INDEX])
+                        if location == "series":
+                            doc["sections"][KEY] = value
+                        else:
+                            doc["quality" if location == "quality" else "sections"] = value
+                        raw = canonical_bytes(doc)
+                        result, reader = read(case,{**extras,f5.INDEX:raw},
+                                              dict(details,index=view.measure(raw)))
+                        self.assertEqual(result.pop("fase5"),f5.UNAVAILABLE)
+                        self.assertEqual(result,base)
+                        self.assertEqual([call.args[1] for call in reader.call_args_list
+                                          if call.args[1].startswith("f5/")],[f5.INDEX])
+
+    def test_inventory_partition_and_exact_paths(self):
+        with TemporaryDirectory() as tmp:
+            case = build_case(Path(tmp))
+            extras, details = project(case)
+            base,_ = read(case,{},None,request=False,inventory_change=lambda _:None)
+            self.assertEqual(read(case,{},None,request=False)[0],base)
+            result, reader = read(case,extras,details)
+            self.assertEqual(result.pop("fase5")["state"],"DISPONIVEL")
+            self.assertEqual(result,base)
+            series = f5.SERIES[KEY][1]
+            self.assertEqual({call.args[1] for call in reader.call_args_list if call.args[1].startswith("f5/")},
+                             {f5.INDEX,series,f5.QUALITY})
+
+            def change(path, **fields):
+                return lambda i: replace(i,entries=tuple(replace(e,**fields) if e.path == path else e
+                                                         for e in i.entries))
+
+            def drop(path):
+                return lambda i: replace(i,entries=tuple(e for e in i.entries if e.path != path))
+
+            def duplicate(path):
+                return lambda i: replace(i,entries=(*i.entries,next(e for e in i.entries if e.path==path)))
+
+            def add(path):
+                return lambda i: replace(i,entries=(*i.entries,t.GitEntry(path,"100644","blob","1"*40,1)))
+
+            orphan = f5.SERIES["BINANCE:BTCUSDT/1w"][1]
+            optional_errors = {
+                "missing":lambda _:None, "commit":lambda i:replace(i,commit="1"*40),
+                "tree":lambda i:replace(i,tree="1"*40), "truncated":lambda i:replace(i,truncated=True),
+                "unexpected":add("f5/unexpected"), "orphan":add(orphan), "symlink":change(series,mode="120000"),
+                "gitlink":change(series,kind="commit",mode="160000"), "oid":change(series,oid="1"*40),
+                "index_oid":change(f5.INDEX,oid="1"*40), "duplicate":duplicate(series),
+                "missing_requested":drop(series), "missing_unrequested":drop(next(
+                    path for path in extras if path.startswith("f5/series/") and path!=series)),
+                "missing_tree":drop("f5/series"), "duplicate_tree":duplicate("f5"),
+                "wrong_size":change(series,size=1),
+            }
+            for name, edit in optional_errors.items():
+                with self.subTest(extension=name):
+                    result,reader = read(case,extras,details,inventory_change=edit)
+                    self.assertEqual(result.pop("fase5"),f5.UNAVAILABLE)
+                    self.assertEqual(result,base)
+                    self.assertTrue({call.args[1] for call in reader.call_args_list
+                                     if call.args[1].startswith("f5/")} <= {f5.INDEX,series})
+            for edit in (add("unexpected"),add("parts/99999.json"),drop(view.OVERVIEW),
+                         duplicate(t.RECEIPT),change(view.INDEX,oid="1"*40),change(view.OVERVIEW,mode="120000")):
+                with self.subTest(base=edit), self.assertRaisesRegex(ValueError,"TRANSPORTE_ARVORE"):
+                    read(case,extras,details,inventory_change=edit)
 
     def test_git_policy_partial_deny_expiry_and_invalid_original_binding(self):
         with TemporaryDirectory() as tmp:
