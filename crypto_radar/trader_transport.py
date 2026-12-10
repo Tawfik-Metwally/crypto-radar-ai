@@ -40,10 +40,20 @@ def git_oid(raw):
 
 
 def allowed_path(name):
-    return type(name) is str and (name in (RECEIPT, view.INDEX, view.OVERVIEW) or PART.fullmatch(name))
+    if type(name) is not str:
+        return False
+    if name.startswith("f5/"):
+        from .trader_f5 import PATHS
+
+        return name in PATHS
+    return name in (RECEIPT, view.INDEX, view.OVERVIEW) or PART.fullmatch(name)
 
 
 def ceiling(name):
+    if name.startswith("f5/"):
+        from .trader_f5 import ceiling as f5_ceiling
+
+        return f5_ceiling(name)
     if name == view.INDEX:
         return view.MAX_INDEX
     if name == RECEIPT:
@@ -57,7 +67,7 @@ def canonical_object(raw, cap):
     return value
 
 
-def actions_receipt(identity, workflow, run, artifacts, now, *, completed):
+def actions_receipt(identity, workflow, run, artifacts, now, *, completed, f5_only=False):
     """Normalize direct platform responses. Metadata alone does not prove ZIP bytes."""
     view.valid_identity(identity)
     view.require(view.clock(now) and type(workflow) is dict and workflow.get("path") == view.WORKFLOW
@@ -76,14 +86,16 @@ def actions_receipt(identity, workflow, run, artifacts, now, *, completed):
     official["updated"] = upper
     view.require(official["head_sha"] == identity.dispatcher and official["started"] <= identity.cut <= upper,
                  "TRANSPORTE_EXECUCAO")
-    required = {RADAR}
-    if identity.sqlite_sha256 is not None:
+    f5_name = "fase5-privado"
+    required = {f5_name} if f5_only else {RADAR}
+    names = required if f5_only else {RADAR,HISTORY}
+    if not f5_only and identity.sqlite_sha256 is not None:
         required.add(HISTORY)
     found = {}
     view.require(1 <= len(artifacts) <= 2, "TRANSPORTE_ARTEFATOS")
     for item in artifacts:
         name = item["name"]
-        view.require(name not in found and name in (RADAR, HISTORY)
+        view.require(name not in found and name in names
                      and (name != HISTORY or identity.mode == "FULL"), "TRANSPORTE_ARTEFATOS")
         measured = actions.artifact_metadata({**item, "name":RADAR}, official, now, identity.run_id)
         view.require(identity.cut <= measured["created"] and (not found or
@@ -106,7 +118,8 @@ def make_receipt(identity, index, overview, workflow, run, artifacts, now):
                            valid_until=min(doc["valid_until"], *(item["expires"] for item in checked.values()))))
 
 
-def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, run, artifacts, now, labels, fixture=False):
+def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, run, artifacts, now, labels, fixture=False,
+                   f5=None):
     """Verify selected sections from one immutable commit and a successful run.
 
     selection, identity and API metadata come from the authenticated caller.
@@ -129,8 +142,10 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
         return blob.raw
 
     receipt = canonical_object(read(RECEIPT), MAX_RECEIPT)
-    view.require(receipt.keys() == {"version","status","identity","index","overview","artifacts","valid_until"}
-                 and type(receipt["version"]) is int and receipt["version"] == 1
+    version = receipt.get("version")
+    keys = {"version","status","identity","index","overview","artifacts","valid_until"}
+    view.require(type(version) is int and version in (1,2)
+                 and receipt.keys() == (keys|{"fase5"} if version==2 else keys)
                  and receipt["status"] == "PROVISORIO"
                  and canonical_bytes(receipt["identity"]) == canonical_bytes(asdict(identity))
                  and canonical_bytes(receipt["artifacts"]) == canonical_bytes(checked)
@@ -141,5 +156,14 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
                  and receipt["valid_until"] == min(doc["valid_until"],*(item["expires"] for item in checked.values())),
                  "TRANSPORTE_INDICE")
     verified = view.ViewReceipt(identity, view.digest(index), selection.oid, "completed", "success", "workflow_dispatch")
-    return view.read_sections(index, read, receipt=verified, policy_bytes=policy_bytes, now=now, labels=labels,
-                              fixture=fixture)
+    result = view.read_sections(index,read,receipt=verified,policy_bytes=policy_bytes,now=now,labels=labels,fixture=fixture)
+    if f5 is not None:
+        from .trader_f5 import UNAVAILABLE, read_extension
+
+        result["fase5"] = {"state":"NA","reason":"NA_NAO_COLETADO"}
+        if version==2:
+            try:
+                result["fase5"] = read_extension(read,f5,receipt,identity,workflow,run,checked,now)
+            except (ValueError, OSError, TypeError, KeyError, IndexError, RecursionError, ArithmeticError):
+                result["fase5"] = UNAVAILABLE.copy()
+    return result

@@ -7,6 +7,7 @@ The original delivery remains authoritative; this view is only a projection.
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+from math import isfinite
 import re
 import sqlite3
 import zlib
@@ -14,7 +15,7 @@ import zlib
 from .history import comparable_snapshot, swing_snapshot
 from .incremental_delivery import (CONTEXT, CURRENT, MANIFEST, MAX_MANIFEST_BYTES, MAX_PULSE_BYTES,
     MAX_RADAR_BYTES, FULL_FILES, PULSE_FILES, REFERENCE, context_inputs, revisions_valid)
-from .market import MARKETS, REPORT_PERIODS, DAY, utc_text
+from .market import MARKETS, REPORT_PERIODS, DAY, period_boundary, utc_text
 from .strategic_context import canonical_bytes, decode, epoch, validate_context, MAX_CONTEXT_BYTES
 from .dependence_extra import paper_confirmed
 
@@ -52,6 +53,12 @@ PORTFOLIO_FIELDS = ("versao", "referencia_utc", "estado_dados", "mercados_com_la
     "buy_and_hold_pct", "excesso_vs_buy_and_hold_usd", "drawdown_max_pct", "taxas_usd", "pico_patrimonio_usd",
     "marcacoes_usd", "ultimo_fechamento_usd", "candles_verificados", "risco_operacional", "posicoes",
     "ordens_limite", "integridade_operacional")
+DIAGNOSTIC_LEAVES = (
+    ("situacao",), ("qualidade_dados",), ("fechados_consecutivos",), ("inicio_fechado_esperado_utc",),
+    ("rsi14",), ("rsi14_anterior",), ("volume_relativo",), ("atr14",),
+    ("macd","linha"), ("macd","sinal"), ("macd","histograma"), ("estrutura","estrutura_pivos","tendencia"),
+)
+DIAGNOSTIC_COVERAGE = ("atualizados", "esperados")
 MODULE_NAMES = (*CURRENT, *REFERENCE, "p04", "comparacao_sqlite")
 MODULE_STATES = ("COLETADO_ATUAL", "REFERENCIA_FULL", "NAO_AVALIADO", "INDISPONIVEL")
 CONTEXT_STATES = ("DISPONIVEL", "REFERENCIA_FULL", "INDISPONIVEL")
@@ -241,10 +248,37 @@ def lookup(value, path):
     return value
 
 
+def diagnostic_leaf(key, value, cut):
+    if len(key) == 3 and key[:2] == (FULL,"cobertura") and key[-1] in DIAGNOSTIC_COVERAGE:
+        expected = len(MARKETS)*len(REPORT_PERIODS)
+        return type(value) is int and (value == expected if key[-1]=="esperados" else 0 <= value <= expected)
+    if (len(key) < 6 or key[0:2] != (FULL,"mercados") or key[2] not in MARKETS or key[3] != "periodos"
+            or key[4] not in REPORT_PERIODS or key[5:] not in DIAGNOSTIC_LEAVES):
+        return True
+    field = key[-1]
+    enums = {
+        "situacao": ("atualizado", "atrasado", "indisponível"),
+        "qualidade_dados": ("CONFIRMADO", "FONTE INDISPONÍVEL", "DADOS INSUFICIENTES", "DADOS ATRASADOS"),
+        "tendencia": ("indeterminada", "altista", "baixista", "lateralizada"),
+    }
+    if field in enums:
+        return type(value) is str and value in enums[field]
+    if field == "inicio_fechado_esperado_utc":
+        return value == utc_text(period_boundary(cut,key[4],-1))
+    if field == "fechados_consecutivos":
+        return type(value) is int and value >= 0
+    try:
+        return (type(value) in (int,float) and isfinite(value)
+                and (0 <= value <= 100 if field.startswith("rsi14") else value >= 0
+                     if field in ("volume_relativo","atr14") else True))
+    except OverflowError:
+        return False
+
+
 def project(value, key, grants, cut, now, inherited=None, *, reused=False):
     """Explicit whole-subtree grants or narrower child grants; no implicit grants."""
     grant = grants.get(key, inherited)
-    if key in grants and not authorized(grant, cut, now, reused):
+    if key in grants and (not authorized(grant, cut, now, reused) or not diagnostic_leaf(key,value,cut)):
         return MISSING, None
     allowed = authorized(grant, cut, now, reused)
     if type(value) is dict:
