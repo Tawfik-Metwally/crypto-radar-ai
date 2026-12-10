@@ -1,5 +1,10 @@
 async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null){
  const v=createVerifier(),{REPO,WF,REF}=v.constants,cut=1893456000,now=cut+120,commit="a".repeat(40),tree="b".repeat(40),dispatcher="c".repeat(40),engine="d".repeat(40),h="e".repeat(64);
+
+ // Python 3.13.5 stdlib zlib vectors, invented mk() policy only.
+ const compressedVectors={"stored":"eAEBfQGC/nsiZ3JhbnRzIjpbeyJldmlkZW5jZSI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJmcm9tX3MiOjE4OTM0NTU5MDAsInBhdGgiOlsibWVyY2Fkb3MiLCJCSVRTVEFNUDpCVENVU0QiLCJwZXJpb2RvcyIsIjRoIiwicnNpMTQiXSwicmlnaHRzIjp7ImFpX2FuYWx5c2lzIjp0cnVlLCJkZXJpdmVkX2V4cG9ydCI6dHJ1ZSwiZ2l0X3N0b3JhZ2UiOnRydWUsInJldXNlIjpmYWxzZX0sInNvdXJjZSI6InJhZGFyLmpzb24iLCJ1bnRpbF9zIjoxODkzNDU5NjAwfV0sInB1cnBvc2UiOiJUUkFERVJfUEVTU09BTF9OQU9fQ09NRVJDSUFMIiwic2NvcGUiOiJTSU5URVRJQ09fVEVTVEUiLCJ2ZXJzaW9uIjoxfWrLfto=","fixed":"eAGrVkovSswrKVayiq5WSi3LTEnNS05VslJKpRAo6SilFeXnxgMNNrSwNDYxNbU0MNBRKkgsyQBapZSbWpScmJJfDFTm5BkSHOLoG2DlFOIcGuwCFClILcrMh0iaZACJouJMQxOlWCAjMz0D5NRqpcTM+MS8xJzK4kwgt6SoNFVHKQWoqyw1JT61oiC/qAQmmp5ZEl9ckl+UmJ4KEypKLS0GctISc4pTa3WUivNLi8BeLkpMSSzSyyrOzwPaWZpXkpmDcL2lmYFBLdAFBaVFBfkg3UohQY4urkHxAa7Bwf6OPvF+jv7xzv6+rkHOno4+QP3FyfkFIGXBnn4hriGezv7xIa7BIa5AmbJUoH+AdlgZ1gIAast+2g==","dynamic":"eNqlT8FqhEAM/ZecpSh1S/Xmuh6E3XXR6amUYdCszuI6khmlRfz3xpalH9AcQvKSl/eyQEtqcBbi9wVw1g0ONUIM+M8AD65k7pIPB6/Rc7jbRb7vwahcx1JwR6pVYyyv7XNRieR0ifcifasOjIxI2vwOw44TWR2E8MGFbrvN6gJKSzWo/stqbh1N6EHDrBkbiZ+jIfdAW+2kdYZUiw+IcLLcXFVvcfXAmol+XibVKHq6WTOw5jQ43f+5j158f2UH40Sj2dggyuSQlfKSVVWRHOU5KWRanLIyzZMj821txm2tys8iE3laSJFVIuPJjPwPa8TB+g1qy37a"};
+ const declaration=(name,raw,compressed=false)=>name+(compressed?" = inflate(b64decode(":" = (")+"\n"+(raw.match(/.{1,96}/g)||[]).map(chunk=>"    b'"+chunk+"'").join("\n")+"\n"+(compressed?"))":")")+"\n";
+ const baseBlock=()=>declaration("TRADER_POLICY",compressedVectors.dynamic,true);
  const mk=()=>{const a={repo:REPO,workflow:WF,branch:"main",run_id:101,attempt:1,engine,dispatcher,cut,expires_at:cut+86400,mode:"FULL",requested:"AUTO",scope:"SINTETICO_TESTE",manifest_sha256:h,policy_sha256:"",portfolio_head:"f".repeat(40),sqlite_sha256:null};let path=["mercados","BITSTAMP:BTCUSD","periodos","4h","rsi14"],label="market/BITSTAMP:BTCUSD/4h",policy={version:1,scope:a.scope,purpose:"TRADER_PESSOAL_NAO_COMERCIAL",grants:[{source:"radar.json",path,from_s:cut-100,until_s:cut+3600,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false},evidence:h}]};let pr=v.canon(policy);a.policy_sha256=v.digest(pr);let repo={full_name:REPO,private:true,id:10},time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),run={id:101,workflow_id:5,path:WF,head_branch:"main",event:"workflow_dispatch",status:"completed",conclusion:"success",run_attempt:1,head_sha:dispatcher,repository:repo,head_repository:repo,created_at:time(cut-10),run_started_at:time(cut-5),updated_at:time(cut+100)},art={id:102,name:"radar-privado",size_in_bytes:123,expired:false,digest:"sha256:"+h,created_at:time(cut+60),expires_at:time(cut+86400),workflow_run:{id:101,repository_id:10,head_repository_id:10,head_branch:"main",head_sha:dispatcher}},meta={repo,ref:{ref:"refs/heads/"+REF,object:{sha:commit,type:"commit"}},commit:{sha:commit,commit:{tree:{sha:tree}}},tree:{sha:tree,truncated:false,tree:[]},workflow:{id:5,path:WF},run,list:{total_count:1,artifacts:[art]},details:{102:art}},anchor={identity:a,manifest:{sha256:h,bytes:100},policyRaw:pr,engineTree:tree,workflowHash:h,launcherHash:h,provenance:"INDEPENDENT_PIN",latestRunId:101};let value={rsi14:42},cat=v.catalog("FULL"),sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}])),files={},over={version:1,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,coverage:{section:"report/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"},context:{estado:"INDISPONIVEL"},families:{},limitations:["SEM_AUTORIZACAO_OPERACIONAL"],detailed_index:"index.json",page_pattern:"parts/NNNNN.json"},part="parts/00000.json";files["overview.json"]=v.canon(over);files[part]=v.canon({items:[{section:label,path:["rsi14"],value:42}]});files["parts/00001.json"]=v.canon({items:[]});sections[label]={source:"radar.json",path:cat[label].slice(1),state:"DISPONIVEL",reason:null,origin_cut:cut,valid_until:cut+3600,reused:false,projection:"PARCIAL",value:v.measure(v.canon(value)),parts:[{file:part,item:0,path:["rsi14"]}]};let index={version:1,scope:a.scope,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,legacy_manifest:{sha256:h,bytes:100},coverage:over.coverage,modules:{},limitations:over.limitations,overview:v.measure(files["overview.json"]),files:Object.fromEntries([part,"parts/00001.json"].map(p=>[p,v.measure(files[p])])),sections,context:{estado:"INDISPONIVEL"}};let receipt={version:1,status:"PROVISORIO",identity:a,index:null,overview:index.overview,artifacts:v.artifacts(a,meta,now),valid_until:cut+3600};function seal(){files["index.json"]=v.canon(index);receipt.index=v.measure(files["index.json"]);files["recibo_transporte.json"]=v.canon(receipt);meta.tree.tree=[...(Object.keys(files).some(p=>p.startsWith("parts/"))?[{path:"parts",type:"tree",mode:"040000",sha:tree}]:[]),...Object.entries(files).map(([path,raw])=>({path,type:"blob",mode:"100644",sha:v.oid(raw),size:v.measure(raw).bytes}))];if(Object.keys(files).some(x=>x.startsWith("f5/")))meta.tree.tree.push({path:"f5",type:"tree",mode:"040000",sha:tree},{path:"f5/series",type:"tree",mode:"040000",sha:tree})}
  function readBlob(c,p){return {commit:c,path:p,oid:v.oid(files[p]),raw:files[p]}}seal();return {anchor,meta,now,seenRuns:[],labels:[label,"report/cobertura"],readBlob,fixture:true,files,index,receipt,seal,part,label}}
  let results=[],fixtures=[];function capture(name,x,o){if(exportFixtures)fixtures.push(JSON.parse(JSON.stringify({name,anchor:x.anchor,meta:x.meta,now:x.now,labels:x.labels,f5Labels:x.f5Labels||[],files:x.files,expected:o.sections,expectedF5:o.fase5,reads:o.reads})));}async function test(name,fn){if(only&&!only.includes(name))return;try{await fn();results.push({name,pass:true})}catch(e){results.push({name,pass:false,error:String(e)})}}const yes=x=>{if(!x)throw Error("assert")},reject=async fn=>{let failed=false;try{await fn()}catch(e){failed=true}yes(failed)};
@@ -40,15 +45,20 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
 
  await test("native connector adapter with authenticated response shapes (synthetic)",async()=>{
   let x=mk(),a=x.anchor.identity,release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256};
-  const workflowCode="synthetic workflow only\n",launcherCode='ENGINE = "'+engine+'"\nTRADER_POLICY_SHA256 = "'+a.policy_sha256+'"\n';
+  const workflowCode="synthetic workflow only\n";let launcherCode='ENGINE = "'+engine+'"\nTRADER_POLICY_SHA256 = "'+a.policy_sha256+'"\n'+baseBlock();
   release.workflowHash=v.digest(workflowCode);release.launcherHash=v.digest(launcherCode);
   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai";
   const routes={[root]:x.meta.repo,[root+"/branches?per_page=100"]:[{name:REF,commit:{sha:commit}}],[root+"/commits/"+commit]:x.meta.commit,[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}},[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[root+"/actions/artifacts/102"]:x.meta.details[102]};
   let calls=[],fetch=async({url})=>{calls.push(url);if(!Object.hasOwn(routes,url))throw Error("unexpected route");return {result:{content:JSON.stringify(routes[url])}}};
   let fetchFile=async({repository_full_name,path,ref,encoding})=>{yes(repository_full_name===REPO&&encoding==="utf-8");calls.push(path);let raw;if(ref===dispatcher&&path===WF)raw=workflowCode;else if(ref===dispatcher&&path==="scripts/coletar-radar.py")raw=launcherCode;else if(ref===commit&&Object.hasOwn(x.files,path))raw=x.files[path];else throw Error("unexpected blob");return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
-  const args={fetch,fetchFile,release,evidence:x.anchor,now,clock:()=>now,seenRuns:[],labels:x.labels,fixture:true};
+  const {policyRaw:external,...evidence}=x.anchor;const args={fetch,fetchFile,release,evidence,now,clock:()=>now,seenRuns:[],labels:x.labels,fixture:true};
   let o=await createConnectorConsumer(createVerifier).consume(args);yes(o.sections[x.label].data.rsi14===42&&o.transport.viewCalls===4&&o.transport.codeCalls===2&&!calls.includes("parts/00001.json")&&o.authorization_operational===false);
   results.push({native:o.transport,viewBytes:o.bytes});
+  let compatible=await createConnectorConsumer(createVerifier).consume({...args,evidence:{...evidence,policyRaw:external}});yes(v.canon(compatible.sections)===v.canon(o.sections));
+  await reject(()=>createConnectorConsumer(createVerifier).consume({...args,evidence:{...evidence,policyRaw:external+" "}}));
+  let original=launcherCode;launcherCode=original+baseBlock();release.launcherHash=v.digest(launcherCode);await reject(()=>createConnectorConsumer(createVerifier).consume(args));
+  launcherCode=original.replace("inflate(b64decode(","eval(b64decode(");release.launcherHash=v.digest(launcherCode);await reject(()=>createConnectorConsumer(createVerifier).consume(args));
+  launcherCode=original+"# tamper\n";release.launcherHash=v.digest(original);await reject(()=>createConnectorConsumer(createVerifier).consume(args));launcherCode=original;
   let prior=calls.length;await reject(()=>createConnectorConsumer(createVerifier).consume({...args,evidence:null}));yes(calls.length===prior);
   routes[root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]={total_count:1,workflow_runs:[{...x.meta.run,id:104}]};await reject(()=>createConnectorConsumer(createVerifier).consume(args));
  });
@@ -95,7 +105,7 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
     d.valid_until=shortened;d.git_policy_sha256=gitDigest;
     const wf="synthetic workflow\n";
     const launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,
-      F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitDigest}).map(([k,val])=>k+' = "'+val+'"\n').join("");
+      F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitDigest}).map(([k,val])=>k+' = "'+val+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gitRaw);
     auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);
     x.anchor.f5={...x.anchor.f5,gitPolicyRaw:gitRaw,gitPolicyHash:gitDigest};
     x.files["f5/index.json"]=v.canon(d);
@@ -115,10 +125,11 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
     const fetchFile=async({path,ref})=>{const raw=ref===dispatcher?(path===WF?wf:launch):x.files[path];
       return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
     const native=createConnectorConsumer(createVerifier);
+    const {policyRaw:legacyBase,...externalEvidence}=x.anchor;const {policyRaw:legacyF5,gitPolicyRaw:legacyGit,...externalF5}=x.anchor.f5;externalEvidence.f5=externalF5;
     for(const f5Labels of [[l],[v.fLabels[2]]]){
       for(const end of [shortened-1,shortened]){
         const times=[now,end];
-        const result=await native.consume({fetch,fetchFile,release,evidence:x.anchor,now,clock:()=>times.shift(),
+        const result=await native.consume({fetch,fetchFile,release,evidence:externalEvidence,now,clock:()=>times.shift(),
           seenRuns:[],labels:x.labels,f5Labels,fixture:true});
         yes(times.length===0&&result.sections[x.label].data.rsi14===42);
         yes(!result.reads.includes(v.seriesPath(omitted.i)));
@@ -127,12 +138,63 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
         }else yes(result.fase5.state==="NA"&&result.fase5.reason==="NA_VINCULO_INVALIDO");
       }
     }
+    const invalidF5={...externalEvidence,f5:{...externalF5,policyRaw:legacyF5+" "}};
+    const isolated=await native.consume({fetch,fetchFile,release,evidence:invalidF5,now,clock:()=>now,seenRuns:[],labels:x.labels,f5Labels:[l],fixture:true});
+    yes(isolated.sections[x.label].data.rsi14===42&&isolated.fase5.reason==="NA_VINCULO_INVALIDO"&&!isolated.reads.some(p=>p.startsWith("f5/")));
+    results.push({policyBytes:{A1:v.utf8(fPolicy).length,A2:v.utf8(legacyBase).length,A3:v.utf8(gitRaw).length},launcherBytes:v.utf8(launch).length});
    });
   }
  });
  await test("float leaves return numbers; stale cursor and missing anchor block",async()=>{
   let x=mk(),val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));x.seal();let o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42.5&&typeof o.sections[x.label].data.rsi14==="number");
   x.seenRuns=[102];await reject(()=>v.verify(x));x.seenRuns=[];delete x.anchor.manifest;await reject(()=>v.verify(x));
+ });
+
+ await test("Authenticated policy recovery — Python stored/fixed/dynamic",async()=>{
+   const recovery=createPolicyRecovery(v),x=mk(),raw=x.anchor.policyRaw,hash=v.digest(raw);
+   for(let [kind,encoded] of Object.entries(compressedVectors)){
+     let packed=recovery.base64(encoded),type=(packed[2]>>1)&3;
+     yes(type===({stored:0,fixed:1,dynamic:2})[kind]);
+     let launcher=declaration("TRADER_POLICY",encoded,true)+'TRADER_POLICY_SHA256 = "'+hash+'"\n';
+     yes(recovery.recover(launcher,"TRADER_POLICY",hash)===raw);
+     yes(recovery.recover(launcher.replaceAll("\n","\r\n"),"TRADER_POLICY",hash,raw)===raw);
+     yes(recovery.utf8Text(recovery.inflate(packed,raw.length))===raw);
+     await reject(()=>recovery.inflate(packed,raw.length-1));
+     let checksum=packed.slice();checksum[checksum.length-1]^=1;await reject(()=>recovery.inflate(checksum));
+     await reject(()=>recovery.inflate(packed.slice(0,-1)));
+     let extra=new Uint8Array(packed.length+1);extra.set(packed.slice(0,-4));extra.set(packed.slice(-4),packed.length-3);await reject(()=>recovery.inflate(extra));
+     let dict=packed.slice();dict[1]=32;while(((dict[0]<<8)|dict[1])%31)dict[1]++;await reject(()=>recovery.inflate(dict));
+     let badHeader=packed.slice();badHeader[0]^=1;await reject(()=>recovery.inflate(badHeader));
+     await reject(()=>recovery.recover(launcher+launcher,"TRADER_POLICY",hash));
+     await reject(()=>recovery.recover(launcher,"TRADER_POLICY","0".repeat(64)));
+     await reject(()=>recovery.recover(launcher,"TRADER_POLICY",hash,raw+" "));
+     await reject(()=>recovery.recover(launcher.replace("inflate(b64decode(","inflate(other("),"TRADER_POLICY",hash));
+     await reject(()=>recovery.recover(launcher.replace("))\n",""),"TRADER_POLICY",hash));
+     results.push({compression:kind,compressedBytes:packed.length,canonicalBytes:raw.length});
+   }
+   for(let x of ["eA===","eA=A","eB==","eA\n=","eA==AAAA","====",""]){await reject(()=>recovery.base64(x))}
+   let stored=recovery.base64(compressedVectors.stored),bad=stored.slice();bad[5]^=1;await reject(()=>recovery.inflate(bad));
+   bad=stored.slice();bad[2]=7;await reject(()=>recovery.inflate(bad));
+   let f=recovery.base64(compressedVectors.fixed);await reject(()=>recovery.inflate(f.slice(0,5)));
+   await reject(()=>recovery.utf8Text(new Uint8Array([0xc0,0x80])));
+   await reject(()=>recovery.utf8Text(new Uint8Array([0xed,0xa0,0x80])));
+ });
+ await test("Authenticated ASCII literals and rejection of ambiguous syntax",async()=>{
+   const recovery=createPolicyRecovery(v),raw=v.canon({grants:[],purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",scope:"SINTETICO_TESTE",version:1}),h=v.digest(raw);
+   for(let name of ["F5_POLICY","F5_GIT_POLICY"]){
+     const pin=name+'_SHA256 = "'+h+'"\n',block=declaration(name,raw),source=block+pin;
+     yes(recovery.recover(source,name,h)===raw);
+     yes(recovery.recover(name+" = b'"+raw+"'\n"+pin,name,h)===raw);
+     await reject(()=>recovery.recover(source+pin,name,h));
+     await reject(()=>recovery.recover(source+" "+name+" = b'bad'\n",name,h));
+     await reject(()=>recovery.recover(source.replace("    b'","    b'\\x41"),name,h));
+     await reject(()=>recovery.recover(source.replace("    b'","    b'").replace(")'","x'")+name+" = dynamic()\n",name,h));
+     await reject(()=>recovery.recover(source.replace(")\n",") + b'bad'\n"),name,h));
+     await reject(()=>recovery.recover(source,name,h,null));
+     await reject(()=>recovery.recover(source+"#".repeat(128*1024),name,h));
+     let huge="x".repeat(64*1024+1);await reject(()=>recovery.recover(declaration(name,huge)+pin,name,h));
+     let notCanonical='{"z":1,"a":2}';await reject(()=>recovery.recover(declaration(name,notCanonical)+name+'_SHA256 = "'+v.digest(notCanonical)+'"\n',name,v.digest(notCanonical)));
+   }
  });
  return exportFixtures?{results,fixtures}:results;
 }

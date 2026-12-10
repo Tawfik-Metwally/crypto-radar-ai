@@ -12,7 +12,7 @@ Base AI: dd14ac23e64a3b563b225e0d82e4a1b08381bb51. Somente código público/fixt
 
 `options`: {fetch, fetchFile, release, evidence, now, clock, seenRuns, labels, f5Labels}. Use funções nativas GitHub `fetch({url})` e `fetch_file({repository_full_name,path,ref,encoding})`; preserve `result.content` integral e `result.sha`. Não transcrever/normalizar bytes. `now` deve vir de relógio UTC confiável e `clock` deve fornecer leitura atual de segundos UTC confiáveis no início/fim; `seenRuns` é cursor independente autenticado/persistido pelo Coordenador (IDs já consumidos; não o inventar/vazio por padrão). Código não grava cursor.
 
-`release`: {engine, engineTree, dispatcher, workflowHash, launcherHash, basePolicyHash, f5PolicyHash, f5GitPolicyHash} obtidos do release aceito independentemente, não do recibo. `evidence`: {identity, manifest:{sha256,bytes}, policyRaw, provenance:"INDEPENDENT_PIN", f5?}. identity tem campos exatos SourceAuthority do leitor Python. Exigir run_id, modo solicitado/efetivo, corte, validade, manifesto e vínculo financeiro provenientes de evidência independente autorizada. `evidence.f5`: {authority:RunAuthority, policyRaw, gitPolicyRaw, gitPolicyHash, legacy:{manifesto_incremental.json:{sha256,bytes}, radar.json ou pulso_privado.json:{sha256,bytes}}}. Autoridade/políticas devem ser estabelecidas por dispatcher e evidência externa, não pelo índice/recibo do produtor. O literal provenance não comprova origem; quem chama deve verificá-la. Se manifest/corte/commit financeiro/principal não puderem ser estabelecidos independentemente sem ZIP, o objetivo real fica bloqueado (base ou extensão conforme dependência). Não preencher por observação visual. A interface não é prova CR-PROOF-V1/V3.
+`release`: {engine, engineTree, dispatcher, workflowHash, launcherHash, basePolicyHash, f5PolicyHash, f5GitPolicyHash} obtidos do release aceito independentemente, não do recibo. `evidence`: {identity, manifest:{sha256,bytes}, provenance:"INDEPENDENT_PIN", f5?, policyRaw?}. identity tem campos exatos SourceAuthority do leitor Python. Exigir run_id, modo solicitado/efetivo, corte, validade, manifesto e vínculo financeiro provenientes de evidência independente autorizada. `evidence.f5`: {authority:RunAuthority, policyRaw?, gitPolicyRaw?, gitPolicyHash, legacy:{manifesto_incremental.json:{sha256,bytes}, radar.json ou pulso_privado.json:{sha256,bytes}}}. A autoridade e os hashes esperados permanecem independentes. Os bytes A1/A2/A3 são recuperados do launcher pinado autenticado (blob Git e SHA256 independente), nunca do recibo. Fornecimento de `policyRaw`, `f5.policyRaw`, `f5.gitPolicyRaw` é opcional e, se presente, exige igualdade exata. A2 inválida bloqueia base; A1/A3 inválidas isolam F5. Não há interpretação de Python: gramática restrita a literais ASCII concatenados e `inflate(b64decode(...))`, base64 estrito e zlib/DEFLATE limitado (128 KiB launcher/input, 2 MiB A2, 64 KiB A1/A3). Validador de grants anterior permanece intacto. O literal provenance não comprova origem; quem chama deve verificá-la. Se manifest/corte/commit financeiro/principal não puderem ser estabelecidos independentemente sem ZIP, o objetivo real fica bloqueado (base ou extensão conforme dependência). Não preencher por observação visual. A interface não é prova CR-PROOF-V1/V3.
 
 O adaptador consulta ref da branch trader-view por lista de branches (falha fechada se lista pode estar incompleta), commit→tree recursiva, repo privado, workflow por nome e lista geral Actions filtrada branch/main + workflow_dispatch (seleciona primeiro workflow id, não fallback ao run anterior; rota workflow-specific foi rejeitada neste chat), detalhe do run, commit motor/tree, bytes workflow/launcher pinados e seus hashes/literais, lista completa e detalhes de artefatos. Ao final reconcilia latest/ref. Leitura de conteúdo exclusivamente no commit imutável. F5 metadata/falhas opcionais isoladas. Sem escrever nada. Não baixa ZIP; digest API não prova bytes do ZIP. Sem consulta financeira, dados reais, ordens ou prova. Para rodada futura, se algum recurso/âncora não estiver disponível, não analisar dados como atuais.
 
@@ -150,6 +150,92 @@ Oráculo focal inicial em CPython 3.13.5 Linux: recuperado `trader_view.py` do p
   },
   {
     "name": "float leaves return numbers; stale cursor and missing anchor block",
+    "pass": true
+  }
+]
+
+## Delta DEC276 — políticas autenticadas
+
+Teste focal em V8 isolado com vetores gerados por CPython 3.13.5 stdlib zlib (stored/fixed/dynamic), política inventada de 381 bytes, SHA256 comparado pelo verificador. Não contém nenhum grant/digest operacional. O comparativo Python integral aceito anteriormente permanece inalterado; não reexecutado. Comando focal: `runTests(createVerifier, createConnectorConsumer, false, ["native connector adapter with authenticated response shapes (synthetic)","Global F5 expiry during final reconciliation","FULL and PULSE F5 Q1, selective and extra-path isolation","Authenticated policy recovery — Python stored/fixed/dynamic","Authenticated ASCII literals and rejection of ambiguous syntax"])`. A API externa conserva as demais âncoras, relógio, cursor e proveniência. Nenhum agendamento, produção, coleta, V3 ou escrita. Resultados medidos:
+
+[
+  {
+    "native": {
+      "metadataCalls": 12,
+      "metadataBytes": 3705,
+      "codeCalls": 2,
+      "viewCalls": 4
+    },
+    "viewBytes": 27580
+  },
+  {
+    "name": "native connector adapter with authenticated response shapes (synthetic)",
+    "pass": true
+  },
+  {
+    "mode": "FULL",
+    "q1": 10,
+    "reads": [
+      "recibo_transporte.json",
+      "index.json",
+      "overview.json",
+      "parts/00000.json",
+      "f5/index.json",
+      "f5/series/00000.json",
+      "f5/quality.json"
+    ],
+    "bytes": 33216
+  },
+  {
+    "policyBytes": {
+      "A1": 3936,
+      "A2": 381,
+      "A3": 3498
+    },
+    "launcherBytes": 8814
+  },
+  {
+    "name": "Global F5 expiry during final reconciliation",
+    "pass": true
+  },
+  {
+    "mode": "PULSE",
+    "q1": 5,
+    "reads": [
+      "recibo_transporte.json",
+      "index.json",
+      "overview.json",
+      "f5/index.json",
+      "f5/series/00000.json",
+      "f5/quality.json"
+    ],
+    "bytes": 35266
+  },
+  {
+    "name": "FULL and PULSE F5 Q1, selective and extra-path isolation",
+    "pass": true
+  },
+  {
+    "compression": "stored",
+    "compressedBytes": 392,
+    "canonicalBytes": 381
+  },
+  {
+    "compression": "fixed",
+    "compressedBytes": 280,
+    "canonicalBytes": 381
+  },
+  {
+    "compression": "dynamic",
+    "compressedBytes": 249,
+    "canonicalBytes": 381
+  },
+  {
+    "name": "Authenticated policy recovery — Python stored/fixed/dynamic",
+    "pass": true
+  },
+  {
+    "name": "Authenticated ASCII literals and rejection of ambiguous syntax",
     "pass": true
   }
 ]
