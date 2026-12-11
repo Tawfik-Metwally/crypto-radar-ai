@@ -322,3 +322,82 @@ Teste focal: `runTests(createVerifier, createConnectorConsumer,false,["B1 autono
     "pass": true
   }
 ]
+
+Complemento focal do leitor B1: a primeira fixture com saída float expôs `NUMBER_UNTYPED` no descritor SELECTED (canon aceita ints e Float interno, mas resultado público usa números JS). Corrigido para SHA256 da serialização JSON JS do resultado, meramente informativo, não autentica checkpoint nem substitui hashes canônicos da View. Relógio reavaliado após leitura do cursor. Testes afetados com F5 positiva/isolada pré/pós, float, NA seletivo, regressão de relógio e cap de chamadas. Falha original preservada; nenhum teste antigo aceito repetido. 
+
+{
+  "before": [
+    {
+      "name": "B1 autonomous F5, float checkpoint and host caps",
+      "pass": false,
+      "error": "Error: NUMBER_UNTYPED"
+    }
+  ],
+  "after": [
+    {
+      "autonomous": {
+        "metadataCalls": 15,
+        "metadataBytes": 5562,
+        "codeCalls": 2,
+        "viewCalls": 4,
+        "artifactRepoPages": 2,
+        "artifactMetadataBytes": 1600,
+        "codeBytes": 570,
+        "logCalls": 1,
+        "logBytes": 2266,
+        "cursorCalls": 6,
+        "callCount": 28,
+        "byteCount": 35990,
+        "phases": 4,
+        "finalPhaseCalls": 6,
+        "finalPhaseBytes": 1448
+      },
+      "phases": [
+        {
+          "stage": "PREFLIGHT",
+          "calls": 11,
+          "bytes": 2843
+        },
+        {
+          "stage": "ANCHORS",
+          "calls": 6,
+          "bytes": 4117
+        },
+        {
+          "stage": "SELECTED",
+          "calls": 5,
+          "bytes": 27582
+        }
+      ],
+      "viewBytes": 27580
+    },
+    {
+      "name": "B1 autonomous log and bounded session integration",
+      "pass": true
+    },
+    {
+      "floatF5": {
+        "metadataCalls": 15,
+        "metadataBytes": 8684,
+        "codeCalls": 2,
+        "viewCalls": 7,
+        "artifactRepoPages": 2,
+        "artifactMetadataBytes": 3076,
+        "codeBytes": 8846,
+        "logCalls": 1,
+        "logBytes": 2265,
+        "cursorCalls": 6,
+        "callCount": 31,
+        "byteCount": 53025,
+        "phases": 4,
+        "finalPhaseCalls": 6,
+        "finalPhaseBytes": 2186
+      },
+      "viewBytes": 33218
+    },
+    {
+      "name": "B1 autonomous F5, float checkpoint and host caps",
+      "pass": true
+    }
+  ]
+}

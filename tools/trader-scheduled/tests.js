@@ -322,5 +322,58 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    await reject(()=>reader.parseLog(log(),job,x.meta.run,release,now,[101],true));
    await reject(()=>reader.bind(good,{"radar-privado":{...v.artifacts(a,x.meta,now)["radar-privado"],bytes:124}}));
  });
+
+ await test("B1 autonomous F5, float checkpoint and host caps",async()=>{
+  const mode="FULL",time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),copy=o=>JSON.parse(JSON.stringify(o));
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+
+   let val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));
+   const wf="synthetic pinned workflow B1 F5\n",launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,z])=>k+' = "'+z+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+   auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:release.f5PolicyHash,f5_git_policy_sha256:release.f5GitPolicyHash},files:legacy,artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   const jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   const raw=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]].map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+   let calls=[],phase=0,change=0,tick=now,reads=0;
+   const opts={release,seenRuns:[],now,clock:()=>tick,readCursor:async()=>{calls.push("cursor");return []},labels:x.labels,f5Labels:[l,"quality",v.fLabels[2]],fixture:true,fetch:async({url})=>{calls.push(url);yes(Object.hasOwn(routes,url));let r=copy(routes[url]);if(url===general){phase++;if(phase===change)r.artifacts=r.artifacts.map(a=>a.name==="fase5-privado"?{...a,expired:true}:a)}return {result:{content:JSON.stringify(r)}}},fetchFile:async({path,ref})=>{calls.push(path);let s=ref===dispatcher?(path===WF?wf:launch):x.files[path];if(ref===commit)reads++;return {result:{content:s,sha:v.oid(s),encoding:"utf-8"}}},fetchJobLogs:async()=>{calls.push("log");return {result:{content:raw}}}};
+   const consumer=createConnectorConsumer(createVerifier);
+   async function complete(s){let out;do{out=await s.advance()}while(out.state==="CONTINUE");return out}
+   const result=await complete(consumer.startAutonomous(opts));yes(result.sections[x.label].data.rsi14===42.5&&result.fase5.state==="DISPONIVEL"&&result.fase5.sections[l].state==="DISPONIVEL"&&result.fase5.sections.quality.state==="DISPONIVEL"&&result.fase5.sections[v.fLabels[2]].state==="NA"&&result.transport.callCount===calls.length);
+   results.push({floatF5:result.transport,viewBytes:result.bytes});
+   for(let n of [1,2]){phase=0;change=n;let isolated=await complete(consumer.startAutonomous(opts));yes(isolated.sections[x.label].data.rsi14===42.5&&isolated.fase5.reason==="NA_VINCULO_INVALIDO");if(n===1)yes(!isolated.reads.some(p=>p.startsWith("f5/")))}
+   phase=0;change=0;let s=consumer.startAutonomous(opts);await s.advance();tick=now-1;await reject(()=>s.advance());tick=now;
+   // Missing tool / release fail before I/O.
+   let n=calls.length;await reject(()=>consumer.startAutonomous({...opts,fetchJobLogs:null}).advance());yes(calls.length===n);
+   // 100 repository records force 10 pages; phase budget stops before excess.
+   const full=Array.from({length:98},(_,i)=>({...copy(x.meta.list.artifacts[0]),id:200+i,workflow_run:{...x.meta.list.artifacts[0].workflow_run,id:9}})).concat(copy(x.meta.list.artifacts));
+   const original=opts.fetch;let capCalls=0,capReads=0;
+   s=consumer.startAutonomous({...opts,fetch:async q=>{if(q.url.includes("/actions/artifacts?")){capCalls++;let p=Number(q.url.split("=").pop());return {result:{content:JSON.stringify({total_count:full.length,artifacts:full.slice((p-1)*10,p*10)})}}}return original(q)},fetchFile:async q=>{if(q.ref===commit)capReads++;return opts.fetchFile(q)}});
+   await s.advance();let e="";try{await s.advance()}catch(err){e=String(err)}yes(e.includes("HOST_CALL_BUDGET")&&capCalls===10-1&&capReads===0);
+ });
  return exportFixtures?{results,fixtures}:results;
 }

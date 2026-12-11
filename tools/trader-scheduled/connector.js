@@ -289,7 +289,8 @@ function createConnectorConsumer(createVerifier){
       let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t;
       need(v.digest(v.canon({release,seenRuns,labels,f5Labels,fixture}))===requestHash,"HOST_REQUEST_CHANGED");
       chargeCall();cursorCalls++;let c=await readCursor();need(Array.isArray(c)&&c.every(pos)&&eq(c,seenRuns),"HOST_CURSOR_CHANGED");chargeBytes(v.utf8(v.canon(c)).length);
-      if(a)need(!c.some(id=>id>=a.run_id)&&t>=a.cut&&t<a.expires_at,"NA_RELEASE_OU_REPLAY");
+      let after=await clock();need(Number.isSafeInteger(after)&&after>=lastClock&&after<deadline,"NA_HOST_DEADLINE");lastClock=after;
+      if(a)need(!c.some(id=>id>=a.run_id)&&after>=a.cut&&after<a.expires_at,"NA_RELEASE_OU_REPLAY");
     }
     function checkpoint(stage,context){
       const descriptor={version:1,stage,phase:++phase,requestHash,started_at:start,deadline,context,callCount,byteCount,phaseCalls,phaseBytes};
@@ -330,7 +331,7 @@ function createConnectorConsumer(createVerifier){
     const {list,details}=initialArtifacts;
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
-    if(autonomous){yield checkpoint("SELECTED",{...context(),resultHash:v.digest(v.canon(result)),reads:result.reads.length});await guard()}
+    if(autonomous){yield checkpoint("SELECTED",{...context(),resultJsonHash:v.digest(JSON.stringify(result)),reads:result.reads.length});await guard()}
     const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k]),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
