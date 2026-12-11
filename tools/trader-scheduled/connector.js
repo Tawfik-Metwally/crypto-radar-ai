@@ -137,25 +137,26 @@ function createArtifactMetadata(v){
     return v.canon(p);
   }
   function same(x,y){try{return projection(x)===projection(y)}catch(e){return false}}
-  function page(p,index,limit,total,seen){
-    need(p&&(!own(p,"truncated")||p.truncated===false)&&Number.isSafeInteger(p.total_count)&&p.total_count>=0&&p.total_count<=limit&&(total===null||total===p.total_count)&&Array.isArray(p.artifacts)&&p.artifacts.length===Math.min(PAGE,Math.max(0,p.total_count-(index-1)*PAGE)),"ARTIFACT_PAGINATION");
+  function page(p,index,limit,total,seen,pageSize=PAGE){
+    need(p&&(!own(p,"truncated")||p.truncated===false)&&Number.isSafeInteger(p.total_count)&&p.total_count>=0&&p.total_count<=limit&&(total===null||total===p.total_count)&&Array.isArray(p.artifacts)&&p.artifacts.length===Math.min(pageSize,Math.max(0,p.total_count-(index-1)*pageSize)),"ARTIFACT_PAGINATION");
     for(let x of p.artifacts){need(x&&pos(x.id)&&!seen.has(x.id),"ARTIFACT_DUPLICATE_ID");seen.add(x.id)}
     return p.total_count;
   }
   // get(path,budget) must charge actual raw UTF-8 bytes to budget.remaining
   // and preserve the existing 2 MiB per response limit, before parsing.
-  async function read(get,runId){
+  async function read(get,runId,scale=false){
+    const pageSize=scale?100:PAGE,maxPages=scale?9:MAX_PAGES;
     need(pos(runId),"ARTIFACT_RUN_ID");
     let budget={remaining:MAX_BYTES},runSeen=new Set();
     let list=await get("/actions/runs/"+runId+"/artifacts?per_page=10&page=1",budget);
     need(page(list,1,PAGE,null,runSeen)>0,"ARTIFACT_LIST");
     let seen=new Set(),general=new Map(),total=null,pages=0;
     do{
-      let n=++pages;need(n<=MAX_PAGES,"ARTIFACT_PAGE_LIMIT");
-      let p=await get("/actions/artifacts?per_page=10&page="+n,budget);
-      total=page(p,n,PAGE*MAX_PAGES,total,seen);
+      let n=++pages;need(n<=maxPages,"ARTIFACT_PAGE_LIMIT");
+      let p=await get("/actions/artifacts?per_page="+pageSize+"&page="+n,budget);
+      total=page(p,n,pageSize*maxPages,total,seen,pageSize);
       for(let x of p.artifacts)general.set(x.id,x);
-    }while(pages*PAGE<total);
+    }while(pages*pageSize<total);
     need(seen.size===total,"ARTIFACT_REPO_INCOMPLETE");
     let details=Object.create(null),bad=new Set();
     for(let x of list.artifacts){
@@ -265,7 +266,7 @@ function createDispatcherAuthority(v){
   const exact=(o,ks)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>own(o,k));
   function policy(release){
     need(exact(release,["codeAuthority","engine","engineTree","workflowHash","launcherHash","basePolicyHash","f5PolicyHash","f5GitPolicyHash"]),"AUTHORITY_SCHEMA");
-    let p=release.codeAuthority;need(exact(p,["version","baselineCommit","baselineTree"])&&p.version===1&&hex(p.baselineCommit)&&hex(p.baselineTree),"AUTHORITY_VERSION");
+    let p=release.codeAuthority;need(exact(p,["version","baselineCommit","baselineTree"])&&[1,2].includes(p.version)&&hex(p.baselineCommit)&&hex(p.baselineTree),"AUTHORITY_VERSION");
     return Object.freeze({...p});
   }
   function inventory(response,sha){
@@ -313,7 +314,9 @@ function createDispatcherAuthority(v){
     return changes.sort();
   }
   async function resolve({get,policy:p,dispatcher}){
-    need(hex(dispatcher),"DISPATCHER_SHA");let chain=[],seen=new Set(),sha=dispatcher,first=null,baseline=null;
+    need(hex(dispatcher),"DISPATCHER_SHA");
+    if(p.version===2)return resolveDAG({get,policy:p,dispatcher});
+    let chain=[],seen=new Set(),sha=dispatcher,first=null,baseline=null;
     // Linear authenticated Git parent chain; reject merges, loops and >8
     // descendant edges. No compare-diff list or portfolio payload is used.
     for(let hop=0;hop<=MAX_HOPS;hop++){
@@ -330,6 +333,34 @@ function createDispatcherAuthority(v){
     if(first.tree.sha!==p.baselineTree)b=inventory(await get("/git/trees/"+first.tree.sha+"?recursive=1"),first.tree.sha);
     let changes=equivalence(a,b);
     const proof={version:1,baselineCommit:p.baselineCommit,baselineTree:p.baselineTree,dispatcher,dispatcherTree:first.tree.sha,hops:chain.length-1,chainSha256:v.digest(v.canon(chain)),inventorySha256:v.digest(v.canon([...b.values()].sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0))),changedPaths:changes};
+    return {proof,workflowBlob:b.get(v.constants.WF).sha,launcherBlob:b.get("scripts/coletar-radar.py").sha};
+  }
+
+  // V2 proves ancestry in a DAG, not linear history. Page 2 excludes
+  // the changed-files list; no fallback to page 1 or to V1.
+  async function resolveDAG({get,policy:p,dispatcher}){
+    const path="/compare/"+p.baselineCommit+"..."+dispatcher;
+    const url="https://api.github.com/repos/"+v.constants.REPO+path;
+    const c=await get(path+"?per_page=1&page=2");
+    need(c&&c.url===url&&(!own(c,"truncated")||c.truncated===false)&&(!own(c,"too_large")||c.too_large===false)&&!own(c,"files")&&c.base_commit?.sha===p.baselineCommit&&c.merge_base_commit?.sha===p.baselineCommit,"COMPARE_SCOPE");
+    let n=c.ahead_by;
+    need(Number.isSafeInteger(n)&&n>=0&&c.behind_by===0&&c.total_commits===n&&((dispatcher===p.baselineCommit&&n===0&&c.status==="identical")||(dispatcher!==p.baselineCommit&&n>0&&c.status==="ahead")),"COMPARE_ANCESTRY");
+    need(Array.isArray(c.commits)&&c.commits.length===Math.min(1,Math.max(0,n-1))&&c.commits.every(x=>x&&hex(x.sha)&&x.sha!==p.baselineCommit)&&(n!==2||c.commits[0].sha===dispatcher),"COMPARE_PAGE");
+    async function commit(sha){
+      let x=await get("/git/commits/"+sha);
+      need(x&&x.sha===sha&&hex(x.tree?.sha)&&Array.isArray(x.parents)&&x.parents.every(y=>y&&hex(y.sha))&&new Set(x.parents.map(y=>y.sha)).size===x.parents.length&&!x.parents.some(y=>y.sha===sha),"COMMIT_ID");
+      return x;
+    }
+    const baseline=await commit(p.baselineCommit);
+    need(baseline.tree.sha===p.baselineTree,"BASELINE_TREE");
+    const head=dispatcher===p.baselineCommit?baseline:await commit(dispatcher);
+    if(n===1)need(head.parents.some(x=>x.sha===p.baselineCommit),"COMPARE_SINGLE_COMMIT");
+    need(n===0||head.parents.length>0,"COMPARE_HEAD_PARENT");
+    const a=inventory(await get("/git/trees/"+p.baselineTree+"?recursive=1"),p.baselineTree);
+    const b=head.tree.sha===p.baselineTree?a:inventory(await get("/git/trees/"+head.tree.sha+"?recursive=1"),head.tree.sha);
+    const changes=equivalence(a,b);
+    const facts={base:p.baselineCommit,head:dispatcher,mergeBase:c.merge_base_commit.sha,status:c.status,aheadBy:n,behindBy:0,totalCommits:c.total_commits,comparePage:2};
+    const proof={version:2,ancestry:"GITHUB_COMPARE_DAG",linearHistoryProven:false,baselineCommit:p.baselineCommit,baselineTree:p.baselineTree,dispatcher,dispatcherTree:head.tree.sha,aheadBy:n,mergeBase:c.merge_base_commit.sha,compareSha256:v.digest(v.canon(facts)),inventorySha256:v.digest(v.canon([...b.values()].sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0))),changedPaths:changes};
     return {proof,workflowBlob:b.get(v.constants.WF).sha,launcherBlob:b.get("scripts/coletar-radar.py").sha};
   }
   return {policy,inventory,equivalence,resolve};
@@ -364,6 +395,7 @@ function createConnectorConsumer(createVerifier){
     if(!autonomous){need(a,"NA_ANCORAS_OU_FERRAMENTAS");authority()}
     let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0,logCalls=0,logBytes=0,cursorCalls=0,callCount=0,byteCount=0,phaseCalls=0,phaseBytes=0,phase=0,lastClock=start;
     const requestHash=v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture}));
+    async function ioClock(){if(codePolicy?.version===2){let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t}}
     function chargeCall(){if(autonomous){need(++callCount<=60&&++phaseCalls<=14,"HOST_CALL_BUDGET")}}
     function chargeBytes(n){if(autonomous){need(Number.isSafeInteger(n)&&n>=0&&(byteCount+=n)<=16*M&&(phaseBytes+=n)<=8*M,"HOST_BYTE_BUDGET")}}
     async function guard(){
@@ -387,9 +419,9 @@ function createConnectorConsumer(createVerifier){
       phaseCalls=0;phaseBytes=0;return {state:"CONTINUE",descriptor,digest:v.digest(v.canon(descriptor)),resumable_only_in_original_session:true};
     }
     await guard();
-    async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");chargeCall();let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;chargeBytes(n);if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
-    async function blob(repo,ref,path,category){chargeCall();let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;chargeBytes(size);need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
-    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");chargeCall();let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");let n=v.utf8(raw).length;need(n<=2*M,"REPO_RESPONSE");chargeBytes(n);metadataCalls++;metadataBytes+=n;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
+    async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");await ioClock();chargeCall();let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;chargeBytes(n);if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
+    async function blob(repo,ref,path,category){await ioClock();chargeCall();let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;chargeBytes(size);need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
+    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");await ioClock();chargeCall();let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");let n=v.utf8(raw).length;need(n<=2*M,"REPO_RESPONSE");chargeBytes(n);metadataCalls++;metadataBytes+=n;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
     const ref={ref:"refs/heads/"+REF,object:{type:"commit",sha:repo.oid}};
     const gitCommit=await get(REPO,(autonomous?"/git/commits/":"/commits/")+repo.oid);const commit=autonomous?{sha:gitCommit.sha,commit:{tree:gitCommit.tree}}:gitCommit;need(commit.sha===repo.oid&&hex(commit.commit.tree.sha,40),"COMMIT_TREE");
     const tree=await get(REPO,"/git/trees/"+commit.commit.tree.sha+"?recursive=1");need(tree.sha===commit.commit.tree.sha&&tree.truncated===false&&Array.isArray(tree.tree),"TREE_RESPONSE");
@@ -420,7 +452,7 @@ function createConnectorConsumer(createVerifier){
     if(autonomous){
       yield checkpoint("PREFLIGHT",context());await guard();
       const jobs=legacyLog.jobs(await get(REPO,"/actions/runs/"+listed.id+"/jobs?filter=latest&per_page=10&page=1"),run,lastClock);
-      chargeCall();logCalls++;
+      await ioClock();chargeCall();logCalls++;
       const response=await fetchJobLogs({repo_full_name:REPO,job_id:jobs.id}),raw=response?.result?.content;
       need(typeof raw==="string"&&raw.length<=2*M,"LOG_RESPONSE");logBytes=v.utf8(raw).length;chargeBytes(logBytes);
       attested=legacyLog.parseLog(raw,jobs,run,release,lastClock,seenRuns,fixture);
@@ -430,14 +462,14 @@ function createConnectorConsumer(createVerifier){
     const anchor={identity:a,manifest:evidence.manifest,policyRaw:basePolicy,engineTree:release.engineTree,workflowHash:release.workflowHash,launcherHash:release.launcherHash,provenance:"INDEPENDENT_PIN",latestRunId:listed.id};
     if(evidence.f5){try{let f=evidence.f5;need(f.authority.policy_sha256===release.f5PolicyHash&&f.gitPolicyHash===release.f5GitPolicyHash,"F5_RELEASE");let policyRaw=policies.recover(launcherCode.raw,"F5_POLICY",release.f5PolicyHash,f.policyRaw),gitPolicyRaw=policies.recover(launcherCode.raw,"F5_GIT_POLICY",release.f5GitPolicyHash,f.gitPolicyRaw);anchor.f5={...f,policyRaw,gitPolicyRaw}}catch(e){/* base remains eligible; F5 stays NA */}}
     const getArtifacts=(path,budget)=>get(REPO,path,budget);
-    const initialArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
+    const initialArtifacts=await artifactMetadata.read(getArtifacts,a.run_id,codePolicy?.version===2);
     const artifactContext={repo:repo.rep,workflow,run};
     const initialNorm=artifactMetadata.validate(a,artifactContext,initialArtifacts,now);if(autonomous){legacyLog.bind(attested,initialNorm);yield checkpoint("ANCHORS",{...context(),artifactHash:v.digest(v.canon(initialNorm))});await guard()}
     const {list,details}=initialArtifacts;
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
     if(autonomous){yield checkpoint("SELECTED",{...context(),resultJsonHash:v.digest(JSON.stringify(result)),reads:result.reads.length});await guard()}
-    const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
+    const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id,codePolicy?.version===2);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k])&&(!dynamic||runRepo(finalRun)),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
     const finalNorm=artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);if(autonomous){need(end>=lastClock&&end<deadline,"NA_HOST_DEADLINE");legacyLog.bind(attested,finalNorm);await guard();end=lastClock;need(end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end)}
@@ -462,5 +494,15 @@ function createConnectorConsumer(createVerifier){
       async abort(){closed=true;if(!running)await gen.return();return {state:"NA",reason:"HOST_ABORTED"}}
     });
   }
-  return {consume,startAutonomous};
+  async function runAutonomous(options){
+    const session=startAutonomous(options);
+    try{
+      for(let i=0;i<6;i++){
+        let out=await session.advance();
+        if(out.state!=="CONTINUE")return out;
+      }
+      throw Error("HOST_PHASE_LIMIT");
+    }catch(e){await session.abort();throw e}
+  }
+  return {consume,startAutonomous,runAutonomous};
 }

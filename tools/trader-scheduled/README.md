@@ -461,3 +461,116 @@ Testes focais V8 novos: ["Dispatcher authority V1 complete Git trees and bounded
     "pass": true
   }
 ]
+
+## DEC276 — Escala V2 (candidata; aceite material obrigatório)
+V1 linear e exact-pin seguem opções explícitas, sem fallback automático. V2: escolher `release.codeAuthority.version=2` por autoridade independente, mantendo todos os pins anteriores. Prova compacta DAG: GET exato `/compare/<baseline>...<dispatcher>?per_page=1&page=2`; documentação oficial informa files/patches somente na primeira página paginada. Rejeita presença de files, truncamento explícito, URL divergente, base/merge base não idênticas ao baseline, behind!=0, contagens incoerentes, status inválido, página vazia se total>=2 ou não vazia se total<2. 0/1 commits: página 2 vazia esperada, se API retornar erro => NA_RELEASE, sem retry página 1. Commit Git efetivo e baseline consultados separadamente, baseline tree pinada, inventários completos e reconstrução SHA1 de todas subtrees/root, allowlist fixa intacta. Lista parcial não prova linearidade; V2 aceita merges no DAG desde que endpoints equivalentes, não audita deltas intermediários revertidos. V1 rejeita merges e >8 arestas. V2 remove limite histórico de oito arestas, mas não garante API disponível para qualquer tamanho. 3 GETs igualdade, 4 árvores iguais/commits diferentes, 5 árvores diferentes, independentemente de ahead_by. Nenhum repin.
+ 
+### B2 escala limitada por orçamento
+Em V2 somente, enumeração geral completa usa per_page=100 (máximo documentado GitHub), até 9 páginas/900 registros. Lista do run mantém cap10 e rota original. Mesmo algoritmo de completude/count/duplicatas/ID e correspondência integral, inclusive registros relevantes do mesmo run ausentes da lista; mesmos 2MiB/resposta e 4MiB/snapshot; 9 páginas derivadas de 14 calls/fase: anchors 1 cursor+1 jobs+1 log+1 cursor+1 run list+9 repo=14; final 1 cursor+1 run list+9 repo+1 latest+1 ref+1 cursor=14. V1/exact-pin mantêm 10 por página/100 registros. Acima de 900 ou bytes/calls insuficientes: fail closed, não capacidade infinita. GET individual ID oficial não demonstra ausência de outro relevante omitido na lista por run; indisponível no Chat observado. Filtro oficial name pode reduzir irrelevantes mas cresce com histórico dos três nomes e requer completude de cada nome inclusive ausências e duplicatas interlistas. Nenhum filtro run_id documentado para listagem geral; não presumir. Futuro: prova escopada ao run com garantia oficial de completude equivalente, ou retenção existente auditada (não alterar aqui). Não substituir lista geral por três GETs/IDs apenas. Fontes: https://docs.github.com/en/rest/commits/commits#compare-two-commits e https://docs.github.com/en/rest/actions/artifacts#list-artifacts-for-a-repository. Nenhuma sonda real nova.
+ 
+### Contrato host alvo (não ativado)
+`runAutonomous(options)` executa até seis fases no mesmo processo/closure; retorna somente resultado final; aborta em falha. Mantém startAutonomous/advance/abort para host persistente confiável. Sem importação checkpoint, cache reconciliação ou write cursor. V2 verifica relógio local puro antes de GET/blob/log e nos guards originais; limites14/8MiB fase,60/16MiB global,600s/TTL intactos. Compare via get REST sem callback opaco; bytes são corpos UTF8 entregues, não overhead HTTP/envelope/bootstrap/redirect. Host alvo deve autenticar release privada independente, carregar fontes por SHA/OID, credencial existente de leitura mínima; GET api.github.com rota/repo exatos, TLS, redirect logs HTTPS temporário sem Authorization/cookies no segundo host, sem registrar URL assinada; bytes originais UTF8 estrito, limite por corpo e timeout antes de retornar, contabilizar GETs físicos inclusive redirect/preparação, falhar se orçamento não suportar sessão única. Nenhum segredo/log/payload real no AI público. Capacidade ferramentas/continuidade agendada a provar em delta autorizado: fixture no adaptador alvo sem rede/efeitos, depois única run natural elegível/reconciliação/oráculo independente; cursor somente Coordenador. Sem sessão persistente ou orçamento suficiente, NA_HOST_CONTINUIDADE/NA_HOST_BUDGET. Não criar serviço/token/instalação ou agendamento. Host local exact-pin anterior não demonstra V2 ou agendamento.
+ 
+Registro de desenvolvimento: primeira montagem da fixture não compilou por declaração duplicada de rows; corrigida antes de execução. Alterada apenas expectativa de versão inválida do grupo V1 de 2 para 3 (V2 agora reconhecida); grupo V1 aceito não reexecutado.
+Testes focais novos V8:
+[
+  {
+    "dagAhead": 12000,
+    "dagCalls": 5,
+    "mergeAcceptedExplicitly": true
+  },
+  {
+    "dagIdenticalCalls": 3,
+    "dagDirectCalls": 5
+  },
+  {
+    "name": "Dispatcher V2 compact DAG ancestry and exact endpoints",
+    "pass": true
+  },
+  {
+    "scaledRows": 900,
+    "scaledPages": 9,
+    "scaledCalls": 10,
+    "scaledBytes": 329601
+  },
+  {
+    "name": "B2 scaled full pagination and unchanged gates",
+    "pass": true
+  },
+  {
+    "v2Scale": {
+      "metadataCalls": 36,
+      "metadataBytes": 674709,
+      "codeCalls": 2,
+      "viewCalls": 7,
+      "artifactRepoPages": 18,
+      "artifactMetadataBytes": 664732,
+      "codeBytes": 8846,
+      "logCalls": 1,
+      "logBytes": 2265,
+      "cursorCalls": 8,
+      "callCount": 54,
+      "byteCount": 719838,
+      "phases": 6,
+      "finalPhaseCalls": 14,
+      "finalPhaseBytes": 333210,
+      "authorityCalls": 5,
+      "authorityBytes": 4369,
+      "cursorBytes": 800
+    },
+    "stages": [
+      {
+        "stage": "DISCOVERY",
+        "calls": 9,
+        "bytes": 4017
+      },
+      {
+        "stage": "AUTHORITY",
+        "calls": 6,
+        "bytes": 4469
+      },
+      {
+        "stage": "PREFLIGHT",
+        "calls": 3,
+        "bytes": 8946
+      },
+      {
+        "stage": "ANCHORS",
+        "calls": 14,
+        "bytes": 335878
+      },
+      {
+        "stage": "SELECTED",
+        "calls": 8,
+        "bytes": 33318
+      }
+    ],
+    "viewBytes": 33218
+  },
+  {
+    "v2Small": {
+      "metadataCalls": 20,
+      "metadataBytes": 13053,
+      "codeCalls": 2,
+      "viewCalls": 7,
+      "artifactRepoPages": 2,
+      "artifactMetadataBytes": 3076,
+      "codeBytes": 8846,
+      "logCalls": 1,
+      "logBytes": 2265,
+      "cursorCalls": 8,
+      "callCount": 38,
+      "byteCount": 58182,
+      "phases": 6,
+      "finalPhaseCalls": 6,
+      "finalPhaseBytes": 2382,
+      "authorityCalls": 5,
+      "authorityBytes": 4369,
+      "cursorBytes": 800
+    }
+  },
+  {
+    "name": "Dispatcher V2 persistent host integration and limits",
+    "pass": true
+  }
+]
