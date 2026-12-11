@@ -257,9 +257,87 @@ function createLegacyLogReader(v){
   return {jobs,parseLog,bind};
 }
 
+function createDispatcherAuthority(v){
+  "use strict";
+  const allowed=Object.freeze(["carteira/checkpoint.json","carteira/integridade.json","carteira/decisoes-adicionais.json"]);
+  const MAX_HOPS=8,MAX_ENTRIES=512;
+  const need=(ok,c)=>{if(!ok)throw Error("NA_RELEASE:"+c)},hex=x=>typeof x==="string"&&/^[a-f0-9]{40}$/.test(x),own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
+  const exact=(o,ks)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>own(o,k));
+  function policy(release){
+    need(exact(release,["codeAuthority","engine","engineTree","workflowHash","launcherHash","basePolicyHash","f5PolicyHash","f5GitPolicyHash"]),"AUTHORITY_SCHEMA");
+    let p=release.codeAuthority;need(exact(p,["version","baselineCommit","baselineTree"])&&p.version===1&&hex(p.baselineCommit)&&hex(p.baselineTree),"AUTHORITY_VERSION");
+    return Object.freeze({...p});
+  }
+  function inventory(response,sha){
+    need(response&&response.sha===sha&&response.truncated===false&&Array.isArray(response.tree)&&response.tree.length<=MAX_ENTRIES,"TREE_INCOMPLETE");
+    const entries=new Map(),children=new Map([["",[]]]);
+    for(let e of response.tree){
+      need(e&&typeof e.path==="string"&&e.path.length>0&&v.utf8(e.path).length<=512&&!/[\x00-\x1f\x7f\\]/.test(e.path)&&e.path.split("/").every(p=>p&&p!=="."&&p!==".."&&p.toLowerCase()!==".git")&&hex(e.sha)&&!entries.has(e.path),"TREE_ENTRY");
+      const dir=e.type==="tree"&&e.mode==="040000";
+      need(dir?!own(e,"size"):e.type==="blob"&&["100644","100755"].includes(e.mode)&&Number.isSafeInteger(e.size)&&e.size>=0,"TREE_MODE_TYPE");
+      entries.set(e.path,{path:e.path,sha:e.sha,mode:e.mode,type:e.type,...(dir?{}:{size:e.size})});
+      if(dir)children.set(e.path,[]);
+    }
+    for(let e of entries.values()){
+      let i=e.path.lastIndexOf("/"),parent=i<0?"":e.path.slice(0,i),name=e.path.slice(i+1);
+      need(children.has(parent),"TREE_PARENT");
+      children.get(parent).push({name,e,sort:v.utf8(name+(e.type==="tree"?"/":""))});
+    }
+    const cmp=(a,b)=>{for(let i=0;i<Math.min(a.length,b.length);i++)if(a[i]!==b[i])return a[i]-b[i];return a.length-b.length};
+    // Git tree object: ASCII mode, space, UTF-8 name, NUL, 20 raw SHA bytes.
+    // Rebuild EVERY directory including root; a missing or injected entry
+    // cannot pass merely because the API says truncated:false.
+    for(let [path,rows] of children){
+      let raw=[];
+      for(let {name,e} of rows.sort((a,b)=>cmp(a.sort,b.sort))){
+        raw.push(...v.utf8((e.type==="tree"?"40000":e.mode)+" "+name+"\0"));
+        for(let i=0;i<40;i+=2)raw.push(parseInt(e.sha.slice(i,i+2),16));
+      }
+      let oid=v.hash(v.utf8("tree "+raw.length+"\0").concat(raw),true);
+      need(oid===(path?entries.get(path).sha:sha),"TREE_OID");
+    }
+    for(let p of allowed)need(entries.get(p)?.type==="blob"&&entries.get(p)?.mode==="100644","FINANCIAL_PATH_MISSING");
+    for(let p of [v.constants.WF,"scripts/coletar-radar.py","carteira/decisao-inicial.json"])need(entries.get(p)?.type==="blob"&&entries.get(p)?.mode==="100644","CODE_PATH_MISSING");
+    return entries;
+  }
+  function equivalence(a,b){
+    need(a.size===b.size,"TREE_PATH_SET");let changes=[],ancestors=new Set();
+    for(let [p,x] of a){
+      let y=b.get(p);need(y&&y.type===x.type&&y.mode===x.mode,"TREE_PATH_MODE");
+      if(x.type==="blob"){
+        if(x.sha===y.sha)need(x.size===y.size,"TREE_SIZE");
+        else{need(allowed.includes(p)&&x.mode==="100644","UNAPPROVED_BLOB");changes.push(p);let parts=p.split("/");parts.pop();while(parts.length){ancestors.add(parts.join("/"));parts.pop()}}
+      }
+    }
+    for(let [p,x] of a)if(x.type==="tree")need((x.sha!==b.get(p).sha)===ancestors.has(p),"UNAPPROVED_SUBTREE");
+    return changes.sort();
+  }
+  async function resolve({get,policy:p,dispatcher}){
+    need(hex(dispatcher),"DISPATCHER_SHA");let chain=[],seen=new Set(),sha=dispatcher,first=null,baseline=null;
+    // Linear authenticated Git parent chain; reject merges, loops and >8
+    // descendant edges. No compare-diff list or portfolio payload is used.
+    for(let hop=0;hop<=MAX_HOPS;hop++){
+      need(!seen.has(sha),"ANCESTRY_CYCLE");seen.add(sha);
+      let c=await get("/git/commits/"+sha);
+      need(c&&c.sha===sha&&hex(c.tree?.sha)&&Array.isArray(c.parents)&&c.parents.every(x=>x&&hex(x.sha)),"COMMIT_ID");
+      if(!first)first=c;
+      chain.push({commit:c.sha,tree:c.tree.sha});
+      if(sha===p.baselineCommit){need(c.tree.sha===p.baselineTree,"BASELINE_TREE");baseline=c;break}
+      need(hop<MAX_HOPS&&c.parents.length===1,"ANCESTRY_LIMIT_OR_MERGE");sha=c.parents[0].sha;
+    }
+    need(baseline,"ANCESTRY");
+    let a=inventory(await get("/git/trees/"+p.baselineTree+"?recursive=1"),p.baselineTree),b=a;
+    if(first.tree.sha!==p.baselineTree)b=inventory(await get("/git/trees/"+first.tree.sha+"?recursive=1"),first.tree.sha);
+    let changes=equivalence(a,b);
+    const proof={version:1,baselineCommit:p.baselineCommit,baselineTree:p.baselineTree,dispatcher,dispatcherTree:first.tree.sha,hops:chain.length-1,chainSha256:v.digest(v.canon(chain)),inventorySha256:v.digest(v.canon([...b.values()].sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0))),changedPaths:changes};
+    return {proof,workflowBlob:b.get(v.constants.WF).sha,launcherBlob:b.get("scripts/coletar-radar.py").sha};
+  }
+  return {policy,inventory,equivalence,resolve};
+}
+
 function createConnectorConsumer(createVerifier){
   "use strict";
-  const v=createVerifier(),policies=createPolicyRecovery(v),artifactMetadata=createArtifactMetadata(v),legacyLog=createLegacyLogReader(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
+  const v=createVerifier(),policies=createPolicyRecovery(v),artifactMetadata=createArtifactMetadata(v),legacyLog=createLegacyLogReader(v),dispatcherAuthority=createDispatcherAuthority(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
   const need=(x,c)=>{if(!x)throw Error(c)}, hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x), pos=x=>Number.isSafeInteger(x)&&x>0,eq=(a,b)=>v.canon(a)===v.canon(b);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   // Autonomous execution is a single trusted in-memory session. A public
@@ -267,11 +345,15 @@ function createConnectorConsumer(createVerifier){
   // The host must retain the closure; no serialized/imported state is accepted.
   async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false},autonomous){
     need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
+    const approvedRelease=release, dynamic=Object.hasOwn(release,"codeAuthority");
+    need(!dynamic||autonomous,"NA_RELEASE:AUTONOMOUS_ONLY");
+    const codePolicy=dynamic?dispatcherAuthority.policy(approvedRelease):null;
+    let authorityProof=null,authorityCalls=0,authorityBytes=0,cursorBytes=0;
     let a=evidence?.identity, start=await clock();
     need(Number.isSafeInteger(start)&&now<=start,"NA_CLOCK");now=start;
     let deadline=start+600;
     if(autonomous){
-      need(!evidence&&typeof fetchJobLogs==="function"&&typeof readCursor==="function"&&[release.engine,release.engineTree,release.dispatcher].every(x=>hex(x,40))&&[release.workflowHash,release.launcherHash,release.basePolicyHash,release.f5PolicyHash,release.f5GitPolicyHash].every(x=>hex(x,64)),"NA_RELEASE_OU_FERRAMENTAS");
+      need(!evidence&&typeof fetchJobLogs==="function"&&(dynamic||typeof readCursor==="function")&&[release.engine,release.engineTree].every(x=>hex(x,40))&&(dynamic||hex(release.dispatcher,40))&&[release.workflowHash,release.launcherHash,release.basePolicyHash,release.f5PolicyHash,release.f5GitPolicyHash].every(x=>hex(x,64)),"NA_RELEASE_OU_FERRAMENTAS");
     }
     function authority(){
       v.identity(a,fixture);
@@ -281,14 +363,22 @@ function createConnectorConsumer(createVerifier){
     }
     if(!autonomous){need(a,"NA_ANCORAS_OU_FERRAMENTAS");authority()}
     let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0,logCalls=0,logBytes=0,cursorCalls=0,callCount=0,byteCount=0,phaseCalls=0,phaseBytes=0,phase=0,lastClock=start;
-    const requestHash=v.digest(v.canon({release,seenRuns,labels,f5Labels,fixture}));
+    const requestHash=v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture}));
     function chargeCall(){if(autonomous){need(++callCount<=60&&++phaseCalls<=14,"HOST_CALL_BUDGET")}}
     function chargeBytes(n){if(autonomous){need(Number.isSafeInteger(n)&&n>=0&&(byteCount+=n)<=16*M&&(phaseBytes+=n)<=8*M,"HOST_BYTE_BUDGET")}}
     async function guard(){
       if(!autonomous)return;
       let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t;
-      need(v.digest(v.canon({release,seenRuns,labels,f5Labels,fixture}))===requestHash,"HOST_REQUEST_CHANGED");
-      chargeCall();cursorCalls++;let c=await readCursor();need(Array.isArray(c)&&c.every(pos)&&eq(c,seenRuns),"HOST_CURSOR_CHANGED");chargeBytes(v.utf8(v.canon(c)).length);
+      need(v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture}))===requestHash,"HOST_REQUEST_CHANGED");
+      chargeCall();cursorCalls++;let c;
+      if(dynamic){
+        let response=await fetchFile({repository_full_name:"Tawfik-Metwally/crypto-radar-knowledge",ref:"main",path:"research/DEC276_CURSOR_DIAGNOSTICO.json",encoding:"utf-8"}),b=response?.result;
+        need(b&&typeof b.content==="string"&&b.content.length<=128*1024&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40),"HOST_CURSOR_SOURCE");
+        let n=v.utf8(b.content).length;chargeBytes(n);cursorBytes+=n;
+        need(n<=128*1024&&v.oid(b.content)===b.sha,"HOST_CURSOR_SOURCE");
+        let o=JSON.parse(b.content);need(o.version===1&&o.namespace==="DEC276-CONSUMO-REAL-DIAG"&&o.authorization_operational===false,"HOST_CURSOR_SOURCE");c=o.seenRuns;
+      }else{c=await readCursor();let n=v.utf8(v.canon(c)).length;chargeBytes(n);cursorBytes+=n}
+      need(Array.isArray(c)&&c.every(pos)&&eq(c,seenRuns),"HOST_CURSOR_CHANGED");
       let after=await clock();need(Number.isSafeInteger(after)&&after>=lastClock&&after<deadline,"NA_HOST_DEADLINE");lastClock=after;
       if(a)need(!c.some(id=>id>=a.run_id)&&after>=a.cut&&after<a.expires_at,"NA_RELEASE_OU_REPLAY");
     }
@@ -304,14 +394,29 @@ function createConnectorConsumer(createVerifier){
     const gitCommit=await get(REPO,(autonomous?"/git/commits/":"/commits/")+repo.oid);const commit=autonomous?{sha:gitCommit.sha,commit:{tree:gitCommit.tree}}:gitCommit;need(commit.sha===repo.oid&&hex(commit.commit.tree.sha,40),"COMMIT_TREE");
     const tree=await get(REPO,"/git/trees/"+commit.commit.tree.sha+"?recursive=1");need(tree.sha===commit.commit.tree.sha&&tree.truncated===false&&Array.isArray(tree.tree),"TREE_RESPONSE");
     const workflow=await get(REPO,"/actions/workflows/kraken-privado.yml");need(workflow.path===WF&&pos(workflow.id),"WORKFLOW_ID");
-    async function latest(){let p=await get(REPO,"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1");need(Number.isSafeInteger(p.total_count)&&p.total_count>0&&Array.isArray(p.workflow_runs)&&p.workflow_runs.length===Math.min(10,p.total_count),"RUN_LIST_INCOMPLETE");let rows=p.workflow_runs;for(let i=0;i<rows.length;i++){let r=rows[i];need(pos(r.id)&&r.head_branch==="main"&&r.event==="workflow_dispatch"&&typeof r.created_at==="string"&&Number.isFinite(Date.parse(r.created_at))&&(i===0||Date.parse(rows[i-1].created_at)>=Date.parse(r.created_at)),"RUN_LIST_ORDER")}let found=rows.filter(r=>r.workflow_id===workflow.id);need(found.length>0&&(a?found[0].id===a.run_id:!seenRuns.some(id=>id>=found[0].id))&&found[0].head_sha===release.dispatcher&&found[0].run_attempt===1&&found[0].status==="completed"&&found[0].conclusion==="success"&&(found.length===1||found[0].created_at!==found[1].created_at),"NA_RUN_NOT_CURRENT");return found[0]}
+    async function latest(){let p=await get(REPO,"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1");need(Number.isSafeInteger(p.total_count)&&p.total_count>0&&Array.isArray(p.workflow_runs)&&p.workflow_runs.length===Math.min(10,p.total_count),"RUN_LIST_INCOMPLETE");let rows=p.workflow_runs;for(let i=0;i<rows.length;i++){let r=rows[i];need(pos(r.id)&&r.head_branch==="main"&&r.event==="workflow_dispatch"&&typeof r.created_at==="string"&&Number.isFinite(Date.parse(r.created_at))&&(i===0||Date.parse(rows[i-1].created_at)>=Date.parse(r.created_at)),"RUN_LIST_ORDER")}let found=rows.filter(r=>r.workflow_id===workflow.id);need(found.length>0&&(a?found[0].id===a.run_id:!seenRuns.some(id=>id>=found[0].id))&&(dynamic&&!authorityProof?hex(found[0].head_sha,40):found[0].head_sha===release.dispatcher)&&found[0].run_attempt===1&&found[0].status==="completed"&&found[0].conclusion==="success"&&(found.length===1||found[0].created_at!==found[1].created_at),"NA_RUN_NOT_CURRENT");return found[0]}
     const listed=await latest(),run=await get(REPO,"/actions/runs/"+listed.id);const runFields=["id","workflow_id","path","head_branch","event","head_sha","run_attempt","status","conclusion","created_at","run_started_at","updated_at"];need(runFields.every(k=>run[k]===listed[k]),"RUN_CHANGED");
     const motor=await get(AI,(autonomous?"/git/commits/":"/commits/")+release.engine);need(motor.sha===release.engine&&(autonomous?motor.tree?.sha:motor.commit.tree.sha)===release.engineTree,"ENGINE_TREE");
+    function runRepo(r){return [r.repository,r.head_repository].every(x=>x&&x.full_name===REPO&&x.private===true&&x.id===repo.rep.id)}
+    if(dynamic){
+      need(runRepo(run)&&runRepo(listed)&&[WF,WF+"@main"].includes(run.path)&&run.workflow_id===workflow.id,"NA_RELEASE:RUN_REPOSITORY");
+      const time=s=>typeof s==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().replace(".000Z","Z")===s?Date.parse(s)/1000:NaN;
+      need(time(run.created_at)<=time(run.run_started_at)&&time(run.run_started_at)<=time(run.updated_at)&&time(run.updated_at)<=lastClock,"NA_RELEASE:RUN_TIME");
+      yield checkpoint("DISCOVERY",{run_id:listed.id,dispatcher:run.head_sha,baselineCommit:codePolicy.baselineCommit,baselineTree:codePolicy.baselineTree,view:repo.oid,tree:tree.sha});await guard();
+      let beforeCalls=metadataCalls,beforeBytes=metadataBytes;
+      try{authorityProof=await dispatcherAuthority.resolve({get:path=>get(REPO,path),policy:codePolicy,dispatcher:run.head_sha})}
+      catch(e){if(String(e).includes("HOST_")||String(e).includes("NA_RELEASE:"))throw e;throw Error("NA_RELEASE:AUTHORITY_UNAVAILABLE")}
+      authorityCalls=metadataCalls-beforeCalls;authorityBytes=metadataBytes-beforeBytes;
+      // Only authenticated run.head_sha may become effective dispatcher.
+      // The approved input remains unchanged, and no caller can import proof.
+      release=Object.freeze({...approvedRelease,dispatcher:authorityProof.proof.dispatcher});
+      yield checkpoint("AUTHORITY",{run_id:listed.id,view:repo.oid,tree:tree.sha,authority:authorityProof.proof});await guard();
+    }
     // Pins are supplied by reviewed release authority, not scraped from the view.
-    const workflowCode=await blob(REPO,release.dispatcher,WF,"code"),launcherCode=await blob(REPO,release.dispatcher,"scripts/coletar-radar.py","code");need(v.digest(workflowCode.raw)===release.workflowHash&&v.digest(launcherCode.raw)===release.launcherHash,"DISPATCHER_HASH");
+    const workflowCode=await blob(REPO,release.dispatcher,WF,"code"),launcherCode=await blob(REPO,release.dispatcher,"scripts/coletar-radar.py","code");need(v.digest(workflowCode.raw)===release.workflowHash&&v.digest(launcherCode.raw)===release.launcherHash&&(!dynamic||workflowCode.oid===authorityProof.workflowBlob&&launcherCode.oid===authorityProof.launcherBlob),"DISPATCHER_HASH");
     policies.pin(policies.linesOf(launcherCode.raw),"ENGINE",release.engine,40);
     let attested=null;
-    const context=()=>({run_id:listed.id,dispatcher:release.dispatcher,engine:release.engine,view:repo.oid,tree:tree.sha,runHash:v.digest(v.canon(runFields.map(k=>run[k]))),treeHash:v.digest(v.canon(tree)),...(attested?{job_id:attested.jobId,lineHash:attested.lineHash,logHash:attested.logHash}: {})});
+    const context=()=>({run_id:listed.id,dispatcher:release.dispatcher,engine:release.engine,view:repo.oid,tree:tree.sha,runHash:v.digest(v.canon(runFields.map(k=>run[k]))),treeHash:v.digest(v.canon(tree)),...(dynamic?{authority:authorityProof.proof}:{}),...(attested?{job_id:attested.jobId,lineHash:attested.lineHash,logHash:attested.logHash}: {})});
     if(autonomous){
       yield checkpoint("PREFLIGHT",context());await guard();
       const jobs=legacyLog.jobs(await get(REPO,"/actions/runs/"+listed.id+"/jobs?filter=latest&per_page=10&page=1"),run,lastClock);
@@ -333,7 +438,7 @@ function createConnectorConsumer(createVerifier){
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
     if(autonomous){yield checkpoint("SELECTED",{...context(),resultJsonHash:v.digest(JSON.stringify(result)),reads:result.reads.length});await guard()}
     const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
-    const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k]),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
+    const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k])&&(!dynamic||runRepo(finalRun)),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
     const finalNorm=artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);if(autonomous){need(end>=lastClock&&end<deadline,"NA_HOST_DEADLINE");legacyLog.bind(attested,finalNorm);await guard();end=lastClock;need(end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end)}
     const {f5_valid_until,...output}=result;
@@ -342,7 +447,7 @@ function createConnectorConsumer(createVerifier){
       catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}
     }
     if(output.fase5.state==="DISPONIVEL"&&(!Number.isSafeInteger(f5_valid_until)||end>=f5_valid_until))output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};
-    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
+    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes,...(dynamic?{authorityCalls,authorityBytes,cursorBytes}: {})}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(dynamic?{dispatcher_authority:authorityProof.proof}:{}),...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
   }
   async function consume(options){const gen=execute(options,false),out=await gen.next();need(out.done,"HOST_UNEXPECTED_PHASE");return out.value}
   function startAutonomous(options){

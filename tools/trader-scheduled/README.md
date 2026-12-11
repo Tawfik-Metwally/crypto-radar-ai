@@ -401,3 +401,63 @@ Complemento focal do leitor B1: a primeira fixture com saída float expôs `NUMB
     }
   ]
 }
+
+## DEC276 — autoridade de dispatcher V1 (candidata; exige aceite antes de uso real)
+Modo autônomo novo: em vez de `release.dispatcher`, fornecer `release.codeAuthority={version:1,baselineCommit,baselineTree}` junto aos sete pins independentes engine, engineTree, workflowHash, launcherHash, basePolicyHash, f5PolicyHash, f5GitPolicyHash. Fonte de confiança: Coordenador/host autenticado, não log, View, main atual, caller não confiável ou lista arbitrária. Schema fechado, sem dispatcher simultâneo ou allowlist extensível. A API exact-pin anterior continua disponível no modo assistido e autônomo.
+ 
+Último run oficial, detail/list, repo privado, workflow, tempo/attempt e cursor são verificados. Resolve o SHA efetivo exclusivamente de run.head_sha; cadeia autenticada Git /git/commits com até 8 arestas, um pai por descendente, sem merges/ciclos, baseline tree independente exata. Inventários recursivos completos (<=512 entradas, caminhos UTF8 <=512B), reconstituição SHA1 de cada subtree e root Git, igualdade paths/modos/tipos/blobs e tamanhos de blobs idênticos, única exceção os três blobs regulares 100644 existentes carteira/checkpoint.json, carteira/integridade.json, carteira/decisoes-adicionais.json. Subtrees só diferem se ancestrais de blob autorizado alterado. Rejeita symlink, submodule, execução inesperada, adição/remoção/rename, código/config/pins/políticas/decisão inicial alterados. Nenhuma leitura de conteúdo financeiro, nenhum diff REST. A prova compara endpoints e ancestralidade linear: não audita deltas intermediários restaurados nem autoriza conteúdo financeiro, V3/CR-PROOF-V1 ou release novo. Confia na API autenticada para commit/pais, SHA1 Git para inventário e SHA256 independente para workflow/launcher. Código efetivo lido pelo SHA real e blob vinculado à árvore, hashes/políticas mantidos; release efetivo congelado em closure, identidade real no atestado/recibo/verificador. Divergência NA_RELEASE, sem autopin.
+ 
+Fases novas DISCOVERY/AUTHORITY antes de PREFLIGHT, total seis fases, sem ampliar 14 calls/8MiB fase, 60/16MiB global, prazo600s/TTL. Até 11 GETs no resolver (9 commits+2 árvores), mais uma leitura cursor na fase; todos via get com orçamento existente, métricas authorityCalls/authorityBytes. Cursor no modo dinâmico: fetchFile diretamente no Knowledge main research/DEC276_CURSOR_DIAGNOSTICO.json, blob UTF8 SHA1 e schema/namespace/seenRuns, limite128KiB, contabiliza bytes reais (não projeção); sem callback IO escondido. Reconciliação final mantém consultas novas, sem leitura de main financeira. Closure original obrigatória; sem import de checkpoint. Host Chat/agendado não comprovado. Candidato sintético, sem execução real paralela ao Agente.
+ 
+Testes focais V8 novos: ["Dispatcher authority V1 complete Git trees and bounded ancestry","Dispatcher authority V1 autonomous integration and final gates"].
+ 
+[
+  {
+    "authorityEqualCalls": 2,
+    "authorityDescendantCalls": 4,
+    "changed": [
+      "carteira/checkpoint.json",
+      "carteira/decisoes-adicionais.json",
+      "carteira/integridade.json"
+    ],
+    "entries": 15
+  },
+  {
+    "name": "Dispatcher authority V1 complete Git trees and bounded ancestry",
+    "pass": true
+  },
+  {
+    "dynamicTransport": {
+      "metadataCalls": 19,
+      "metadataBytes": 12620,
+      "codeCalls": 2,
+      "viewCalls": 7,
+      "artifactRepoPages": 2,
+      "artifactMetadataBytes": 3076,
+      "codeBytes": 8846,
+      "logCalls": 1,
+      "logBytes": 2265,
+      "cursorCalls": 8,
+      "callCount": 37,
+      "byteCount": 57749,
+      "phases": 6,
+      "finalPhaseCalls": 6,
+      "finalPhaseBytes": 2382,
+      "authorityCalls": 4,
+      "authorityBytes": 3936,
+      "cursorBytes": 800
+    },
+    "stages": [
+      "DISCOVERY",
+      "AUTHORITY",
+      "PREFLIGHT",
+      "ANCHORS",
+      "SELECTED"
+    ],
+    "viewBytes": 33218
+  },
+  {
+    "name": "Dispatcher authority V1 autonomous integration and final gates",
+    "pass": true
+  }
+]
