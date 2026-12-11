@@ -1,0 +1,871 @@
+async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null){
+ const v=createVerifier(),{REPO,WF,REF}=v.constants,cut=1893456000,now=cut+120,commit="a".repeat(40),tree="b".repeat(40),dispatcher="c".repeat(40),engine="d".repeat(40),h="e".repeat(64);
+
+ // Python 3.13.5 stdlib zlib vectors, invented mk() policy only.
+ const compressedVectors={"stored":"eAEBfQGC/nsiZ3JhbnRzIjpbeyJldmlkZW5jZSI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJmcm9tX3MiOjE4OTM0NTU5MDAsInBhdGgiOlsibWVyY2Fkb3MiLCJCSVRTVEFNUDpCVENVU0QiLCJwZXJpb2RvcyIsIjRoIiwicnNpMTQiXSwicmlnaHRzIjp7ImFpX2FuYWx5c2lzIjp0cnVlLCJkZXJpdmVkX2V4cG9ydCI6dHJ1ZSwiZ2l0X3N0b3JhZ2UiOnRydWUsInJldXNlIjpmYWxzZX0sInNvdXJjZSI6InJhZGFyLmpzb24iLCJ1bnRpbF9zIjoxODkzNDU5NjAwfV0sInB1cnBvc2UiOiJUUkFERVJfUEVTU09BTF9OQU9fQ09NRVJDSUFMIiwic2NvcGUiOiJTSU5URVRJQ09fVEVTVEUiLCJ2ZXJzaW9uIjoxfWrLfto=","fixed":"eAGrVkovSswrKVayiq5WSi3LTEnNS05VslJKpRAo6SilFeXnxgMNNrSwNDYxNbU0MNBRKkgsyQBapZSbWpScmJJfDFTm5BkSHOLoG2DlFOIcGuwCFClILcrMh0iaZACJouJMQxOlWCAjMz0D5NRqpcTM+MS8xJzK4kwgt6SoNFVHKQWoqyw1JT61oiC/qAQmmp5ZEl9ckl+UmJ4KEypKLS0GctISc4pTa3WUivNLi8BeLkpMSSzSyyrOzwPaWZpXkpmDcL2lmYFBLdAFBaVFBfkg3UohQY4urkHxAa7Bwf6OPvF+jv7xzv6+rkHOno4+QP3FyfkFIGXBnn4hriGezv7xIa7BIa5AmbJUoH+AdlgZ1gIAast+2g==","dynamic":"eNqlT8FqhEAM/ZecpSh1S/Xmuh6E3XXR6amUYdCszuI6khmlRfz3xpalH9AcQvKSl/eyQEtqcBbi9wVw1g0ONUIM+M8AD65k7pIPB6/Rc7jbRb7vwahcx1JwR6pVYyyv7XNRieR0ifcifasOjIxI2vwOw44TWR2E8MGFbrvN6gJKSzWo/stqbh1N6EHDrBkbiZ+jIfdAW+2kdYZUiw+IcLLcXFVvcfXAmol+XibVKHq6WTOw5jQ43f+5j158f2UH40Sj2dggyuSQlfKSVVWRHOU5KWRanLIyzZMj821txm2tys8iE3laSJFVIuPJjPwPa8TB+g1qy37a"};
+ const declaration=(name,raw,compressed=false)=>name+(compressed?" = inflate(b64decode(":" = (")+"\n"+(raw.match(/.{1,96}/g)||[]).map(chunk=>"    b'"+chunk+"'").join("\n")+"\n"+(compressed?"))":")")+"\n";
+ const baseBlock=()=>declaration("TRADER_POLICY",compressedVectors.dynamic,true);
+ const mk=()=>{const a={repo:REPO,workflow:WF,branch:"main",run_id:101,attempt:1,engine,dispatcher,cut,expires_at:cut+86400,mode:"FULL",requested:"AUTO",scope:"SINTETICO_TESTE",manifest_sha256:h,policy_sha256:"",portfolio_head:"f".repeat(40),sqlite_sha256:null};let path=["mercados","BITSTAMP:BTCUSD","periodos","4h","rsi14"],label="market/BITSTAMP:BTCUSD/4h",policy={version:1,scope:a.scope,purpose:"TRADER_PESSOAL_NAO_COMERCIAL",grants:[{source:"radar.json",path,from_s:cut-100,until_s:cut+3600,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false},evidence:h}]};let pr=v.canon(policy);a.policy_sha256=v.digest(pr);let repo={full_name:REPO,private:true,id:10},time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),run={id:101,workflow_id:5,path:WF,head_branch:"main",event:"workflow_dispatch",status:"completed",conclusion:"success",run_attempt:1,head_sha:dispatcher,repository:repo,head_repository:repo,created_at:time(cut-10),run_started_at:time(cut-5),updated_at:time(cut+100)},art={id:102,name:"radar-privado",size_in_bytes:123,expired:false,digest:"sha256:"+h,created_at:time(cut+60),expires_at:time(cut+86400),workflow_run:{id:101,repository_id:10,head_repository_id:10,head_branch:"main",head_sha:dispatcher}},meta={repo,ref:{ref:"refs/heads/"+REF,object:{sha:commit,type:"commit"}},commit:{sha:commit,commit:{tree:{sha:tree}}},tree:{sha:tree,truncated:false,tree:[]},workflow:{id:5,path:WF},run,list:{total_count:1,artifacts:[art]},details:{102:art}},anchor={identity:a,manifest:{sha256:h,bytes:100},policyRaw:pr,engineTree:tree,workflowHash:h,launcherHash:h,provenance:"INDEPENDENT_PIN",latestRunId:101};let value={rsi14:42},cat=v.catalog("FULL"),sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}])),files={},over={version:1,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,coverage:{section:"report/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"},context:{estado:"INDISPONIVEL"},families:{},limitations:["SEM_AUTORIZACAO_OPERACIONAL"],detailed_index:"index.json",page_pattern:"parts/NNNNN.json"},part="parts/00000.json";files["overview.json"]=v.canon(over);files[part]=v.canon({items:[{section:label,path:["rsi14"],value:42}]});files["parts/00001.json"]=v.canon({items:[]});sections[label]={source:"radar.json",path:cat[label].slice(1),state:"DISPONIVEL",reason:null,origin_cut:cut,valid_until:cut+3600,reused:false,projection:"PARCIAL",value:v.measure(v.canon(value)),parts:[{file:part,item:0,path:["rsi14"]}]};let index={version:1,scope:a.scope,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:cut+3600,legacy_manifest:{sha256:h,bytes:100},coverage:over.coverage,modules:{},limitations:over.limitations,overview:v.measure(files["overview.json"]),files:Object.fromEntries([part,"parts/00001.json"].map(p=>[p,v.measure(files[p])])),sections,context:{estado:"INDISPONIVEL"}};let receipt={version:1,status:"PROVISORIO",identity:a,index:null,overview:index.overview,artifacts:v.artifacts(a,meta,now),valid_until:cut+3600};function seal(){files["index.json"]=v.canon(index);receipt.index=v.measure(files["index.json"]);files["recibo_transporte.json"]=v.canon(receipt);meta.tree.tree=[...(Object.keys(files).some(p=>p.startsWith("parts/"))?[{path:"parts",type:"tree",mode:"040000",sha:tree}]:[]),...Object.entries(files).map(([path,raw])=>({path,type:"blob",mode:"100644",sha:v.oid(raw),size:v.measure(raw).bytes}))];if(Object.keys(files).some(x=>x.startsWith("f5/")))meta.tree.tree.push({path:"f5",type:"tree",mode:"040000",sha:tree},{path:"f5/series",type:"tree",mode:"040000",sha:tree})}
+ function readBlob(c,p){return {commit:c,path:p,oid:v.oid(files[p]),raw:files[p]}}seal();return {anchor,meta,now,seenRuns:[],labels:[label,"report/cobertura"],readBlob,fixture:true,files,index,receipt,seal,part,label}}
+ let results=[],fixtures=[];function capture(name,x,o){if(exportFixtures)fixtures.push(JSON.parse(JSON.stringify({name,anchor:x.anchor,meta:x.meta,now:x.now,labels:x.labels,f5Labels:x.f5Labels||[],files:x.files,expected:o.sections,expectedF5:o.fase5,reads:o.reads})));}async function test(name,fn){if(only&&!only.includes(name))return;try{await fn();results.push({name,pass:true})}catch(e){results.push({name,pass:false,error:String(e)})}}const yes=x=>{if(!x)throw Error("assert")},reject=async fn=>{let failed=false;try{await fn()}catch(e){failed=true}yes(failed)};
+ await test("hash vectors",async()=>{yes(v.selfCheck());yes(v.digest("")==="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");yes(v.oid("hello\n")==="ce013625030ba8dba906f756967f9e9ca394464a")});
+ await test("canonical types and Unicode",async()=>{let s='{"a":1.0,"b":1e-05,"c":"á😀","z":-0.0}';yes(v.canon(v.parse(s,128))===s);await reject(()=>v.parse('{"a":1,"a":2}',128));await reject(()=>v.parse('{"a":1e-5}',128));await reject(()=>v.parse('{"a":9007199254740993}',128));await reject(()=>v.parse('{"z":1,"a":2}',128))});
+ await test("FULL/AUTO selective",async()=>{let x=mk(),o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42&&o.sections["report/cobertura"].state==="NA"&&o.authorization_operational===false&&o.reads.length===4&&!o.reads.includes("parts/00001.json"));results.push({measure:o.bytes,reads:o.reads});capture("V1_AUTO_FULL",x,o)});
+ await test("tamper/truncated",async()=>{let x=mk();x.files[x.part]=x.files[x.part].slice(0,-1);await reject(()=>v.verify(x))});
+ await test("invalid run",async()=>{let x=mk();x.meta.run.run_attempt=2;await reject(()=>v.verify(x))});
+ await test("expiry/replay",async()=>{let x=mk();x.now=cut+86400;await reject(()=>v.verify(x));x=mk();x.seenRuns=[101];await reject(()=>v.verify(x))});
+ await test("extra/path/truncated tree",async()=>{let x=mk();x.meta.tree.tree.push({path:"../bad",type:"blob",mode:"100644",sha:tree,size:1});await reject(()=>v.verify(x));x=mk();x.meta.tree.truncated=true;await reject(()=>v.verify(x))});
+ await test("identity/grant",async()=>{let x=mk();x.anchor.identity.dispatcher="0".repeat(40);await reject(()=>v.verify(x));x=mk();let p=JSON.parse(x.anchor.policyRaw);p.grants[0].path.push("unexpected");x.anchor.policyRaw=v.canon(p);x.anchor.identity.policy_sha256=v.digest(x.anchor.policyRaw);x.seal();await reject(()=>v.verify(x))});
+ await test("malformed V2 isolated",async()=>{let x=mk();x.receipt.version=2;x.receipt.fase5={};x.seal();let o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42&&o.fase5.reason==="NA_VINCULO_INVALIDO")});
+ await test("reconstruct",async()=>{yes(v.canon(v.restored([[["b",1],2],[["b",0],1],[["a"],3]]))==='{"a":3,"b":[1,2]}');await reject(()=>v.restored([[[1],1]]));await reject(()=>v.restored([[[],1],[[],2]]))});
+ 
+ await test("V2 F5 positive and extension-only failure",async()=>{
+  let x=mk(),a=x.anchor.identity,art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};
+  x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+  let id=v.series[0],label=v.fLabels[0],path=v.seriesPath(0),decision=cut+20,side=decision+86400,until=cut+3600;
+  let fGrant={identity:id,from_s:cut-20000,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}};
+  let gGrant={identity:id,from_s:cut-20000,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}};
+  let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:[fGrant]});
+  let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:[gGrant]});
+  let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)};
+  let legacy={"manifesto_incremental.json":{sha256:h,bytes:100},"radar.json":{sha256:h,bytes:200}};
+  let gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash};
+  x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+  let last=v.boundary(cut,id.period),units={di_mais:"percentual",di_menos:"percentual",dx:"pontos",adx:"pontos",adx_delta3:"pontos",bb_media:"preco",bb_sigma:"preco",bb_superior:"preco",bb_inferior:"preco",bb_largura_pct:"percentual",bb_percent_b:"razao",bb_percentil_largura:"percentil",atr:"preco",natr:"percentual"};
+  let value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:last-14400,last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{metodologia:"v1",campos:Object.fromEntries(Object.entries(units).map(([k,u])=>[k,{estado:"CALCULADO",unidade:u,valor:1,known_at_s:decision}]))},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};
+  x.files[path]=v.canon(value);let rows=Object.fromEntries(v.fLabels.map(k=>[k,{state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+  rows[label]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until};
+  let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"NA",reason:"NA_DIREITO_PENDENTE"},...dig};
+  x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};x.f5Labels=[label,"quality"];x.seal();
+  let o=await v.verify(x);yes(o.fase5.state==="DISPONIVEL"&&o.fase5.sections[label].data.l1.campos.adx.valor===1&&o.fase5.sections.quality.state==="NA"&&o.reads.length===6);
+  results.push({f5_measure:o.bytes,reads:o.reads});capture("V2_PARTIAL_FULL",x,o);
+  x.meta.details[103]={...art,digest:"sha256:"+"0".repeat(64)};o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42&&o.fase5.reason==="NA_VINCULO_INVALIDO");
+  x.meta.details[103]=art;x.files[path]=x.files[path].slice(0,-1);o=await v.verify(x);yes(o.fase5.reason==="NA_VINCULO_INVALIDO"&&o.sections[x.label].data.rsi14===42);
+ });
+
+ await test("native connector adapter with authenticated response shapes (synthetic)",async()=>{
+  let x=mk(),a=x.anchor.identity,release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256};
+  const workflowCode="synthetic workflow only\n";let launcherCode='ENGINE = "'+engine+'"\nTRADER_POLICY_SHA256 = "'+a.policy_sha256+'"\n'+baseBlock();
+  release.workflowHash=v.digest(workflowCode);release.launcherHash=v.digest(launcherCode);
+  const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai";
+  const routes={[root]:x.meta.repo,[root+"/branches?per_page=100"]:[{name:REF,commit:{sha:commit}}],[root+"/commits/"+commit]:x.meta.commit,[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}},[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[root+"/actions/artifacts?per_page=10&page=1"]:{total_count:1,artifacts:[x.meta.details[102]]}};
+  let calls=[],fetch=async({url})=>{calls.push(url);if(!Object.hasOwn(routes,url))throw Error("unexpected route");return {result:{content:JSON.stringify(routes[url])}}};
+  let fetchFile=async({repository_full_name,path,ref,encoding})=>{yes(repository_full_name===REPO&&encoding==="utf-8");calls.push(path);let raw;if(ref===dispatcher&&path===WF)raw=workflowCode;else if(ref===dispatcher&&path==="scripts/coletar-radar.py")raw=launcherCode;else if(ref===commit&&Object.hasOwn(x.files,path))raw=x.files[path];else throw Error("unexpected blob");return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
+  const {policyRaw:external,...evidence}=x.anchor;const args={fetch,fetchFile,release,evidence,now,clock:()=>now,seenRuns:[],labels:x.labels,fixture:true};
+  let o=await createConnectorConsumer(createVerifier).consume(args);yes(o.sections[x.label].data.rsi14===42&&o.transport.viewCalls===4&&o.transport.codeCalls===2&&!calls.includes("parts/00001.json")&&o.authorization_operational===false);
+  results.push({native:o.transport,viewBytes:o.bytes});
+  let compatible=await createConnectorConsumer(createVerifier).consume({...args,evidence:{...evidence,policyRaw:external}});yes(v.canon(compatible.sections)===v.canon(o.sections));
+  await reject(()=>createConnectorConsumer(createVerifier).consume({...args,evidence:{...evidence,policyRaw:external+" "}}));
+  let original=launcherCode;launcherCode=original+baseBlock();release.launcherHash=v.digest(launcherCode);await reject(()=>createConnectorConsumer(createVerifier).consume(args));
+  launcherCode=original.replace("inflate(b64decode(","eval(b64decode(");release.launcherHash=v.digest(launcherCode);await reject(()=>createConnectorConsumer(createVerifier).consume(args));
+  launcherCode=original+"# tamper\n";release.launcherHash=v.digest(original);await reject(()=>createConnectorConsumer(createVerifier).consume(args));launcherCode=original;
+  let prior=calls.length;await reject(()=>createConnectorConsumer(createVerifier).consume({...args,evidence:null}));yes(calls.length===prior);
+  routes[root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]={total_count:1,workflow_runs:[{...x.meta.run,id:104}]};await reject(()=>createConnectorConsumer(createVerifier).consume(args));
+ });
+ 
+ await test("Python binary64 canonical corpus",async()=>{
+  let x=0x12345678,values=[0,-0,1,-1,1e-4,1e-5,1e15,1e16,1.2345678901234567,5e-324,1.7976931348623157e308],dv=new DataView(new ArrayBuffer(8));
+  for(let i=0;i<512;i++){x=(Math.imul(1664525,x)+1013904223)>>>0;dv.setUint32(0,x);x=(Math.imul(1664525,x)+1013904223)>>>0;dv.setUint32(4,x);let n=dv.getFloat64(0);if(Number.isFinite(n))values.push(n)}
+  let raw='{"v":['+values.map(v.floatRepr).join(",")+']}';yes(values.length===523&&v.measure(raw).bytes===12081&&v.digest(raw)==="5689938fdc878a3ea50b1c9cf3148a9f73a9ab3dd9a2dc31f36a671d5451e3f5"&&v.canon(v.parse(raw,20000))===raw);
+ });
+ await test("FULL and PULSE F5 Q1, selective and extra-path isolation",async()=>{
+  for(let mode of ["FULL","PULSE"]){
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+   let o=await v.verify(x);yes(o.fase5.state==="DISPONIVEL"&&o.fase5.sections.quality.data.tecnico.esperados===ids.length&&o.fase5.sections[l].state==="DISPONIVEL"&&o.fase5.sections[v.fLabels[2]].state==="NA"&&o.reads.filter(p=>p.startsWith("f5/series/")).length===1);capture("V2_Q1_"+mode,x,o);results.push({mode,q1:ids.length,reads:o.reads,bytes:o.bytes});
+   x.meta.tree.tree.push({...x.meta.tree.tree.find(z=>z.path===v.seriesPath(ids[0].i))});o=await v.verify(x);yes(o.fase5.reason==="NA_VINCULO_INVALIDO"&&o.state==="DIAGNOSTICO");
+   x.meta.tree.tree.pop();
+   if(mode==="FULL")await test("Global F5 expiry during final reconciliation",async()=>{
+    const shortened=cut+180, omitted=ids[1], omittedLabel=v.fLabels[omitted.i];
+    let grants=v.parse(gPolicy,65536);
+    grants.grants.find(row=>row.identity.market===omitted.id.market&&row.identity.period===omitted.id.period).until_s=shortened;
+    const gitRaw=v.canon(grants), gitDigest=v.digest(gitRaw);
+    d.sections[omittedLabel].valid_until=shortened;
+    d.quality.valid_until=shortened;
+    d.valid_until=shortened;d.git_policy_sha256=gitDigest;
+    const wf="synthetic workflow\n";
+    const launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,
+      F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitDigest}).map(([k,val])=>k+' = "'+val+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gitRaw);
+    auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);
+    x.anchor.f5={...x.anchor.f5,gitPolicyRaw:gitRaw,gitPolicyHash:gitDigest};
+    x.files["f5/index.json"]=v.canon(d);
+    Object.assign(x.receipt.fase5,{index:v.measure(x.files["f5/index.json"]),valid_until:shortened,git_policy_sha256:gitDigest});
+    x.seal();
+    const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,
+      launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitDigest};
+    const root="https://api.github.com/repos/"+REPO, ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai";
+    const routes={[root]:x.meta.repo,[root+"/branches?per_page=100"]:[{name:REF,commit:{sha:commit}}],
+      [root+"/commits/"+commit]:x.meta.commit,[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,
+      [root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,
+      [root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]:{total_count:1,workflow_runs:[x.meta.run]},
+      [root+"/actions/runs/101"]:x.meta.run,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}},
+      [root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,
+      [root+"/actions/artifacts?per_page=10&page=1"]:{total_count:2,artifacts:[x.meta.details[102],art]}};
+    const fetch=async({url})=>{yes(Object.hasOwn(routes,url));return {result:{content:JSON.stringify(routes[url])}}};
+    const fetchFile=async({path,ref})=>{const raw=ref===dispatcher?(path===WF?wf:launch):x.files[path];
+      return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
+    const native=createConnectorConsumer(createVerifier);
+    const {policyRaw:legacyBase,...externalEvidence}=x.anchor;const {policyRaw:legacyF5,gitPolicyRaw:legacyGit,...externalF5}=x.anchor.f5;externalEvidence.f5=externalF5;
+    for(const f5Labels of [[l],[v.fLabels[2]]]){
+      for(const end of [shortened-1,shortened]){
+        const times=[now,end];
+        const result=await native.consume({fetch,fetchFile,release,evidence:externalEvidence,now,clock:()=>times.shift(),
+          seenRuns:[],labels:x.labels,f5Labels,fixture:true});
+        yes(times.length===0&&result.sections[x.label].data.rsi14===42);
+        yes(!result.reads.includes(v.seriesPath(omitted.i)));
+        if(end<shortened){
+          yes(result.fase5.state==="DISPONIVEL"&&result.fase5.sections[f5Labels[0]].state===(f5Labels[0]===l?"DISPONIVEL":"NA"));
+        }else yes(result.fase5.state==="NA"&&result.fase5.reason==="NA_VINCULO_INVALIDO");
+      }
+    }
+    const invalidF5={...externalEvidence,f5:{...externalF5,policyRaw:legacyF5+" "}};
+    const isolated=await native.consume({fetch,fetchFile,release,evidence:invalidF5,now,clock:()=>now,seenRuns:[],labels:x.labels,f5Labels:[l],fixture:true});
+    yes(isolated.sections[x.label].data.rsi14===42&&isolated.fase5.reason==="NA_VINCULO_INVALIDO"&&!isolated.reads.some(p=>p.startsWith("f5/")));
+    results.push({policyBytes:{A1:v.utf8(fPolicy).length,A2:v.utf8(legacyBase).length,A3:v.utf8(gitRaw).length},launcherBytes:v.utf8(launch).length});
+   });
+
+  }
+ });
+ await test("B2 F5 isolation in real adapter path",async()=>{
+  for(let mode of ["FULL"]){
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+      {
+    const wf="synthetic workflow B2\n";
+    const launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,val])=>k+' = "'+val+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+    auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);
+    x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+    const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+    const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1";
+    const routes={[root]:x.meta.repo,[root+"/branches?per_page=100"]:[{name:REF,commit:{sha:commit}}],[root+"/commits/"+commit]:x.meta.commit,[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1"]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}},[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list};
+    const fetchFile=async({path,ref})=>{let raw=ref===dispatcher?(path===WF?wf:launch):x.files[path];return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}};
+    let phase=0,mutate=(rows)=>rows,which=0;
+    const fetch=async({url})=>{if(url===general){phase++;let rows=JSON.parse(JSON.stringify(x.meta.list.artifacts));if(which===0||which===phase)rows=mutate(rows);return {result:{content:JSON.stringify({total_count:rows.length,artifacts:rows})}}}yes(Object.hasOwn(routes,url));return {result:{content:JSON.stringify(routes[url])}}};
+    const native=createConnectorConsumer(createVerifier),args={fetch,fetchFile,release,evidence:x.anchor,now,clock:()=>now,seenRuns:[],labels:x.labels,f5Labels:[l],fixture:true};
+    let o=await native.consume(args);yes(o.fase5.state==="DISPONIVEL"&&o.sections[x.label].state==="DISPONIVEL"&&o.transport.artifactRepoPages===2&&phase===2);
+    results.push({b2F5Transport:o.transport});
+    for(let initial of [true,false]){phase=0;which=initial?1:2;mutate=rows=>rows.map(r=>r.name==="fase5-privado"?{...r,digest:"sha256:"+"0".repeat(64)}:r);o=await native.consume(args);yes(o.fase5.reason==="NA_VINCULO_INVALIDO"&&o.sections[x.label].state==="DISPONIVEL");if(initial)yes(!o.reads.some(p=>p.startsWith("f5/")))}
+    phase=0;which=2;mutate=rows=>rows.filter(r=>r.name!=="fase5-privado");o=await native.consume(args);yes(o.fase5.reason==="NA_VINCULO_INVALIDO"&&o.sections[x.label].state==="DISPONIVEL");
+    phase=0;which=2;mutate=rows=>rows.map(r=>r.name==="radar-privado"?{...r,expired:true}:r);await reject(()=>native.consume(args));
+   }
+  }
+ });
+ await test("float leaves return numbers; stale cursor and missing anchor block",async()=>{
+  let x=mk(),val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));x.seal();let o=await v.verify(x);yes(o.sections[x.label].data.rsi14===42.5&&typeof o.sections[x.label].data.rsi14==="number");
+  x.seenRuns=[102];await reject(()=>v.verify(x));x.seenRuns=[];delete x.anchor.manifest;await reject(()=>v.verify(x));
+ });
+
+ await test("Authenticated policy recovery — Python stored/fixed/dynamic",async()=>{
+   const recovery=createPolicyRecovery(v),x=mk(),raw=x.anchor.policyRaw,hash=v.digest(raw);
+   for(let [kind,encoded] of Object.entries(compressedVectors)){
+     let packed=recovery.base64(encoded),type=(packed[2]>>1)&3;
+     yes(type===({stored:0,fixed:1,dynamic:2})[kind]);
+     let launcher=declaration("TRADER_POLICY",encoded,true)+'TRADER_POLICY_SHA256 = "'+hash+'"\n';
+     yes(recovery.recover(launcher,"TRADER_POLICY",hash)===raw);
+     yes(recovery.recover(launcher.replaceAll("\n","\r\n"),"TRADER_POLICY",hash,raw)===raw);
+     yes(recovery.utf8Text(recovery.inflate(packed,raw.length))===raw);
+     await reject(()=>recovery.inflate(packed,raw.length-1));
+     let checksum=packed.slice();checksum[checksum.length-1]^=1;await reject(()=>recovery.inflate(checksum));
+     await reject(()=>recovery.inflate(packed.slice(0,-1)));
+     let extra=new Uint8Array(packed.length+1);extra.set(packed.slice(0,-4));extra.set(packed.slice(-4),packed.length-3);await reject(()=>recovery.inflate(extra));
+     let dict=packed.slice();dict[1]=32;while(((dict[0]<<8)|dict[1])%31)dict[1]++;await reject(()=>recovery.inflate(dict));
+     let badHeader=packed.slice();badHeader[0]^=1;await reject(()=>recovery.inflate(badHeader));
+     await reject(()=>recovery.recover(launcher+launcher,"TRADER_POLICY",hash));
+     await reject(()=>recovery.recover(launcher,"TRADER_POLICY","0".repeat(64)));
+     await reject(()=>recovery.recover(launcher,"TRADER_POLICY",hash,raw+" "));
+     await reject(()=>recovery.recover(launcher.replace("inflate(b64decode(","inflate(other("),"TRADER_POLICY",hash));
+     await reject(()=>recovery.recover(launcher.replace("))\n",""),"TRADER_POLICY",hash));
+     results.push({compression:kind,compressedBytes:packed.length,canonicalBytes:raw.length});
+   }
+   for(let x of ["eA===","eA=A","eB==","eA\n=","eA==AAAA","====",""]){await reject(()=>recovery.base64(x))}
+   let stored=recovery.base64(compressedVectors.stored),bad=stored.slice();bad[5]^=1;await reject(()=>recovery.inflate(bad));
+   bad=stored.slice();bad[2]=7;await reject(()=>recovery.inflate(bad));
+   let f=recovery.base64(compressedVectors.fixed);await reject(()=>recovery.inflate(f.slice(0,5)));
+   await reject(()=>recovery.utf8Text(new Uint8Array([0xc0,0x80])));
+   await reject(()=>recovery.utf8Text(new Uint8Array([0xed,0xa0,0x80])));
+ });
+ await test("Authenticated ASCII literals and rejection of ambiguous syntax",async()=>{
+   const recovery=createPolicyRecovery(v),raw=v.canon({grants:[],purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",scope:"SINTETICO_TESTE",version:1}),h=v.digest(raw);
+   for(let name of ["F5_POLICY","F5_GIT_POLICY"]){
+     const pin=name+'_SHA256 = "'+h+'"\n',block=declaration(name,raw),source=block+pin;
+     yes(recovery.recover(source,name,h)===raw);
+     yes(recovery.recover(name+" = b'"+raw+"'\n"+pin,name,h)===raw);
+     await reject(()=>recovery.recover(source+pin,name,h));
+     await reject(()=>recovery.recover(source+" "+name+" = b'bad'\n",name,h));
+     await reject(()=>recovery.recover(source.replace("    b'","    b'\\x41"),name,h));
+     await reject(()=>recovery.recover(source.replace("    b'","    b'").replace(")'","x'")+name+" = dynamic()\n",name,h));
+     await reject(()=>recovery.recover(source.replace(")\n",") + b'bad'\n"),name,h));
+     await reject(()=>recovery.recover(source,name,h,null));
+     await reject(()=>recovery.recover(source+"#".repeat(128*1024),name,h));
+     let huge="x".repeat(64*1024+1);await reject(()=>recovery.recover(declaration(name,huge)+pin,name,h));
+     let notCanonical='{"z":1,"a":2}';await reject(()=>recovery.recover(declaration(name,notCanonical)+name+'_SHA256 = "'+v.digest(notCanonical)+'"\n',name,v.digest(notCanonical)));
+   }
+ });
+
+ await test("B2 independent responses pagination and metadata gates",async()=>{
+   const x=mk(),a=x.anchor.identity,meta={repo:x.meta.repo,workflow:x.meta.workflow,run:x.meta.run},am=createArtifactMetadata(v),art=x.meta.list.artifacts[0],copy=y=>JSON.parse(JSON.stringify(y));
+   const other=Array.from({length:11},(_,i)=>({...copy(art),id:200+i,name:i%2?"unrelated":"radar-privado",workflow_run:{...art.workflow_run,id:55}}));
+   const list={total_count:1,artifacts:[copy(art)]},all=[...other,copy(art)];
+   let calls=[],shape=(page,rows,total=rows.length)=>({total_count:total,artifacts:rows.slice((page-1)*10,page*10)});
+   async function read(general=all,first=list,transform=p=>p){
+     calls=[];return am.read(async(path,budget)=>{calls.push(path);let p=path.includes("/runs/")?copy(first):transform(shape(Number(path.split("=").pop()),general),Number(path.split("=").pop()));let raw=JSON.stringify(p);budget.remaining-=v.utf8(raw).length;yes(budget.remaining>=0);return JSON.parse(raw)},101);
+   }
+   let snapshot=await read();yes(snapshot.pages===2&&snapshot.repoTotal===12&&calls.length===3&&snapshot.details[102]!==snapshot.list.artifacts[0]&&am.validate(a,meta,snapshot,now)["radar-privado"].id===102);
+   results.push({b2Pages:snapshot.pages,b2Calls:calls.length,b2Bytes:snapshot.bytes});
+   for(let mutate of [
+      (p,n)=>n===2?{...p,total_count:p.total_count+1}:p,
+      (p,n)=>n===2?{...p,artifacts:p.artifacts.slice(1)}:p,
+      (p,n)=>n===1?{...p,truncated:true}:p,
+      (p,n)=>n===1?{...p,total_count:101}:p,
+      (p,n)=>n===2?{...p,artifacts:[p.artifacts[0],all[0]]}:p
+   ])await reject(()=>read(all,list,mutate));
+   await reject(()=>read(all,{...list,total_count:2}));
+   await reject(()=>read(all,{total_count:2,artifacts:[copy(art),copy(art)]}));
+   await reject(()=>am.read(async()=>{throw Error("unavailable")},101));
+   let missing=await read(other);await reject(()=>am.validate(a,meta,missing,now));
+   for(let changes of [{digest:"sha256:"+"0".repeat(64)},{size_in_bytes:124},{name:"other"},{expired:true},{expires_at:new Date((cut+100)*1000).toISOString().replace(".000Z","Z")},{workflow_run:{...art.workflow_run,id:999}},{workflow_run:{...art.workflow_run,head_sha:"0".repeat(40)}},{workflow_run:{...art.workflow_run,head_branch:"review"}},{workflow_run:{...art.workflow_run,repository_id:999}},{created_at:new Date((cut+61)*1000).toISOString().replace(".000Z","Z")},{updated_at:art.created_at}]){
+     let r=await read([...other,{...copy(art),...changes}]);await reject(()=>am.validate(a,meta,r,now));
+   }
+   let extra=await read([...all,{...copy(art),id:400,name:"historico-radar-privado"}]);await reject(()=>am.validate(a,meta,extra,now));
+   // Equal but invalid in both sources still fails original norm.
+   let expired={...art,expired:true};let bad=await read([...other,expired],{total_count:1,artifacts:[expired]});await reject(()=>am.validate(a,meta,bad,now));
+   let stable=await read();yes(am.stable(a,meta,snapshot,stable,now)["radar-privado"].id===102);
+   let changed={...art,updated_at:art.created_at},after=await read([...other,changed],{total_count:1,artifacts:[changed]});await reject(()=>am.stable(a,meta,snapshot,after,now));
+   await reject(()=>am.stable(a,meta,snapshot,missing,now));
+   await reject(()=>am.stable(a,meta,snapshot,stable,cut+86400));
+ });
+
+ await test("B1 autonomous log and bounded session integration",async()=>{
+   const x=mk(),a=x.anchor.identity,copy=o=>JSON.parse(JSON.stringify(o)),time=n=>new Date(n*1000).toISOString().replace(".000Z","Z");
+   const wf="synthetic pinned workflow\n",launch='ENGINE = "'+engine+'"\nTRADER_POLICY_SHA256 = "'+a.policy_sha256+'"\n'+baseBlock();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:v.digest(wf),launcherHash:v.digest(launch),f5PolicyHash:h,f5GitPolicyHash:h};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:h,f5_git_policy_sha256:h},files:{"manifesto_incremental.json":x.anchor.manifest,"radar.json":{sha256:h,bytes:1000}},artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   let jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   let logLines=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]];
+   const log=(rows=logLines)=>rows.map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const reader=createLegacyLogReader(v),job=reader.jobs(jobs,x.meta.run,now);
+   let good=reader.parseLog(log(),job,x.meta.run,release,now,[],true);yes(good.evidence.identity.run_id===101&&good.evidence.manifest.bytes===100);
+   reader.bind(good,v.artifacts(a,x.meta,now));
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+   let calls=[],cursor=[],tick=now,raw=log(),transform=(url,r)=>r;
+   const opts={release,seenRuns:[],now,clock:()=>tick,readCursor:async()=>{calls.push("cursor");return [...cursor]},labels:x.labels,fixture:true,fetch:async({url})=>{calls.push(url);yes(Object.hasOwn(routes,url));return {result:{content:JSON.stringify(transform(url,copy(routes[url])))}}},fetchFile:async({path,ref})=>{calls.push(path);let s=ref===dispatcher?(path===WF?wf:launch):x.files[path];return {result:{content:s,sha:v.oid(s),encoding:"utf-8"}}},fetchJobLogs:async({repo_full_name,job_id})=>{yes(repo_full_name===REPO&&job_id===501);calls.push("log");return {result:{content:raw}}}};
+   const consumer=createConnectorConsumer(createVerifier);
+   async function complete(session){let checkpoints=[],out;do{out=await session.advance();if(out.state==="CONTINUE"){yes(out.digest===v.digest(v.canon(out.descriptor))&&out.descriptor.phaseCalls<=14);checkpoints.push(out.descriptor)}}while(out.state==="CONTINUE");return {out,checkpoints}}
+   let s=consumer.startAutonomous(opts),r=await complete(s);yes(r.out.state==="DIAGNOSTICO"&&r.out.sections[x.label].data.rsi14===42&&r.out.authorization_operational===false&&r.out.legacy_anchor.source==="AUTHENTICATED_JOB_LOG"&&r.checkpoints.length===3&&r.out.transport.callCount===calls.length&&r.out.transport.finalPhaseCalls<=14);
+   results.push({autonomous:r.out.transport,phases:r.checkpoints.map(x=>({stage:x.stage,calls:x.phaseCalls,bytes:x.phaseBytes})),viewBytes:r.out.bytes});
+   await reject(()=>s.advance());
+   s=consumer.startAutonomous(opts);let p=await s.advance();await reject(()=>s.advance({...p,digest:"0".repeat(64)}));await reject(()=>s.advance());
+   // An untrusted checkpoint cannot construct a continuation in a fresh session.
+   await reject(()=>consumer.startAutonomous({...opts,evidence:good.evidence}).advance());
+   s=consumer.startAutonomous(opts);await s.advance();cursor=[101];await reject(()=>s.advance());cursor=[];
+   s=consumer.startAutonomous(opts);await s.advance();tick=now+600;await reject(()=>s.advance());tick=now;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===branchPath?[{name:REF,commit:{sha:"0".repeat(40)}}]:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===listPath?{...r,workflow_runs:[{...r.workflow_runs[0],id:104}]}:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===general?{...r,artifacts:[{...r.artifacts[0],expired:true}]}:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.abort();await reject(()=>s.advance());
+   // First anchor failure must not fetch any View payload.
+   raw=log().replace(marker,"missing");calls=[];s=consumer.startAutonomous(opts);await s.advance();await reject(()=>s.advance());yes(!calls.includes("recibo_transporte.json"));raw=log();
+   for(let bad of [
+     log().replace(marker,"echo "+marker),log().replace(marker,"\x1b[0m"+marker),log().replace(marker,marker+" "),
+     log().replace(marker,marker+"\n"+time(cut+21)+" "+marker),log().replace(marker,""),
+     log().replace(marker,"").replace("Cleaning up orphan processes",marker),log().replace("##[endgroup]","missing end"),log().slice(0,-1),
+     log().replace("Final size is 123","Final size is 124").replace("Artifact ID is 102","Artifact ID is 999"),
+     log().replace(marker,marker+"x".repeat(2048)),log()+"x".repeat(2*1024*1024)
+   ])await reject(()=>reader.parseLog(bad,job,x.meta.run,release,now,[],true));
+   for(let mutate of [p=>p.identity.attempt=2,p=>p.identity.cut=cut+30,p=>p.identity.expires_at=cut+60,p=>p.identity.requested="PULSE",p=>p.identity.sqlite_sha256=h,p=>p.release.launcher_sha256=h,p=>p.files["radar.json"].bytes=16*1024*1024+1,p=>p.files["manifesto_incremental.json"].bytes=128*1024+1,p=>p.files["manifesto_incremental.json"].sha256="0".repeat(64),p=>p.artifact.upload_step="artefato_f5",p=>p.extra=true]){
+     let p=copy(payload);mutate(p);await reject(()=>reader.parseLog(log().replace(marker,"RADAR_LEGACY_ATTESTATION_V1 "+v.canon(p)),job,x.meta.run,release,now,[],true));
+   }
+   for(let mutate of [p=>p.total_count=2,p=>p.jobs[0].run_attempt=2,p=>p.jobs[0].head_sha="0".repeat(40),p=>p.jobs[0].steps[1].conclusion="failure",p=>p.jobs[0].steps[2].conclusion="skipped"]){let p=copy(jobs);mutate(p);await reject(()=>reader.jobs(p,x.meta.run,now))}
+   await reject(()=>reader.parseLog(log(),job,x.meta.run,release,now,[101],true));
+   await reject(()=>reader.bind(good,{"radar-privado":{...v.artifacts(a,x.meta,now)["radar-privado"],bytes:124}}));
+ });
+
+ await test("B1 autonomous F5, float checkpoint and host caps",async()=>{
+  const mode="FULL",time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),copy=o=>JSON.parse(JSON.stringify(o));
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+
+   let val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));
+   const wf="synthetic pinned workflow B1 F5\n",launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,z])=>k+' = "'+z+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+   auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:release.f5PolicyHash,f5_git_policy_sha256:release.f5GitPolicyHash},files:legacy,artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   const jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   const raw=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]].map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+   let calls=[],phase=0,change=0,tick=now,reads=0;
+   const opts={release,seenRuns:[],now,clock:()=>tick,readCursor:async()=>{calls.push("cursor");return []},labels:x.labels,f5Labels:[l,"quality",v.fLabels[2]],fixture:true,fetch:async({url})=>{calls.push(url);yes(Object.hasOwn(routes,url));let r=copy(routes[url]);if(url===general){phase++;if(phase===change)r.artifacts=r.artifacts.map(a=>a.name==="fase5-privado"?{...a,expired:true}:a)}return {result:{content:JSON.stringify(r)}}},fetchFile:async({path,ref})=>{calls.push(path);let s=ref===dispatcher?(path===WF?wf:launch):x.files[path];if(ref===commit)reads++;return {result:{content:s,sha:v.oid(s),encoding:"utf-8"}}},fetchJobLogs:async()=>{calls.push("log");return {result:{content:raw}}}};
+   const consumer=createConnectorConsumer(createVerifier);
+   async function complete(s){let out;do{out=await s.advance()}while(out.state==="CONTINUE");return out}
+   const result=await complete(consumer.startAutonomous(opts));yes(result.sections[x.label].data.rsi14===42.5&&result.fase5.state==="DISPONIVEL"&&result.fase5.sections[l].state==="DISPONIVEL"&&result.fase5.sections.quality.state==="DISPONIVEL"&&result.fase5.sections[v.fLabels[2]].state==="NA"&&result.transport.callCount===calls.length);
+   results.push({floatF5:result.transport,viewBytes:result.bytes});
+   for(let n of [1,2]){phase=0;change=n;let isolated=await complete(consumer.startAutonomous(opts));yes(isolated.sections[x.label].data.rsi14===42.5&&isolated.fase5.reason==="NA_VINCULO_INVALIDO");if(n===1)yes(!isolated.reads.some(p=>p.startsWith("f5/")))}
+   phase=0;change=0;let s=consumer.startAutonomous(opts);await s.advance();tick=now-1;await reject(()=>s.advance());tick=now;
+   // Missing tool / release fail before I/O.
+   let n=calls.length;await reject(()=>consumer.startAutonomous({...opts,fetchJobLogs:null}).advance());yes(calls.length===n);
+   // 100 repository records force 10 pages; phase budget stops before excess.
+   const full=Array.from({length:98},(_,i)=>({...copy(x.meta.list.artifacts[0]),id:200+i,workflow_run:{...x.meta.list.artifacts[0].workflow_run,id:9}})).concat(copy(x.meta.list.artifacts));
+   const original=opts.fetch;let capCalls=0,capReads=0;
+   s=consumer.startAutonomous({...opts,fetch:async q=>{if(q.url.includes("/actions/artifacts?")){capCalls++;let p=Number(q.url.split("=").pop());return {result:{content:JSON.stringify({total_count:full.length,artifacts:full.slice((p-1)*10,p*10)})}}}return original(q)},fetchFile:async q=>{if(q.ref===commit)capReads++;return opts.fetchFile(q)}});
+   await s.advance();let e="";try{await s.advance()}catch(err){e=String(err)}yes(e.includes("HOST_CALL_BUDGET")&&capCalls===10-1&&capReads===0);
+ });
+
+ function dispatcherFixture(wf,launch){
+   const files={
+    [WF]:wf,"scripts/coletar-radar.py":launch,"carteira/checkpoint.json":"cp",
+    "carteira/integridade.json":"guard","carteira/decisoes-adicionais.json":"ledger",
+    "carteira/decisao-inicial.json":"initial","config/settings.json":"config","scripts/other.py":"other",
+    "scripts/policy.json":"policy","scripts/pin.txt":"pin"
+   };
+   function build(f=files,modes={}){
+     const dirs=new Map([["",[]]]),out=[];
+     for(let [path,raw] of Object.entries(f)){
+       const bits=path.split("/");for(let i=1;i<bits.length;i++){let p=bits.slice(0,i).join("/");if(!dirs.has(p))dirs.set(p,[])}
+       out.push({path,type:"blob",mode:modes[path]||"100644",sha:v.oid(raw),size:v.utf8(raw).length})
+     }
+     function add(e){let i=e.path.lastIndexOf("/");dirs.get(i<0?"":e.path.slice(0,i)).push(e)}
+     out.forEach(add);
+     for(let dir of [...dirs.keys()].sort((a,b)=>b.split("/").length-a.split("/").length||b.length-a.length)){
+       let body=[];for(let e of dirs.get(dir).sort((a,b)=>{let x=a.path+(a.type==="tree"?"/":""),y=b.path+(b.type==="tree"?"/":"");return x<y?-1:x>y?1:0})){
+         let name=e.path.split("/").pop();body=body.concat(v.utf8((e.type==="tree"?"40000":e.mode)+" "+name+"\0"),e.sha.match(/../g).map(x=>Number.parseInt(x,16)))
+       }
+       const sha=v.hash(v.utf8("tree "+body.length+"\0").concat(body),true);
+       if(!dir)return {sha,truncated:false,tree:out};
+       let e={path:dir,type:"tree",mode:"040000",sha};out.push(e);add(e)
+     }
+   }
+   const baseline="1".repeat(40),b=build(),next=build({...files,"carteira/checkpoint.json":"cp2","carteira/integridade.json":"guard2","carteira/decisoes-adicionais.json":"ledger2"});
+   return {files,build,baseline,b,next,policy:{version:1,baselineCommit:baseline,baselineTree:b.sha}};
+ }
+
+ await test("Dispatcher authority V1 complete Git trees and bounded ancestry",async()=>{
+   const f=dispatcherFixture("wf","launcher"),auth=createDispatcherAuthority(v),copy=x=>JSON.parse(JSON.stringify(x));
+   const roots={[f.b.sha]:f.b,[f.next.sha]:f.next};
+   const commits={[f.baseline]:{sha:f.baseline,tree:{sha:f.b.sha},parents:[]},[dispatcher]:{sha:dispatcher,tree:{sha:f.next.sha},parents:[{sha:f.baseline}]}};
+   let calls=[];
+   async function get(path){calls.push(path);let m=/^\/git\/commits\/([a-f0-9]{40})$/.exec(path);if(m)return copy(commits[m[1]]);m=/^\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(path);if(m)return copy(roots[m[1]]);throw Error("unexpected route")}
+   let a=await auth.resolve({get,policy:f.policy,dispatcher:f.baseline});yes(a.proof.hops===0&&a.proof.changedPaths.length===0&&calls.length===2);
+   calls=[];a=await auth.resolve({get,policy:f.policy,dispatcher});yes(a.proof.hops===1&&a.proof.dispatcher===dispatcher&&a.proof.baselineCommit===f.baseline&&a.proof.changedPaths.length===3&&calls.length===4);
+   results.push({authorityEqualCalls:2,authorityDescendantCalls:calls.length,changed:a.proof.changedPaths,entries:f.b.tree.length});
+   for(let path of [WF,"scripts/coletar-radar.py","scripts/pin.txt","scripts/policy.json","config/settings.json","carteira/decisao-inicial.json","scripts/other.py"]){
+     let x=f.build({...f.files,[path]:"changed"});await reject(()=>auth.equivalence(auth.inventory(f.b,f.b.sha),auth.inventory(x,x.sha)))
+   }
+   for(let x of [f.build({...f.files,"new.txt":"add"}),f.build(Object.fromEntries(Object.entries(f.files).filter(([p])=>p!=="scripts/other.py"))),f.build({...Object.fromEntries(Object.entries(f.files).filter(([p])=>p!=="scripts/other.py")),"scripts/renamed.py":"other"}),f.build(f.files,{"carteira/checkpoint.json":"100755"})]){
+     await reject(()=>auth.equivalence(auth.inventory(f.b,f.b.sha),auth.inventory(x,x.sha)))
+   }
+   for(let change of [x=>x.truncated=true,x=>x.tree.push(x.tree[0]),x=>x.tree.pop(),x=>x.tree.find(e=>e.path===WF).sha="0".repeat(40),x=>x.tree.find(e=>e.path===WF).mode="120000",x=>{let e=x.tree.find(e=>e.path===WF);e.mode="160000";e.type="commit"},x=>x.tree.find(e=>e.path==="carteira").sha="0".repeat(40),x=>x.tree.find(e=>e.path===WF).path="../escape",x=>x.tree.find(e=>e.path===WF).size=-1]){
+     let x=copy(f.b);change(x);await reject(()=>auth.inventory(x,f.b.sha))
+   }
+   let save=commits[dispatcher];for(let parents of [[],[{sha:dispatcher}],[{sha:f.baseline},{sha:"2".repeat(40)}],[{sha:"2".repeat(40)}]]){
+     commits[dispatcher]={...save,parents};await reject(()=>auth.resolve({get,policy:f.policy,dispatcher}))
+   }
+   commits[dispatcher]=save;await reject(()=>auth.resolve({get,policy:{...f.policy,baselineTree:f.next.sha},dispatcher}));
+   // 8 linear edges fit the authority phase; ninth fails closed.
+   let parent=f.baseline;for(let i=0;i<9;i++){let id=(i+16).toString(16).padStart(40,"0");commits[id]={sha:id,tree:{sha:f.next.sha},parents:[{sha:parent}]};parent=id;if(i===7){calls=[];let r=await auth.resolve({get,policy:f.policy,dispatcher:id});yes(r.proof.hops===8&&calls.length===11)}}
+   await reject(()=>auth.resolve({get,policy:f.policy,dispatcher:parent}));
+   const pins={codeAuthority:f.policy,engine,engineTree:tree,workflowHash:h,launcherHash:h,basePolicyHash:h,f5PolicyHash:h,f5GitPolicyHash:h};
+   yes(auth.policy(pins).version===1);
+   for(let bad of [{...pins,dispatcher},{...pins,allowlist:["anything"]},{...pins,codeAuthority:{...f.policy,version:3}},{...pins,codeAuthority:{...f.policy,allowlist:[WF]}}])await reject(()=>auth.policy(bad));
+ });
+
+ await test("Dispatcher authority V1 autonomous integration and final gates",async()=>{
+  const mode="FULL",time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),copy=o=>JSON.parse(JSON.stringify(o));
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+
+   let val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));
+   const wf="synthetic pinned workflow B1 F5\n",launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,z])=>k+' = "'+z+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+   auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:release.f5PolicyHash,f5_git_policy_sha256:release.f5GitPolicyHash},files:legacy,artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   const jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   const raw=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]].map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+
+   const f=dispatcherFixture(wf,launch),pins={...release,codeAuthority:f.policy};delete pins.dispatcher;
+   routes[root+"/git/commits/"+f.baseline]={sha:f.baseline,tree:{sha:f.b.sha},parents:[]};
+   routes[root+"/git/commits/"+dispatcher]={sha:dispatcher,tree:{sha:f.next.sha},parents:[{sha:f.baseline}]};
+   routes[root+"/git/trees/"+f.b.sha+"?recursive=1"]=f.b;
+   routes[root+"/git/trees/"+f.next.sha+"?recursive=1"]=f.next;
+   let calls=[],stages=[],tick=now,cursor=[],log=raw,change=0,phase=0,modify=(url,r)=>r,viewReads=0;
+   const consumer=createConnectorConsumer(createVerifier),opts={release:pins,seenRuns:[],now,clock:()=>tick,labels:x.labels,f5Labels:[l,"quality",v.fLabels[2]],fixture:true,
+     readCursor:()=>{throw Error("must use authenticated cursor file")},
+     fetch:async({url})=>{calls.push(url);yes(Object.hasOwn(routes,url));let r=modify(url,copy(routes[url]));if(url===general){phase++;if(phase===change)r.artifacts=r.artifacts.map(a=>a.name==="fase5-privado"?{...a,expired:true}:a)}return {result:{content:JSON.stringify(r)}}},
+     fetchFile:async({repository_full_name,path,ref})=>{calls.push(path);let s;if(repository_full_name==="Tawfik-Metwally/crypto-radar-knowledge"){yes(ref==="main"&&path==="research/DEC276_CURSOR_DIAGNOSTICO.json");s=JSON.stringify({version:1,namespace:"DEC276-CONSUMO-REAL-DIAG",authorization_operational:false,seenRuns:cursor})}else if(ref===dispatcher){s=path===WF?wf:launch}else{yes(ref===commit);viewReads++;s=x.files[path]}return {result:{content:s,sha:v.oid(s),encoding:"utf-8"}}},
+     fetchJobLogs:async()=>{calls.push("log");return {result:{content:log}}}};
+   async function complete(s){let o;do{o=await s.advance();if(o.state==="CONTINUE"){yes(o.descriptor.phaseCalls<=14&&o.descriptor.phaseBytes<=8*1024*1024);stages.push(o.descriptor.stage)}}while(o.state==="CONTINUE");return o}
+   let out=await complete(consumer.startAutonomous(opts));yes(out.state==="DIAGNOSTICO"&&out.sections[x.label].data.rsi14===42.5&&out.fase5.state==="DISPONIVEL"&&out.dispatcher_authority.dispatcher===dispatcher&&out.dispatcher_authority.baselineCommit===f.baseline&&out.dispatcher_authority.changedPaths.length===3&&out.transport.authorityCalls===4&&out.transport.callCount===calls.length&&out.transport.cursorBytes>0&&out.authorization_operational===false&&stages.join(",")==="DISCOVERY,AUTHORITY,PREFLIGHT,ANCHORS,SELECTED");
+   results.push({dynamicTransport:out.transport,stages:[...stages],viewBytes:out.bytes});
+   // Forged baseline in log: actual official run identity must prevail.
+   log=raw.replace(marker,"RADAR_LEGACY_ATTESTATION_V1 "+v.canon({...payload,identity:{...a,dispatcher:f.baseline}}));viewReads=0;await reject(()=>complete(consumer.startAutonomous(opts)));yes(viewReads===0);log=raw;
+   log=raw.replace(marker,"RADAR_LEGACY_ATTESTATION_V1 "+v.canon({...payload,release:{...payload.release,launcher_sha256:h}}));await reject(()=>complete(consumer.startAutonomous(opts)));yes(viewReads===0);log=raw;
+   // Authority failures stop before launcher, log and View.
+   let changed=f.build({...f.files,[WF]:"bad"});routes[root+"/git/trees/"+changed.sha+"?recursive=1"]=changed;
+   modify=(url,r)=>url===root+"/git/commits/"+dispatcher?{...r,tree:{sha:changed.sha}}:r;
+   let n=calls.length;await reject(()=>complete(consumer.startAutonomous(opts)));yes(!calls.slice(n).includes("log")&&!calls.slice(n).includes(WF)&&viewReads===0);modify=(url,r)=>r;
+   for(let p of [listPath,branchPath]){
+     let s=consumer.startAutonomous(opts);for(let i=0;i<5;i++)await s.advance();modify=(url,r)=>url!==p?r:p===listPath?{...r,workflow_runs:[{...r.workflow_runs[0],head_sha:f.baseline}]}:[{name:REF,commit:{sha:"0".repeat(40)}}];await reject(()=>s.advance());modify=(url,r)=>r
+   }
+   for(let kind of ["clock","cursor"]){let s=consumer.startAutonomous(opts);await s.advance();if(kind==="clock")tick=now+600;else cursor=[101];await reject(()=>s.advance());tick=now;cursor=[]}
+   for(let n of [1,2]){phase=0;change=n;let r=await complete(consumer.startAutonomous(opts));yes(r.sections[x.label].data.rsi14===42.5&&r.fase5.reason==="NA_VINCULO_INVALIDO");if(n===1)yes(!r.reads.some(p=>p.startsWith("f5/")))}
+   phase=0;change=0;
+   // Oversize metadata on authority path: no parsing or View.
+   modify=(url,r)=>url===root+"/git/trees/"+f.b.sha+"?recursive=1"?{...r,padding:"x".repeat(2*1024*1024)}:r;
+   let s=consumer.startAutonomous(opts);await s.advance();viewReads=0;await reject(()=>s.advance());yes(viewReads===0);modify=(url,r)=>r;
+   // Exact-pin compatibility is exercised with the new synthetic fixture,
+   // no rerun of accepted groups. The old assisted path is unchanged.
+   const exactRoutes={...routes,[root+"/commits/"+commit]:x.meta.commit,[ai+"/commits/"+engine]:{sha:engine,commit:{tree:{sha:tree}}}};
+   const assisted=await consumer.consume({fetch:async({url})=>({result:{content:JSON.stringify(exactRoutes[url])}}),fetchFile:opts.fetchFile,release,evidence:x.anchor,now,clock:()=>now,seenRuns:[],labels:x.labels,f5Labels:[l],fixture:true});
+   yes(assisted.sections[x.label].data.rsi14===42.5&&assisted.fase5.state==="DISPONIVEL"&&!assisted.dispatcher_authority);
+ });
+
+ await test("Dispatcher V2 compact DAG ancestry and exact endpoints",async()=>{
+   const f=dispatcherFixture("wf","launcher"),auth=createDispatcherAuthority(v),copy=x=>JSON.parse(JSON.stringify(x)),p={...f.policy,version:2};
+   const root="https://api.github.com/repos/"+REPO,cmp="/compare/"+f.baseline+"..."+dispatcher,other="2".repeat(40);
+   let compare={url:root+cmp,base_commit:{sha:f.baseline},merge_base_commit:{sha:f.baseline},status:"ahead",ahead_by:12000,behind_by:0,total_commits:12000,commits:[{sha:other}]};
+   let headCommit={sha:dispatcher,tree:{sha:f.next.sha},parents:[{sha:other},{sha:"3".repeat(40)}]},baseCommit={sha:f.baseline,tree:{sha:f.b.sha},parents:[]};
+   let calls=[],b=f.b,d=f.next;
+   const get=async path=>{calls.push(path);if(path===cmp+"?per_page=1&page=2")return copy(compare);if(path==="/git/commits/"+f.baseline)return copy(baseCommit);if(path==="/git/commits/"+dispatcher)return copy(headCommit);if(path==="/git/trees/"+b.sha+"?recursive=1")return copy(b);if(path==="/git/trees/"+d.sha+"?recursive=1")return copy(d);throw Error("route")};
+   const resolve=()=>auth.resolve({get,policy:p,dispatcher});
+   let r=await resolve();yes(r.proof.version===2&&r.proof.ancestry==="GITHUB_COMPARE_DAG"&&r.proof.linearHistoryProven===false&&r.proof.aheadBy===12000&&r.proof.changedPaths.length===3&&calls.length===5);
+   results.push({dagAhead:r.proof.aheadBy,dagCalls:calls.length,mergeAcceptedExplicitly:true});
+   await reject(()=>auth.resolve({get,policy:f.policy,dispatcher}));
+   const saved=copy(compare),hc=copy(headCommit);
+   for(let mutate of [x=>x.behind_by=1,x=>x.status="diverged",x=>x.merge_base_commit.sha=other,x=>x.base_commit.sha=other,x=>x.total_commits=1,x=>x.ahead_by=0,x=>x.ahead_by=1.5,x=>delete x.total_commits,x=>x.truncated=true,x=>x.too_large=true,x=>x.files=[],x=>x.url=root+"/compare/main..."+dispatcher,x=>x.commits=[],x=>x.commits.push({sha:dispatcher}),x=>x.commits[0].sha=f.baseline]){
+     compare=copy(saved);mutate(compare);await reject(resolve)
+   }
+   compare=copy(saved);compare.ahead_by=compare.total_commits=1;compare.commits=[];headCommit={...hc,parents:[{sha:f.baseline}]};calls=[];r=await resolve();yes(r.proof.aheadBy===1&&calls.length===5);
+   compare.commits=[{sha:dispatcher}];await reject(resolve);compare.commits=[];headCommit=hc;await reject(resolve);
+   compare=copy(saved);compare.ahead_by=compare.total_commits=2;compare.commits=[{sha:dispatcher}];r=await resolve();yes(r.proof.aheadBy===2);compare.commits=[{sha:other}];await reject(resolve);
+   compare=copy(saved);headCommit=hc;
+   await reject(()=>auth.resolve({get:async path=>{if(path.startsWith("/compare/"))throw Error("422");return get(path)},policy:p,dispatcher}));
+   for(let path of [WF,"scripts/coletar-radar.py","scripts/pin.txt","scripts/policy.json","config/settings.json","carteira/decisao-inicial.json"]){
+     d=f.build({...f.files,[path]:"changed"});headCommit={...hc,tree:{sha:d.sha}};await reject(resolve)
+   }
+   d=f.next;headCommit=hc;
+   let orig=copy(d);for(let mut of [x=>x.truncated=true,x=>x.tree.pop(),x=>x.tree.push(x.tree[0]),x=>x.tree.find(e=>e.path===WF).mode="100755",x=>x.tree.find(e=>e.path===WF).sha=other]){d=copy(orig);mut(d);await reject(resolve)}
+   d=orig;baseCommit={...baseCommit,tree:{sha:d.sha}};await reject(resolve);baseCommit={sha:f.baseline,tree:{sha:b.sha},parents:[]};
+   const identicalPath="/compare/"+f.baseline+"..."+f.baseline;
+   calls=[];const equal=await auth.resolve({policy:p,dispatcher:f.baseline,get:async path=>{if(path===identicalPath+"?per_page=1&page=2"){calls.push(path);return {url:root+identicalPath,base_commit:{sha:f.baseline},merge_base_commit:{sha:f.baseline},status:"identical",ahead_by:0,behind_by:0,total_commits:0,commits:[]}}return get(path)}});
+   yes(equal.proof.aheadBy===0&&equal.proof.changedPaths.length===0&&calls.length===3);
+   results.push({dagIdenticalCalls:calls.length,dagDirectCalls:5});
+ });
+ await test("B2 scaled full pagination and unchanged gates",async()=>{
+   const x=mk(),a=x.anchor.identity,meta={repo:x.meta.repo,workflow:x.meta.workflow,run:x.meta.run},am=createArtifactMetadata(v),art=x.meta.list.artifacts[0],copy=y=>JSON.parse(JSON.stringify(y));
+   let others=Array.from({length:899},(_,i)=>({...copy(art),id:200+i,name:i%3?"unrelated":"radar-privado",workflow_run:{...art.workflow_run,id:55}})),all=[...others,copy(art)],calls=0;
+   async function read(rows=all,mut=(p)=>p,scale=true){
+     calls=0;return am.read(async(path,budget)=>{
+       calls++;let p;if(path.includes("/runs/"))p=copy(x.meta.list);else{let m=/per_page=(\d+)&page=(\d+)$/.exec(path),size=+m[1],page=+m[2];p=mut({total_count:rows.length,artifacts:copy(rows.slice((page-1)*size,page*size))},page)}
+       budget.remaining-=v.utf8(JSON.stringify(p)).length;yes(budget.remaining>=0);return p
+     },a.run_id,scale)
+   }
+   let first=await read();yes(first.pages===9&&first.repoTotal===900&&calls===10&&am.validate(a,meta,first,now)["radar-privado"].id===102);
+   results.push({scaledRows:first.repoTotal,scaledPages:first.pages,scaledCalls:calls,scaledBytes:first.bytes});
+   await reject(()=>read([...all,{...art,id:2000}]));
+   await reject(()=>read(all,(p,page)=>page===2?{...p,total_count:901}:p));
+   await reject(()=>read(all,(p,page)=>page===9?{...p,artifacts:p.artifacts.slice(1)}:p));
+   await reject(()=>read(all,(p,page)=>page===9?{...p,artifacts:[all[0],...p.artifacts.slice(1)]}:p));
+   await reject(()=>read(all,(p,page)=>page===1?{...p,truncated:true}:p));
+   let missing=await read(others);await reject(()=>am.validate(a,meta,missing,now));
+   let extra=await read([...others.slice(1),art,{...art,id:2000,name:"historico-radar-privado"}]);await reject(()=>am.validate(a,meta,extra,now));
+   let changed=await read([...others,{...art,expired:true}]);await reject(()=>am.stable(a,meta,first,changed,now));
+   let same=await read();yes(am.stable(a,meta,first,same,now)["radar-privado"].id===102);
+   await reject(()=>read(all,undefined,false));
+ });
+
+ await test("Dispatcher V2 persistent host integration and limits",async()=>{
+  const mode="FULL",time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),copy=o=>JSON.parse(JSON.stringify(o));
+   let x=mk(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+
+   let val=v.parse('{"rsi14":42.5}',128);x.files[x.part]=v.canon({items:[{section:x.label,path:["rsi14"],value:val.rsi14}]});x.index.files[x.part]=v.measure(x.files[x.part]);x.index.sections[x.label].value=v.measure(v.canon(val));
+   const wf="synthetic pinned workflow B1 F5\n",launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,z])=>k+' = "'+z+'"\n').join("")+baseBlock()+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+   auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:release.f5PolicyHash,f5_git_policy_sha256:release.f5GitPolicyHash},files:legacy,artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   const jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   const raw=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]].map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+
+   const f=dispatcherFixture(wf,launch),pins={...release,codeAuthority:{...f.policy,version:2}};delete pins.dispatcher;
+   routes[root+"/git/commits/"+f.baseline]={sha:f.baseline,tree:{sha:f.b.sha},parents:[]};
+   routes[root+"/git/commits/"+dispatcher]={sha:dispatcher,tree:{sha:f.next.sha},parents:[{sha:f.baseline}]};
+   routes[root+"/git/trees/"+f.b.sha+"?recursive=1"]=f.b;
+   routes[root+"/git/trees/"+f.next.sha+"?recursive=1"]=f.next;
+
+   const comparePath=root+"/compare/"+f.baseline+"..."+dispatcher+"?per_page=1&page=2";
+   routes[comparePath]={url:comparePath.split("?")[0],base_commit:{sha:f.baseline},merge_base_commit:{sha:f.baseline},status:"ahead",ahead_by:12345,behind_by:0,total_commits:12345,commits:[{sha:"2".repeat(40)}]};
+   const baseRows=copy(x.meta.list.artifacts),others=Array.from({length:898},(_,i)=>({...copy(baseRows[0]),id:200+i,workflow_run:{...baseRows[0].workflow_run,id:55}}));
+   let repoRows=[...others,...baseRows],calls=[],bytes=0,stages=[],tick=now,cursor=[],log=raw,change=0,snapshot=0,modify=(url,r)=>r,viewReads=0;
+   const consumer=createConnectorConsumer(createVerifier);
+   function response(s,blob=false){bytes+=v.utf8(s).length;return blob?{result:{content:s,sha:v.oid(s),encoding:"utf-8"}}:{result:{content:s}}}
+   const opts={release:pins,seenRuns:[],now,clock:()=>tick,labels:x.labels,f5Labels:[l,"quality",v.fLabels[2]],fixture:true,
+     fetch:async({url})=>{calls.push(url);let r;if(url.includes("/actions/artifacts?per_page=100&page=")){let page=Number(url.split("=").pop());if(page===1)snapshot++;r={total_count:repoRows.length,artifacts:copy(repoRows.slice((page-1)*100,page*100))};if(snapshot===change)r.artifacts=r.artifacts.map(a=>a.name==="fase5-privado"&&a.workflow_run.id===101?{...a,expired:true}:a)}else{yes(Object.hasOwn(routes,url));r=copy(routes[url])}return response(JSON.stringify(modify(url,r)))},
+     fetchFile:async({repository_full_name,path,ref})=>{calls.push(path);let s;if(repository_full_name==="Tawfik-Metwally/crypto-radar-knowledge"){yes(ref==="main"&&path==="research/DEC276_CURSOR_DIAGNOSTICO.json");s=JSON.stringify({version:1,namespace:"DEC276-CONSUMO-REAL-DIAG",authorization_operational:false,seenRuns:cursor})}else if(ref===dispatcher){s=path===WF?wf:launch}else{yes(ref===commit);viewReads++;s=x.files[path]}return response(s,true)},
+     fetchJobLogs:async()=>{calls.push("log");return response(log)}};
+   async function complete(s){let o;do{o=await s.advance();if(o.state==="CONTINUE"){yes(o.descriptor.phaseCalls<=14&&o.descriptor.phaseBytes<=8*1024*1024);stages.push({stage:o.descriptor.stage,calls:o.descriptor.phaseCalls,bytes:o.descriptor.phaseBytes})}}while(o.state==="CONTINUE");return o}
+   let out=await complete(consumer.startAutonomous(opts));
+   yes(out.state==="DIAGNOSTICO"&&out.sections[x.label].data.rsi14===42.5&&out.fase5.state==="DISPONIVEL"&&out.dispatcher_authority.version===2&&out.dispatcher_authority.dispatcher===dispatcher&&out.dispatcher_authority.aheadBy===12345&&out.transport.authorityCalls===5&&out.transport.callCount===calls.length&&out.transport.byteCount===bytes&&out.transport.finalPhaseCalls===14&&out.transport.callCount<=60&&out.transport.artifactRepoPages===18&&!out.authorization_operational);
+   results.push({v2Scale:out.transport,stages,viewBytes:out.bytes});
+   repoRows=baseRows;calls=[];bytes=0;snapshot=0;
+   out=await consumer.runAutonomous(opts);yes(out.state==="DIAGNOSTICO"&&out.transport.phases===6&&out.transport.callCount===calls.length&&out.transport.byteCount===bytes);
+   results.push({v2Small:out.transport});
+   snapshot=0;change=2;out=await consumer.runAutonomous(opts);yes(out.sections[x.label].data.rsi14===42.5&&out.fase5.reason==="NA_VINCULO_INVALIDO");change=0;snapshot=0;
+   log=raw.replace(marker,"RADAR_LEGACY_ATTESTATION_V1 "+v.canon({...payload,identity:{...a,dispatcher:f.baseline}}));viewReads=0;await reject(()=>consumer.runAutonomous(opts));yes(viewReads===0);log=raw;
+   for(let p of [listPath,branchPath]){
+     let s=consumer.startAutonomous(opts);for(let i=0;i<5;i++)await s.advance();modify=(url,r)=>url!==p?r:p===listPath?{...r,workflow_runs:[{...r.workflow_runs[0],head_sha:f.baseline}]}:[{name:REF,commit:{sha:"0".repeat(40)}}];await reject(()=>s.advance());modify=(url,r)=>r
+   }
+   let s=consumer.startAutonomous(opts);await s.advance();cursor=[101];await reject(()=>s.advance());cursor=[];
+   s=consumer.startAutonomous(opts);await s.advance();tick=now+600;await reject(()=>s.advance());tick=now;
+   repoRows=[...others,...baseRows,{...baseRows[0],id:9999}];viewReads=0;await reject(()=>consumer.runAutonomous(opts));yes(viewReads===0);repoRows=baseRows;
+   modify=(url,r)=>url===comparePath?{...r,padding:"x".repeat(2*1024*1024)}:r;
+   viewReads=0;await reject(()=>consumer.runAutonomous(opts));yes(viewReads===0);
+ });
+
+ // DEC277 invented records; these are JS fixtures, not Python oracle outputs.
+ const raw277=x=>JSON.stringify(x,(k,y)=>y&&typeof y==="object"&&!Array.isArray(y)?Object.fromEntries(Object.keys(y).sort().map(k=>[k,y[k]])):y);
+ const typed277=x=>v.parse(raw277({value:x}),2*1024*1024).value;
+ const time277=n=>new Date(n*1000).toISOString().replace(".000Z","Z");
+ const clone277=x=>JSON.parse(JSON.stringify(x));
+ const windows277={"15m":["5m",3],"1h":["5m",12],"4h":["5m",48],"12h":["5m",144],"24h":["15m",96],"7d":["1h",168]},horizons277={"1h":["1h",1],"4h":["1h",4],"12h":["1h",12],"24h":["1h",24],"48h":["1h",48],"7d":["1h",168],"30d":["1d",30]};
+ const eligible277=p=>!(p.includes("divergencias")||p.includes("estrutura_pivos")||p.includes("preco_volume")||p.includes("niveis_dinamicos")||["liquidacoes_15m","oi_historico_15m"].includes(p.at(-1)));
+ function sample277(p){
+   let s=p[0],k=p.at(-1),m=p[2],period=p[4],end=q=>v.boundary(cut,q),at=(q,j)=>time277(v.boundary(cut,q,j)),ev=epoch=>time277(epoch);
+   function pivot(q,kind,offset=-6,price=100){return {inicio_utc:at(q,offset),preco:price,tipo:kind,confirmado_em_utc:at(q,offset+3)}}
+   if(p.includes("divergencias")){
+     let a={...pivot(period,"fundo",-9,100),indicador:25},b={...pivot(period,"fundo",-5,95),indicador:40},x=Date.parse(a.inicio_utc)/1000,y=Date.parse(b.inicio_utc)/1000;
+     return {estado:"CONFIRMADO",pares_avaliados:2,eventos:[{id:m+"/"+period+"/"+k+"/altista_classica/"+x+"/"+y,periodo:period,indicador:k,tipo:"altista_classica",estado:"CONFIRMADO",pivos:[a,b],distancia_barras:4,distancia_segundos:y-x,nivel_invalidacao:95,invalidado_em_utc:null}]};
+   }
+   if(p.includes("estrutura_pivos")){
+     if(k!=="eventos")return pivot(period,k==="resistencia"?"topo":"fundo");
+     let pv=pivot(period,"topo",-6,100),start=v.boundary(cut,period,-1),x=Date.parse(pv.inicio_utc)/1000;
+     return [{id:m+"/"+period+"/estrutura/topo/"+x+"/"+start,tipo:"BOS",direcao:"altista",tendencia_anterior:"altista",ocorrido_em_utc:ev(start),confirmado_em_utc:at(period,0),pivo:pv,limiar:101,atr_anterior:2,acompanhamento:{estado:"EM FORMAÇÃO",janela_candles:12,margem:1,toque_em_utc:null,resolvido_em_utc:null}}]
+   }
+   if(k==="triangulo")return {linha_superior:110,linha_inferior:90,fechamento:"dentro"};
+   if(k==="preco_volume")return {estado:"HIPÓTESE",eventos:[{tipo:"SPRING",direcao:"altista",estado:"HIPÓTESE",ocorrido_em_utc:at(period,-1),observado_em_utc:at(period,0),pivo_referencia:pivot(period,"fundo")}],observacoes:{volume_relativo:2,amplitude_atr_anterior:1.25,posicao_fechamento:0.5,delta_normalizado_base:m.startsWith("BITSTAMP")?null:0.25},cobertura_agressao:m.startsWith("BITSTAMP")?"DADOS INSUFICIENTES":"CONFIRMADO"};
+   if(k==="niveis_dinamicos")return {resistencia_usd:120,suporte_inferior_usd:100,suporte_superior_usd:101,invalidacao_usd:96,atr_anterior:4,topo:pivot(period,"topo",-6,120),fundo:pivot(period,"fundo",-6,100),disponiveis_em_utc:at(period,-1)};
+   if(p.includes("avwap")){
+     let kind=k.replace(/_(1h|4h)$/,""),start=v.boundary(cut,period,-5),known=v.boundary(start,period,period==="4h"?3:1);
+     return {estado:"CALCULADO",mercado:m,fonte:"https://data-api.binance.vision/api/v3/klines",produto:"spot",periodo:period,unidade_base:m.split(":")[1].slice(0,-4),unidade_cotacao:"USDT",tipo:kind,id_ancora:m+"/"+period+"/"+kind+"/"+start+"/"+known,anchor_start_utc:ev(start),known_at_utc:ev(known),fim_exclusivo_utc:at(period,0),candles_esperados:5,candles_validos:5,valor:100.25,distancia_pct:1.5,inclinacao_pct_1bar:null,cruzamento:"NENHUM"}
+   }
+   if(p.includes("fluxo_cvd")){
+     let [q,c]=windows277[k];if(s==="kraken.json"&&k==="24h"){q="5m";c=288}
+     return {estado:"CONFIRMADO",ancora_utc:at(q,-c),fim_utc:at(q,0),cvd_base:2.5,delta_normalizado:0.25,...(s==="kraken.json"?{esperados:c,observados:c,cvd_cotacao:null}:{periodo_fonte:q,cvd_cotacao:250,cvd_base_por_hora:1.25})}
+   }
+   if(p.includes("forca_relativa")){let [q,c]=horizons277[k];return {estado:"CONFIRMADO",periodo_fonte:q,razao:1.25,variacao_pct:2.5,janela:c,inicio_referencia_utc:at(q,-1-c),inicio_candle_utc:at(q,-1),fim_candle_utc:at(q,0),retorno_ativo_pct:3,retorno_referencia_pct:0.5}}
+   if(p[1]==="ranking_altcoins")return [{mercado:"BINANCE:ETHUSDT",variacao_relativa_pct:2.5,retorno_absoluto_pct:3,fim_utc:at("1h",0)}];
+   if(p[1]==="analitica_p04_entrega")return "HABILITADO";
+   if(p[1]==="cobertura_modulos")return {tecnico_principal:25,tecnico_intradiario:15,tecnico_mensal:5}[p[2]];
+   if(s==="coinalyze.json"){
+     if(k==="funding_historico_ponderado_diario")return [{fim_exclusivo_utc:at("1d",0),valor_pct_8h_estimado:0.25,exchanges:["binance","okx"],oi_elegivel_usd:1000,participacao_no_oi_observado_pct:75,escopo:"AMOSTRA DE PERPÉTUOS",representatividade:"MAIORIA DO OI OBSERVADO"}];
+     if(p.includes("variacoes_oi"))return {exchanges:["binance","okx"],fim_exclusivo_utc:at("15m",0),variacao_pct:1.5};
+     if(k.startsWith("cvd_futures_"))return {delta_base:2.5,ancora_utc:at("15m",k.includes("1h")?-4:-16),fim_exclusivo_utc:at("15m",0),exchanges:["binance","okx"]};
+     return [{fim_exclusivo_utc:at("15m",0),exchanges:["binance","okx"],...(k==="liquidacoes_15m"?{longs_usd:25,shorts_usd:10}:{oi_usd:1000})}]
+   }
+   if(s==="kraken.json"){
+     if(p.includes("open_interest"))return {estado:"CONFIRMADO",inicio_utc:at("15m",-{"15m":1,"1h":4,"4h":16,"24h":96,"7d":672}[k]),fim_utc:at("15m",0),base_pct:2.5,cotacao_pct:null};
+     let c={"15m":3,"1h":12,"4h":48,"24h":288}[k];return {estado:"CONFIRMADO",ancora_utc:at("5m",-c),fim_utc:at("5m",0),esperados:c,observados:c,volume_base:3.5,longs_base:2.5,shorts_base:1,estado_lado:"CONFIRMADO"}
+   }
+   throw Error("fixture path");
+ }
+ function base277(p){let k=p.at(-1);if(p[1]==="cobertura")return 45;if(k==="situacao")return "atualizado";if(k==="qualidade_dados")return "CONFIRMADO";if(k==="inicio_fechado_esperado_utc")return time277(v.boundary(cut,p[4],-1));if(k==="tendencia")return "altista";return k.startsWith("rsi")?42.5:2}
+ function set277(obj,path,value){let x=obj;for(let k of path.slice(0,-1)){if(!Object.hasOwn(x,k))x[k]={};x=x[k]}x[path.at(-1)]=value}
+ function fixture277(selected=v.analyticPaths().filter(eligible277),opts={}){
+   let x=mk(),a=x.anchor.identity,cat=v.catalog("FULL",2),policy={version:2,scope:a.scope,purpose:"TRADER_PESSOAL_NAO_COMERCIAL",grants:[...v.baselinePaths(),...selected].map(p=>({source:p[0],path:p.slice(1),from_s:cut-1,until_s:opts.expired?.has(JSON.stringify(p))?cut+110:cut+3600,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false},evidence:h}))};
+   if(opts.editPolicy)opts.editPolicy(policy);
+   x.anchor.policyRaw=v.canon(policy);a.policy_sha256=v.digest(x.anchor.policyRaw);
+   let sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}])),values={},paths={},deadline={},grants=new Map(policy.grants.map(r=>[JSON.stringify([r.source,...r.path]),r]));
+   for(let p of [...v.baselinePaths(),...selected]){
+     let label=Object.keys(cat).find(l=>cat[l].every((k,i)=>p[i]===k));if(!label)throw Error("catalog");
+     if(opts.only&&!opts.only.includes(label))continue;
+     let rel=p.slice(cat[label].length),val=v.analyticPaths().some(q=>JSON.stringify(q)===JSON.stringify(p))?sample277(p):base277(p);
+     if(!values[label]){values[label]={};paths[label]=[];deadline[label]=cut+3600}
+     set277(values[label],rel,val);paths[label].push(rel);deadline[label]=Math.min(deadline[label],grants.get(JSON.stringify(p))?.until_s??cut+3600);
+   }
+   // Group pages by market / sidecar asset. No payload for NA rows.
+   let buckets=new Map();for(let [l,val] of Object.entries(values)){let key=l.startsWith("market/")?l.split("/").slice(0,2).join("/"):l.startsWith("report/")?"report":l;
+     if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push({section:l,path:[],value:val})}
+   for(let k of Object.keys(x.files))delete x.files[k];let measures={},n=0;
+   for(let rows of buckets.values()){
+     let name="parts/"+String(n++).padStart(5,"0")+".json",raw=raw277({items:rows});x.files[name]=raw;measures[name]=v.measure(raw);
+     rows.forEach((o,i)=>{let l=o.section;sections[l]={...sections[l],state:"DISPONIVEL",reason:null,origin_cut:cut,valid_until:deadline[l],reused:false,projection:"PARCIAL",value:v.measure(raw277(o.value)),parts:[{file:name,item:i,path:[]}],grant_paths:paths[l].sort((a,b)=>{for(let i=0;i<Math.min(a.length,b.length);i++){if(a[i]!==b[i])return a[i]<b[i]?-1:1}return a.length-b.length}),limited:false}})
+   }
+   x.index.version=2;x.index.sections=sections;x.index.files=measures;x.index.coverage={section:"report/cobertura",state:sections["report/cobertura"].state,reason:sections["report/cobertura"].reason};
+   const over={version:2,identity:a,authorization_operational:false,producer_status:"PROVISORIO",valid_until:x.index.valid_until,coverage:x.index.coverage,context:x.index.context,families:{},limitations:x.index.limitations,detailed_index:"index.json",page_pattern:"parts/NNNNN.json"};
+   x.files["overview.json"]=v.canon(over);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;
+   x.labels=Object.keys(values);x.values=values;x.policy=policy;x.seal();
+   x.repack=(label,mutate)=>{let row=sections[label],part=row.parts[0],page=JSON.parse(x.files[part.file]);mutate(page.items[part.item].value);let raw=raw277(page);x.files[part.file]=raw;measures[part.file]=v.measure(raw);row.value=v.measure(raw277(page.items[part.item].value));x.seal()};
+   return x
+ }
+ await test("DEC277 typed analytical paths and causal semantic fixtures",async()=>{
+   let positives=0,negatives=0,families={};
+   for(let p of v.analyticPaths()){
+     let x=sample277(p),shape=v.analyticShape(p),key=p[0]==="radar.json"?p.includes("periodos")?p[5]:p[3]??p[1]:p[0]+"/"+p[3];
+     try{yes(v.validateAnalytic(p,raw277({value:x}),cut))}catch(e){throw Error(p.join("/")+" "+e)}
+     positives++;families[key]=(families[key]||0)+1;
+     let bad=shape.type==="record"||shape.type==="record_union"&&!Array.isArray(x)?{...x,raw:"invented"}:Array.isArray(x)?[...x,...Array(769).fill(null)]:true;
+     await reject(()=>v.validateAnalytic(p,raw277({value:bad}),cut));negatives++;
+   }
+   let p=v.analyticPaths().find(p=>p.includes("1M")&&p.includes("divergencias")),x=sample277(p);
+   for(let d of [-1,1]){let y=clone277(x),b=y.eventos[0].pivos[1];b.confirmado_em_utc=time277(v.boundary(Date.parse(b.confirmado_em_utc)/1000,"1M",d));await reject(()=>v.validateAnalytic(p,raw277({value:y}),cut));negatives++}
+   for(let state of ["NÃO ATINGIDO","DADOS INSUFICIENTES"])yes(v.validateAnalytic(p,raw277({value:{estado:state,pares_avaliados:state==="NÃO ATINGIDO"?1:0,eventos:[]}}),cut));
+   let pv=v.analyticPaths().find(p=>p.includes("preco_volume"));yes(v.validateAnalytic(pv,raw277({value:{estado:"DADOS INSUFICIENTES",eventos:[]}}),cut));
+   let q=v.analyticPaths().find(p=>p.includes("avwap"));for(let bad of [{unidade_cotacao:"USD"},{known_at_utc:sample277(q).anchor_start_utc},{fonte:"invented"},{volume_base_total:5}]){await reject(()=>v.validateAnalytic(q,raw277({value:{...sample277(q),...bad}}),cut));negatives++}
+   let co=v.analyticPaths().find(p=>p.at(-1)==="funding_historico_ponderado_diario");for(let bad of [["okx","binance"],["binance","binance"],["kraken"]]){let y=sample277(co);y[0].exchanges=bad;await reject(()=>v.validateAnalytic(co,raw277({value:y}),cut));negatives++}
+   results.push({analyticalPositivePaths:positives,analyticalNegativeCases:negatives,families});
+ });
+ await test("DEC277 full grants, selective four assets, expiry and isolation",async()=>{
+   let start=Date.now(),x=fixture277(),o=await v.verify(x);
+   yes(v.baselinePaths().length===542&&v.analyticPaths().length===493&&x.policy.grants.length===756&&Object.keys(x.index.sections).length===171);
+   yes(x.labels.every(l=>o.sections[l].state==="DISPONIVEL"&&raw277(o.sections[l].data)===raw277(x.values[l]))&&o.authorization_operational===false&&o.v3==="NA_VERIFICACAO_INDEPENDENTE");
+   results.push({fixtureGrants:x.policy.grants.length,sections:x.labels.length,blobs:o.reads.length,bytes:o.bytes,largestPage:Math.max(...Object.values(x.index.files).map(m=>m.bytes)),elapsedMs:Date.now()-start});
+   // Every withheld structural path fails at claim, without reading its section.
+   let withheld=v.analyticPaths().filter(p=>!eligible277(p)),groups={};for(let p of withheld){let label=Object.keys(x.index.sections).find(l=>{let r=x.index.sections[l];return [r.source,...r.path].every((s,i)=>p[i]===s)});(groups[label]??=[]).push(p)}
+   yes(withheld.length===279);
+   for(let [label,ps] of Object.entries(groups)){let row=x.index.sections[label];row.grant_paths.push(...ps.map(p=>p.slice(row.path.length+1)));row.grant_paths.sort((a,b)=>{for(let i=0;i<Math.min(a.length,b.length);i++){if(a[i]!==b[i])return a[i]<b[i]?-1:1}return a.length-b.length})}
+   x.seal();let out=await v.verify({...x,labels:Object.keys(groups)});yes(Object.values(out.sections).every(r=>r.reason==="NA_VALIDACAO")&&out.reads.length===3);
+   results.push({withheldClaims:withheld.length,withheldSections:Object.keys(groups).length,withheldReadBlobs:out.reads.length});
+   let p=v.analyticPaths().find(p=>p.includes("avwap")),label="market/"+p[2]+"/"+p[4],expired=new Set([JSON.stringify(p)]);
+   x=fixture277([p],{expired,only:[label]});x.index.sections[label].limited=true;x.seal();out=await v.verify(x);yes(out.sections[label].state==="DISPONIVEL"&&!Object.hasOwn(out.sections[label].data,"avwap")&&out.sections[label].data.rsi14===42.5&&out.sections[label].valid_until===cut+3600&&out.section_limits[label]==="NA_LIMITE");
+   x.receipt.artifacts["radar-privado"].expires=cut+200;x.meta.list.artifacts[0].expires_at=time277(cut+200);x.receipt.valid_until=cut+200;x.seal();out=await v.verify(x);yes(out.sections[label].valid_until===cut+200);
+   x=fixture277([p],{expired,only:[label]});x.index.sections[label].valid_until=cut+109;x.seal();out=await v.verify(x);yes(out.sections[label].reason==="NA_VALIDACAO"&&out.reads.length===3);
+   x=fixture277([p],{expired,only:[label]});x.repack(label,value=>{value.avwap.slots[p.at(-1)].raw="forbidden"});out=await v.verify(x);yes(out.sections[label].reason==="NA_VALIDACAO");
+   x=fixture277([p],{only:[label]});x.index.sections[label].grant_paths.pop();x.seal();out=await v.verify(x);yes(out.sections[label].reason==="NA_VALIDACAO");
+   x=fixture277([p],{only:[label]});x.index.sections[label].grant_paths.push(x.index.sections[label].grant_paths[0]);x.seal();out=await v.verify(x);yes(out.sections[label].reason==="NA_VALIDACAO"&&out.reads.length===3);
+   let only=v.analyticPaths().find(p=>p[1]==="analitica_p04_entrega");x=fixture277([only],{expired:new Set([JSON.stringify(only)]),only:["report/analitica_p04_entrega"]});out=await v.verify(x);yes(out.sections[x.labels[0]].reason==="NA_EXPIRADO"&&out.reads.length===3);
+   for(let edit of [d=>d.grants.shift(),d=>d.grants.push(d.grants[0]),d=>d.grants[0].rights.reuse=true,d=>d.grants.push({...d.grants[0],path:["mercados"]}),d=>d.grants.push({...d.grants[0],source:"carteira.json",path:["patrimonio_usd"]})]){x=fixture277([],{only:["report/cobertura"],editPolicy:edit});await reject(()=>v.verify(x))}
+   x=fixture277([],{only:["report/cobertura"]});x.receipt.version=2;x.receipt.fase5={};x.seal();out=await v.verify(x);yes(out.sections["report/cobertura"].state==="DISPONIVEL"&&out.fase5.reason==="NA_VINCULO_INVALIDO");
+   x=fixture277([],{only:["report/cobertura"]});x.index.version=1;x.seal();await reject(()=>v.verify(x));
+   x=mk();out=await v.verify(x);yes(out.sections[x.label].data.rsi14===42&&!Object.hasOwn(out,"section_limits"));
+ });
+
+ // Test-only fixed DEFLATE encoder, no host dependency. Production decoder
+ // and all resource caps stay unchanged. Synthetic ASCII grant JSON only.
+ function compress277(raw){
+   let a=v.utf8(raw),out=[0x78,0x01],bits=0,n=0;
+   function put(x,k){bits|=x<<n;n+=k;while(n>=8){out.push(bits&255);bits>>>=8;n-=8}}
+   function rev(x,k){let r=0;while(k--){r=(r<<1)|(x&1);x>>>=1}return r}
+   function lit(x){let c,k;if(x<144){c=0x30+x;k=8}else if(x<256){c=0x190+x-144;k=9}else if(x<280){c=x-256;k=7}else{c=0xc0+x-280;k=8}put(rev(c,k),k)}
+   const lb=[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],le=[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],db=[1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],de=[0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+   put(1,1);put(1,2);let seen=new Map();
+   const key=i=>a[i]*65536+a[i+1]*256+a[i+2];
+   for(let i=0;i<a.length;){let last=seen.get(key(i)),len=0;
+     if(last!==undefined&&i-last<=32768){while(len<258&&i+len<a.length&&a[last+len]===a[i+len])len++}
+     if(len>=3){let l=lb.findLastIndex(x=>x<=len),d=db.findLastIndex(x=>x<=i-last);lit(257+l);put(len-lb[l],le[l]);put(rev(d,5),5);put(i-last-db[d],de[d]);for(let j=0;j<len;j++)if(i+j+2<a.length)seen.set(key(i+j),i+j);i+=len}
+     else{lit(a[i]);if(i+2<a.length)seen.set(key(i),i);i++}
+   }
+   lit(256);if(n)out.push(bits&255);let s1=1,s2=0;for(let x of a){s1=(s1+x)%65521;s2=(s2+s1)%65521}out.push(s2>>8,s2&255,s1>>8,s1&255);
+   const chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";let b64="";for(let i=0;i<out.length;i+=3){let x=out[i]*65536+(out[i+1]||0)*256+(out[i+2]||0);b64+=chars[x>>18]+chars[x>>12&63]+(i+1<out.length?chars[x>>6&63]:"=")+(i+2<out.length?chars[x&63]:"=")}return b64
+ }
+
+ await test("DEC277 authenticated V2 policy, four asset host budget and F5",async()=>{
+  const mode="FULL",time=n=>new Date(n*1000).toISOString().replace(".000Z","Z"),copy=o=>JSON.parse(JSON.stringify(o));
+   let x=fixture277(),a=x.anchor.identity,decision=cut+20,side=decision+86400,until=cut+3600;
+   if(mode==="PULSE"){
+    a.mode=mode;a.requested="AUTO";
+    let cat=v.catalog(mode);x.index.sections=Object.fromEntries(Object.entries(cat).map(([k,p])=>[k,{source:p[0],path:p.slice(1),state:"NA",reason:"NA_DIREITO_PENDENTE"}]));
+    x.index.files={};delete x.files[x.part];delete x.files["parts/00001.json"];
+    x.index.coverage={section:"technical/cobertura",state:"NA",reason:"NA_DIREITO_PENDENTE"};
+    let dt=new Date((cut+7200)*1000).toISOString().replace(".000Z","Z");
+    x.index.context={estado:"REFERENCIA_FULL",referencia_utc:new Date((cut-3600)*1000).toISOString().replace(".000Z","Z"),expira_em_utc:dt,artefato_origem:{id:99,sha256:h,expira_em_utc:dt},origem:{run_id:99,motor_sha:engine,workflow_sha:dispatcher,radar_sha256:h},sha256:h};
+    let o=JSON.parse(x.files["overview.json"]);o.identity=a;o.context=x.index.context;o.coverage=x.index.coverage;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview;x.labels=["technical/cobertura"];
+   }else{a.requested="FULL";let o=JSON.parse(x.files["overview.json"]);o.identity=a;x.files["overview.json"]=v.canon(o);x.index.overview=v.measure(x.files["overview.json"]);x.receipt.overview=x.index.overview}
+   let ids=v.series.map((id,i)=>({id,i})).filter(({id})=>id.period==="4h"||mode==="FULL"&&id.period==="1d"),all=v.series.filter(id=>["4h","1d"].includes(id.period));
+   let fPolicy=v.canon({version:1,scope:a.scope,purpose:"ANALISE_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,decision_sha256:h,rights:{calculation:true,derived:true,private_export:true,ai:true,textual:false,quality:true,reuse:false}}))});
+   let gPolicy=v.canon({version:1,scope:a.scope,purpose:"TRADER_F5_PESSOAL_NAO_COMERCIAL",grants:all.map(identity=>({identity,from_s:cut-2*86400,until_s:until,evidence:h,rights:{git_storage:true,ai_analysis:true,derived_export:true,reuse:false}}))});
+   let auth={repo:REPO,workflow:WF,engine,tree,dispatcher,workflow_sha256:h,launcher_sha256:h,run_id:a.run_id,cut,mode:a.mode,scope:a.scope,policy_sha256:v.digest(fPolicy)},gitHash=v.digest(gPolicy),dig={f5_policy_sha256:auth.policy_sha256,git_policy_sha256:gitHash},legacy={"manifesto_incremental.json":{sha256:h,bytes:100},[mode==="FULL"?"radar.json":"pulso_privado.json"]:{sha256:h,bytes:200}};
+   x.anchor.f5={authority:auth,policyRaw:fPolicy,gitPolicyRaw:gPolicy,gitPolicyHash:gitHash,legacy};
+   let art={...x.meta.list.artifacts[0],id:103,name:"fase5-privado"};x.meta.list.artifacts.push(art);x.meta.list.total_count++;x.meta.details[103]=art;
+   let rows=Object.fromEntries(v.fLabels.map((label,i)=>[label,{state:"NA",reason:mode==="PULSE"&&v.series[i].period!=="4h"?"NA_NAO_COLETADO":"NA_DIREITO_PENDENTE"}]));
+   for(let {id,i} of ids){let last=v.boundary(cut,id.period),path=v.seriesPath(i),value={estado:"AVALIADO",identity:id,known_at_s:decision,valid_until_s:until,first_s:v.boundary(cut,id.period,-1),last_s:last,count:1,input_sha256:h,decision_sha256:h,l1:{estado:"NA",motivo:"NA_AQUECIMENTO"},l6:{estado:"NA",motivo:"NA_DIREITO_PENDENTE"}};x.files[path]=v.canon(value);rows[v.fLabels[i]]={state:"DISPONIVEL",path,measurement:v.measure(x.files[path]),known_at_s:decision,valid_until:until}}
+   let quality={escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:ids.length,esperados:ids.length},known_at_s:decision,valid_until_s:until};
+   x.files["f5/quality.json"]=v.canon(quality);
+   let d={version:1,status:"PROVISORIO",authorization_operational:false,identity:auth,legacy,local_original:{payload:{sha256:h,bytes:100},manifest:{sha256:h,bytes:100}},decision_s:decision,sidecar_until:side,valid_until:until,sections:rows,quality:{state:"DISPONIVEL",path:"f5/quality.json",measurement:v.measure(x.files["f5/quality.json"]),valid_until:until},...dig};
+   x.files["f5/index.json"]=v.canon(d);x.receipt.version=2;x.receipt.fase5={index:v.measure(x.files["f5/index.json"]),artifact:v.artifacts(a,x.meta,now,true)["fase5-privado"],valid_until:until,...dig};let l=v.fLabels[ids[0].i];x.f5Labels=[l,"quality",v.fLabels[2]];x.seal();
+
+   const wf="synthetic pinned workflow B1 F5\n",launch=Object.entries({ENGINE:engine,TRADER_POLICY_SHA256:a.policy_sha256,F5_POLICY_SHA256:auth.policy_sha256,F5_GIT_POLICY_SHA256:gitHash}).map(([k,z])=>k+' = "'+z+'"\n').join("")+declaration("TRADER_POLICY",compress277(x.anchor.policyRaw),true)+declaration("F5_POLICY",fPolicy)+declaration("F5_GIT_POLICY",gPolicy);
+   auth.workflow_sha256=v.digest(wf);auth.launcher_sha256=v.digest(launch);x.files["f5/index.json"]=v.canon(d);x.receipt.fase5.index=v.measure(x.files["f5/index.json"]);x.seal();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:auth.workflow_sha256,launcherHash:auth.launcher_sha256,f5PolicyHash:auth.policy_sha256,f5GitPolicyHash:gitHash};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:release.f5PolicyHash,f5_git_policy_sha256:release.f5GitPolicyHash},files:legacy,artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   const jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   const raw=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]].map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+
+   const f=dispatcherFixture(wf,launch),pins={...release,codeAuthority:{...f.policy,version:2}};delete pins.dispatcher;
+   routes[root+"/git/commits/"+f.baseline]={sha:f.baseline,tree:{sha:f.b.sha},parents:[]};
+   routes[root+"/git/commits/"+dispatcher]={sha:dispatcher,tree:{sha:f.next.sha},parents:[{sha:f.baseline}]};
+   routes[root+"/git/trees/"+f.b.sha+"?recursive=1"]=f.b;
+   routes[root+"/git/trees/"+f.next.sha+"?recursive=1"]=f.next;
+
+   const comparePath=root+"/compare/"+f.baseline+"..."+dispatcher+"?per_page=1&page=2";
+   routes[comparePath]={url:comparePath.split("?")[0],base_commit:{sha:f.baseline},merge_base_commit:{sha:f.baseline},status:"ahead",ahead_by:12345,behind_by:0,total_commits:12345,commits:[{sha:"2".repeat(40)}]};
+
+   const baseRows=copy(x.meta.list.artifacts);let calls=[],bytes=0,stages=[],tick=now,viewReads=0;
+   const consumer=createConnectorConsumer(createVerifier);
+   function response(s,blob=false){bytes+=v.utf8(s).length;return blob?{result:{content:s,sha:v.oid(s),encoding:"utf-8"}}:{result:{content:s}}}
+   const opts={release:pins,seenRuns:[],now,clock:()=>tick,labels:x.labels,f5Labels:[l,"quality",v.fLabels[2]],fixture:true,
+     fetch:async({url})=>{calls.push(url);let r;if(url.includes("/actions/artifacts?per_page=100&page=")){r={total_count:baseRows.length,artifacts:copy(baseRows)}}else{yes(Object.hasOwn(routes,url));r=copy(routes[url])}return response(JSON.stringify(r))},
+     fetchFile:async({repository_full_name,path,ref})=>{calls.push(path);let s;if(repository_full_name==="Tawfik-Metwally/crypto-radar-knowledge"){yes(ref==="main"&&path==="research/DEC276_CURSOR_DIAGNOSTICO.json");s=JSON.stringify({version:1,namespace:"DEC276-CONSUMO-REAL-DIAG",authorization_operational:false,seenRuns:[]})}else if(ref===dispatcher){s=path===WF?wf:launch}else{yes(ref===commit);viewReads++;s=x.files[path]}return response(s,true)},
+     fetchJobLogs:async()=>{calls.push("log");return response(raw)}};
+   async function complete(options){calls=[];bytes=0;stages=[];viewReads=0;let s=consumer.startAutonomous(options),o;do{o=await s.advance();if(o.state==="CONTINUE")stages.push({stage:o.descriptor.stage,calls:o.descriptor.phaseCalls,bytes:o.descriptor.phaseBytes})}while(o.state==="CONTINUE");return o}
+   let labels=["BTC","ETH","PENDLE","FET"].map(a=>"market/BINANCE:"+a+"USDT/4h").concat("report/cobertura"),start=Date.now();
+   let out=await complete({...opts,labels});yes(labels.every(l=>out.sections[l].state==="DISPONIVEL")&&out.fase5.state==="DISPONIVEL"&&out.fase5.sections[l].state==="DISPONIVEL"&&out.fase5.sections.quality.state==="DISPONIVEL"&&out.transport.callCount===calls.length&&out.transport.byteCount===bytes&&out.transport.phases===6&&out.authorization_operational===false);
+   results.push({spotFourAssets:{labels:labels.length,transport:out.transport,stages,viewBytes:out.bytes,elapsedMs:Date.now()-start},policyBytes:v.utf8(x.anchor.policyRaw).length,launcherBytes:v.utf8(launch).length});
+   labels=["BTC","ETH","PENDLE","FET"].flatMap(a=>["coinalyze/"+a,"kraken/"+a]).concat("report/cobertura");start=Date.now();out=await complete({...opts,labels,f5Labels:[]});
+   yes(labels.every(l=>out.sections[l].state==="DISPONIVEL")&&out.transport.callCount===calls.length&&out.transport.byteCount===bytes&&out.fase5.state==="DISPONIVEL");
+   results.push({derivativesFourAssets:{labels:labels.length,transport:out.transport,stages,viewBytes:out.bytes,elapsedMs:Date.now()-start}});
+   let err="";try{await complete(opts)}catch(e){err=String(e)}yes(err.includes("HOST_CALL_BUDGET"));results.push({broadSelectionBlocked:err,actualCalls:calls.length,viewReads});
+ });
+
+ await test("DEC277 structural cap, fragments and sorted denied rights",async()=>{
+   let x=fixture277(v.analyticPaths()),start=Date.now(),o=await v.verify(x);
+   yes(x.policy.grants.length===1035&&Object.keys(o.sections).length===x.labels.length&&x.labels.every(l=>o.sections[l].state==="DISPONIVEL"&&raw277(o.sections[l].data)===raw277(x.values[l])));
+   results.push({allStructuralGrants:1035,availableSections:x.labels.length,viewBytes:o.bytes,viewBlobs:o.reads.length,elapsedMs:Date.now()-start});
+   // Split a typed array across fragments, including a float. The complete
+   // canonical value has to match before authorization or expiry filtering.
+   let path=v.analyticPaths().find(p=>p.at(-1)==="funding_historico_ponderado_diario"),label="coinalyze/"+path[2];
+   x=fixture277([path],{only:[label]});let row=x.index.sections[label],file=row.parts[0].file,record=x.values[label][path.at(-1)][0];
+   let items=Object.entries(record).map(([k,value])=>({section:label,path:[path.at(-1),0,k],value}));
+   x.files[file]=raw277({items});x.index.files[file]=v.measure(x.files[file]);row.parts=items.map((item,i)=>({file,item:i,path:item.path}));x.seal();o=await v.verify(x);yes(raw277(o.sections[label].data)===raw277(x.values[label]));
+   let gap=clone277(items);gap.forEach(r=>r.path[1]=1);x.files[file]=raw277({items:gap});x.index.files[file]=v.measure(x.files[file]);row.parts=gap.map((item,i)=>({file,item:i,path:item.path}));x.seal();await reject(()=>v.verify(x));
+   x=fixture277([path],{only:[label],editPolicy:d=>{d.grants.at(-1).rights.ai_analysis=false}});o=await v.verify(x);yes(o.sections[label].reason==="NA_VALIDACAO"&&o.reads.length===3);
+   // Explicit NA_LIMITE and NA_VALIDACAO index states are not payloads.
+   x=fixture277([],{only:["report/cobertura"]});
+   x.index.sections["coinalyze/BTC"].reason="NA_LIMITE";x.index.sections["kraken/BTC"].reason="NA_VALIDACAO";x.seal();
+   o=await v.verify({...x,labels:["coinalyze/BTC","kraken/BTC","portfolio/patrimonio_usd","history/technical"]});
+   yes(o.sections["coinalyze/BTC"].reason==="NA_LIMITE"&&o.sections["kraken/BTC"].reason==="NA_VALIDACAO"&&o.sections["portfolio/patrimonio_usd"].state==="NA"&&o.sections["history/technical"].state==="NA"&&o.reads.length===3);
+ });
+ return exportFixtures?{results,fixtures}:results;
+}
+
+// External Python-generated corpus runner. Data is JSON, not executable JS.
+// No source evaluation, network or writes; the caller supplies the verifier.
+async function runDEC277Oracle(createVerifier,bundle){
+ const v=createVerifier(),sort=x=>Array.isArray(x)?x.map(sort):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,sort(x[k])])):x;
+ const same=(a,b)=>JSON.stringify(sort(a))===JSON.stringify(sort(b)),need=(p,msg)=>{if(!p)throw Error(msg)};
+ need(bundle&&bundle.version===1&&bundle.producer==="edaafbe46c4d305d3b426df728a20cf3e1e457f8"&&Array.isArray(bundle.cases)&&bundle.cases.length>0,"ORACLE_BUNDLE");
+ const results=[];
+ for(let c of bundle.cases){
+   let output=await v.verify({anchor:c.anchor,meta:c.meta,now:c.now,labels:c.labels,fixture:true,seenRuns:[],readBlob:(commit,path)=>{need(Object.hasOwn(c.files,path),"ORACLE_MISSING_BLOB");let raw=c.files[path];return {commit,path,raw,oid:v.oid(raw)}}});
+   need(output.authorization_operational===false&&output.v3==="NA_VERIFICACAO_INDEPENDENTE"&&same(output.sections,c.expected),"ORACLE_SECTIONS:"+c.name);
+   need(same(output.section_limits||{},c.limited),"ORACLE_LIMITED:"+c.name);
+   need(same([...new Set(output.reads.filter(p=>p!=="overview.json"))].sort(),[...new Set(c.pythonReads)].sort()),"ORACLE_READS:"+c.name);
+   results.push({name:c.name,sections:c.labels.length,available:Object.values(output.sections).filter(r=>r.state==="DISPONIVEL").length,viewBytes:output.bytes,reads:output.reads.length,pass:true});
+ }
+ return results
+}
