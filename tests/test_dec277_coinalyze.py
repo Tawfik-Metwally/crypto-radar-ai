@@ -20,7 +20,7 @@ EXCLUDED = {"liquidacoes_15m", "oi_historico_15m"}
 PATHS = tuple(key for key in a.SPECS if key[0] == SOURCE and key[3] not in EXCLUDED)
 
 
-def collect_fixture(*, sparse=False):
+def collect_fixture(*, sparse=False, funding_weights=None):
     calls = Counter()
     instruments = {f"{asset}USDT.{code}": (asset, code) for asset, codes in VENUES.items() for code in codes}
     markets = [dict(symbol=symbol, symbol_on_exchange=f"{asset}USDT", base_asset=asset, exchange=code,
@@ -50,9 +50,14 @@ def collect_fixture(*, sparse=False):
                 if sparse and asset == "ETH":
                     anchors.discard(STOP-604800)
                 points = [dict(t=end-900, o=value, h=value, l=value, c=value)
-                          for end in sorted(anchors) for value in [200 if end == STOP else 100]]
+                          for end in sorted(anchors)
+                          for value in [funding_weights[code] if funding_weights is not None
+                                        and asset == "ETH" and end == DAY_CLOSE-2*86400
+                                        else 200 if end == STOP else 100]]
             elif endpoint == "funding-rate-history" and not (sparse and asset == "PENDLE"):
-                points = [dict(t=DAY_CLOSE-86400, o=0.01, h=0.01, l=0.01, c=0.01)]
+                days = 8 if funding_weights is not None and asset == "ETH" else 1
+                points = [dict(t=DAY_CLOSE-day*86400, o=0.01, h=0.01, l=0.01, c=0.01)
+                          for day in range(days, 0, -1)]
             elif endpoint == "ohlcv-history":
                 span = 3600 if sparse and asset == "PENDLE" else 8*86400
                 points = [dict(t=start, o=10, h=10, l=10, c=10, v=5, bv=3)

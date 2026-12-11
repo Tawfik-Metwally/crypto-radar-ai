@@ -4,7 +4,7 @@ Rules operate on already manifested observations. Source-only keys explicitly
 listed below are discarded at production and forbidden at the read boundary.
 """
 from dataclasses import dataclass
-from math import isclose, isfinite
+from math import inf, isclose, isfinite, nextafter
 
 from .avwap import SLOTS
 from .coinalyze import ASSETS, EXCHANGES
@@ -332,12 +332,35 @@ def coinalyze_venues(row, selected):
 
 
 def coinalyze_projection(key, value, document):
-    selected = document["ativos"][key[2]].get("exchanges_selecionadas")
+    asset = document["ativos"][key[2]]
+    selected = asset.get("exchanges_selecionadas")
     if key[3] == "funding_historico_ponderado_diario" and type(value) is list:
-        return [coinalyze_venues(row, selected) for row in value]
+        return [coinalyze_funding_share(coinalyze_venues(row, selected), asset, selected) for row in value]
     if key[3] in ("variacoes_oi", "cvd_futures_1h", "cvd_futures_4h"):
         return coinalyze_venues(value, selected)
     return value
+
+
+def coinalyze_funding_share(row, asset, selected):
+    field = "participacao_no_oi_observado_pct"
+    excess = nextafter(100.0, inf)
+    if row[field] != excess:
+        return row
+    history = asset.get("oi_historico_15m")
+    if type(history) is not list or type(selected) is not list:
+        raise ValueError("COINALYZE_OI_WITNESS")
+    matches = [item for item in history if item["fim_exclusivo_utc"] == row["fim_exclusivo_utc"]]
+    if len(matches) != 1:
+        raise ValueError("COINALYZE_OI_WITNESS")
+    witness = coinalyze_venues(matches[0], selected)
+    total, weight = witness["oi_usd"], row["oi_elegivel_usd"]
+    # The source uses these exact operands. Matching venues alone cannot
+    # establish that the published weight covered all observed open interest.
+    if (witness["exchanges"] != row["exchanges"] or type(total) not in (int, float)
+            or type(weight) not in (int, float) or not isfinite(total) or total <= 0
+            or total != weight or 100 * weight / total != excess):
+        raise ValueError("COINALYZE_OI_WITNESS")
+    return {**row, field: 100.0}
 
 
 def sampled_funding():
