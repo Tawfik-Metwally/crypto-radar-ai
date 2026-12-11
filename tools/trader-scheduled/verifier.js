@@ -35,14 +35,135 @@ function createVerifier(){
   const pulse="versao tipo estado motivo contexto_estrategico_ref derivativos derivativos_agregados dominancia mercado_global_coinmarketcap contexto_institucional sincronizacao_fontes comparacao historico_referencia solicitar_full motivos_full limitacao analitica_p04_entrega analitica_p04_referencia analitica_p04_carteira".split(" ");
   const mf="exchange par produto fonte_ohlcv capacidades tick_preco fonte_tick_preco operacional evidencia_informacional fluxo_cvd forca_relativa niveis_referencia macro_observacao".split(" ");
   const pf="versao referencia_utc estado_dados mercados_com_lacuna candle_faltante_utc caixa_usd caixa_reservado_usd caixa_disponivel_usd capital_inicial_usd patrimonio_usd exposicao_usd resultado_nao_realizado_usd realizado_usd retorno_pct buy_and_hold_usd buy_and_hold_pct excesso_vs_buy_and_hold_usd drawdown_max_pct taxas_usd pico_patrimonio_usd marcacoes_usd ultimo_fechamento_usd candles_verificados risco_operacional posicoes ordens_limite integridade_operacional".split(" ");
-  function catalog(mode){let out={},f=mode==="FULL"?"radar.json":"pulso_privado.json",p=mode==="FULL"?[]:["tecnico"];const add=(l,s,path)=>out[l]=[s,...path];for(let k of mode==="FULL"?full:pulse)add("report/"+k,f,[k]);if(p.length)for(let k of ["cobertura","estado","modulos_nao_avaliados","configuracao_sha256","escopo"])add("technical/"+k,f,[...p,k]);for(let m of markets){let root=[...p,"mercados",m];for(let k of mf)add("market/"+m+"/"+k,f,[...root,k]);for(let k of periods)add("market/"+m+"/"+k,f,[...root,"periodos",k])}for(let s of ["kraken","coinalyze"])add(s,s+".json",[]);for(let k of pf)add("portfolio/"+k,"carteira.json",[k]);add("context","contexto_estrategico.json",[]);for(let k of ["technical","swing"])add("history/"+k,"historico.sqlite3",[k]);return out}
+  function catalog(mode,version=1){let out={},f=mode==="FULL"?"radar.json":"pulso_privado.json",p=mode==="FULL"?[]:["tecnico"];const add=(l,s,path)=>out[l]=[s,...path];for(let k of mode==="FULL"?full:pulse)add("report/"+k,f,[k]);if(p.length)for(let k of ["cobertura","estado","modulos_nao_avaliados","configuracao_sha256","escopo"])add("technical/"+k,f,[...p,k]);for(let m of markets){let root=[...p,"mercados",m];for(let k of mf)add("market/"+m+"/"+k,f,[...root,k]);for(let k of periods)add("market/"+m+"/"+k,f,[...root,"periodos",k])}if(version===2){need(mode==="FULL","ANALYTIC_MODE");for(let asset of analytics.assets){add("coinalyze/"+asset,"coinalyze.json",["ativos",asset]);add("kraken/"+asset,"kraken.json",["mercados",analytics.symbols[asset]])}}else for(let s of ["kraken","coinalyze"])add(s,s+".json",[]);for(let k of pf)add("portfolio/"+k,"carteira.json",[k]);add("context","contexto_estrategico.json",[]);for(let k of ["technical","swing"])add("history/"+k,"historico.sqlite3",[k]);return out}
   const leaves=["situacao","qualidade_dados","fechados_consecutivos","inicio_fechado_esperado_utc","rsi14","rsi14_anterior","volume_relativo","atr14","macd/linha","macd/sinal","macd/histograma","estrutura/estrutura_pivos/tendencia"].map(x=>x.split("/"));
   const rights=["git_storage","ai_analysis","derived_export","reuse"];
   const allowedRights=r=>exact(r,rights)&&rights.every(k=>typeof r[k]==="boolean")&&r.reuse===false;
   const grantKey=p=>JSON.stringify(p);
   function allowedLeaf(p){return p[0]==="radar.json"&&((p.length===3&&p[1]==="cobertura"&&["atualizados","esperados"].includes(p[2]))||(p[1]==="mercados"&&markets.includes(p[2])&&p[3]==="periodos"&&periods.includes(p[4])&&leaves.some(l=>eq(l,p.slice(5)))))}
   function leaf(p,v,cut){need(allowedLeaf(p),"LEAF");let k=p[p.length-1],n=numeric(v);if(p[1]==="cobertura"){need(integer(v)&&(k==="esperados"?v===45:v>=0&&v<=45),"COVERAGE");return}let enums={situacao:["atualizado","atrasado","indisponível"],qualidade_dados:["CONFIRMADO","FONTE INDISPONÍVEL","DADOS INSUFICIENTES","DADOS ATRASADOS"],tendencia:["indeterminada","altista","baixista","lateralizada"]};if(own(enums,k))need(enums[k].includes(v),"ENUM");else if(k==="inicio_fechado_esperado_utc")need(v===utc(boundary(cut,p[4],-1)),"BOUNDARY");else if(k==="fechados_consecutivos")need(integer(v)&&v>=0,"COUNT");else need(Number.isFinite(n)&&(!k.startsWith("rsi14")||n>=0&&n<=100)&&(!["volume_relativo","atr14"].includes(k)||n>=0),"LEAF_VALUE")}
-  function policy(raw,a){need(digest(raw)===a.policy_sha256,"POLICY_HASH");let p=parse(raw,2*M);need(exact(p,["version","scope","purpose","grants"])&&p.version===1&&p.scope===a.scope&&p.purpose==="TRADER_PESSOAL_NAO_COMERCIAL"&&Array.isArray(p.grants)&&p.grants.length<=542,"POLICY");let g=new Map();for(let r of p.grants){need(exact(r,["source","path","from_s","until_s","rights","evidence"])&&Array.isArray(r.path)&&r.path.every(x=>typeof x==="string")&&allowedRights(r.rights)&&hex(r.evidence)&&clock(r.from_s)&&clock(r.until_s)&&r.from_s<r.until_s,"GRANT");let path=[r.source,...r.path],k=grantKey(path);need(allowedLeaf(path)&&!g.has(k),"GRANT_SCOPE");g.set(k,r)}return g}
+  function createAnalytics(){
+    const R=(type,attrs={},check=null)=>({type,...attrs,check});
+    const primitive=type=>R(type), E=(...values)=>R("enum",{values}), N=value=>R("nullable",{value}), B=(lo,hi)=>R("bounded_number",{inclusive:[lo,hi]}), A=(items,max_items,check=null)=>R("array",{items,max_items},check), O=(keys,check=null)=>R("record",{keys},check), U=(...variants)=>R("record_union",{variants});
+    const num=primitive("number"),pos=primitive("positive"),non=primitive("nonnegative"),count=primitive("count"),date=primitive("utc"),id=primitive("identifier"),nil=primitive("null"),nd=N(date),conf=E("CONFIRMADO");
+    const symbols={BTC:"PF_XBTUSD",ETH:"PF_ETHUSD",PENDLE:"PF_PENDLEUSD",FET:"PF_FETUSD"},assets=Object.keys(symbols),bit=markets[0],bench=markets[1],eth="BINANCE:ETHUSDT",spot="https://data-api.binance.vision/api/v3/klines";
+    const windows={"15m":["5m",3],"1h":["5m",12],"4h":["5m",48],"12h":["5m",144],"24h":["15m",96],"7d":["1h",168]},horizons={"1h":["1h",1],"4h":["1h",4],"12h":["1h",12],"24h":["1h",24],"48h":["1h",48],"7d":["1h",168],"30d":["1d",30]};
+    const scopes=["binance_analytics","kraken_premium","portfolio_diagnostic"],trend=["indeterminada","altista","baixista","lateralizada"],states=["CONFIRMADO","EM FORMAÇÃO","INVALIDADO"],follow={"EM FORMAÇÃO":null,"INVALIDADO":"FALSA RUPTURA","CONFIRMADO":"RETESTE","SEM CONFIRMAÇÃO NA JANELA":null};
+    const unique=(rows,key)=>new Set(rows.map(key)).size===rows.length;
+    const ordered=(rows,key,reverse=false)=>rows.every((x,i)=>!i||(reverse?key(rows[i-1])>=key(x):key(rows[i-1])<=key(x)));
+    const n=numeric, epoch=ts, close=(cut,p)=>boundary(cut,p), lag=(r,c,p,a,b,k=1)=>epoch(r[b])===close(c,p)&&epoch(r[a])===boundary(epoch(r[b]),p,-k);
+    const isclose=(a,b,rel,abs=0)=>a===b||Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=Math.max(abs,rel*Math.abs(a),rel*Math.abs(b));
+    const differenceEqual=(a,b,c)=>integer(a)&&integer(b)&&Number.isInteger(n(c))?((BigInt(a)-BigInt(b))<0n?BigInt(b)-BigInt(a):BigInt(a)-BigInt(b))===BigInt(n(c)):Math.abs(n(a)-n(b))===n(c);
+    function pivot(p,expected=null,confirmed=false,indicator=null){
+      return O({inicio_utc:date,preco:pos,tipo:E("topo","fundo"),confirmado_em_utc:nd,...(indicator?{indicador:indicator==="rsi14"?B(0,100):num}:{})},(r,c)=>{
+        let start=epoch(r.inicio_utc),last=close(c,p),at=boundary(start,p,3);
+        return start===boundary(start,p)&&start<last&&(!expected||r.tipo===expected)&&(r.confirmado_em_utc===null?!confirmed&&at>last:epoch(r.confirmado_em_utc)===at&&at<=last)
+      });
+    }
+    function divergence(m,p,i){
+      let categories=["altista_classica","altista_oculta","baixista_classica","baixista_oculta"];
+      let event=O({id,periodo:E(p),indicador:E(i),tipo:E(...categories),estado:E(...states),pivos:A(pivot(p,null,false,i),2),distancia_barras:count,distancia_segundos:count,nivel_invalidacao:pos,invalidado_em_utc:nd},r=>{
+        if(r.pivos.length!==2)return false;let [a,b]=r.pivos,x=epoch(a.inicio_utc),y=epoch(b.inicio_utc),[direction,category]=r.tipo.split("_"),kind=direction==="altista"?"fundo":"topo",price=n(b.preco)-n(a.preco),change=n(b.indicador)-n(a.indicador),confirmed=b.confirmado_em_utc,invalid=r.invalidado_em_utc;
+        return a.tipo===kind&&b.tipo===kind&&a.confirmado_em_utc!==null&&epoch(a.confirmado_em_utc)<=y&&x<y&&r.distancia_segundos===y-x&&r.distancia_barras>2&&boundary(x,p,r.distancia_barras)===y&&r.id===m+"/"+p+"/"+i+"/"+r.tipo+"/"+x+"/"+y&&price*change<0&&(category==="classica")===(kind==="fundo"?price<0:price>0)&&n(r.nivel_invalidacao)===n(b.preco)&&r.estado===(confirmed===null?"EM FORMAÇÃO":invalid?"INVALIDADO":"CONFIRMADO")&&(invalid===null||confirmed!==null&&epoch(confirmed)<epoch(invalid)&&epoch(invalid)===boundary(epoch(invalid),p));
+      });
+      return O({estado:E(...states,"NÃO ATINGIDO","DADOS INSUFICIENTES"),pares_avaliados:count,eventos:A(event,12,rows=>unique(rows,r=>r.tipo+"/"+r.estado))},r=>r.pares_avaliados>=r.eventos.length&&r.estado===(states.find(s=>r.eventos.some(e=>e.estado===s))||(r.pares_avaliados?"NÃO ATINGIDO":"DADOS INSUFICIENTES")));
+    }
+    function breakouts(m,p){
+      let base={estado:E(...Object.keys(follow)),janela_candles:count,margem:non,toque_em_utc:nd,resolvido_em_utc:nd};
+      let followup=r=>r.janela_candles===12&&(r.tipo??null)===follow[r.estado]&&(r.resolvido_em_utc===null)===(r.estado==="EM FORMAÇÃO")&&(r.toque_em_utc===null||r.resolvido_em_utc===null||epoch(r.toque_em_utc)<epoch(r.resolvido_em_utc))&&(r.estado!=="CONFIRMADO"||r.toque_em_utc!==null);
+      let variants=[...new Set(Object.values(follow))].map(k=>O({...base,...(k?{tipo:E(k)}:{})},followup));
+      let event=O({id,tipo:E("BOS","CHoCH","ROMPIMENTO"),direcao:E("altista","baixista"),tendencia_anterior:E(...trend),ocorrido_em_utc:date,confirmado_em_utc:date,pivo:pivot(p,null,true),limiar:num,atr_anterior:non,acompanhamento:U(...variants)},r=>{
+        let t=r.pivo,f=r.acompanhamento,start=epoch(r.ocorrido_em_utc),end=epoch(r.confirmado_em_utc),top=r.direcao==="altista";
+        return t.tipo===(top?"topo":"fundo")&&epoch(t.confirmado_em_utc)<=start&&start===boundary(start,p)&&end===boundary(start,p,1)&&r.id===m+"/"+p+"/estrutura/"+t.tipo+"/"+epoch(t.inicio_utc)+"/"+start&&r.tipo===(r.tendencia_anterior===r.direcao?"BOS":trend.slice(1,3).includes(r.tendencia_anterior)?"CHoCH":"ROMPIMENTO")&&(top?n(r.limiar)>=n(t.preco):n(r.limiar)<=n(t.preco))&&differenceEqual(r.limiar,t.preco,f.margem)&&[f.toque_em_utc,f.resolvido_em_utc].every(v=>v===null||end<epoch(v)&&epoch(v)<=boundary(end,p,12)&&epoch(v)===boundary(epoch(v),p))
+      });
+      return A(event,5,rows=>unique(rows,r=>r.id)&&ordered(rows,r=>r.ocorrido_em_utc));
+    }
+    function priceVolume(p,aggression){
+      const event=O({tipo:E("SPRING","UPTHRUST","SELLING CLIMAX","BUYING CLIMAX","POSSÍVEL ABSORÇÃO"),direcao:E("altista","baixista"),estado:E("HIPÓTESE"),ocorrido_em_utc:date,observado_em_utc:date,pivo_referencia:pivot(p,null,true)},(r,c)=>{
+        const up=r.direcao==="altista",end=close(c,p),names=up?["SPRING","SELLING CLIMAX"]:["UPTHRUST","BUYING CLIMAX"];
+        return (names.includes(r.tipo)||aggression&&r.tipo==="POSSÍVEL ABSORÇÃO")&&r.pivo_referencia.tipo===(up?"fundo":"topo")&&epoch(r.observado_em_utc)===end&&epoch(r.ocorrido_em_utc)===boundary(end,p,-1)&&epoch(r.pivo_referencia.confirmado_em_utc)<=epoch(r.ocorrido_em_utc)
+      });
+      return U(O({estado:E("DADOS INSUFICIENTES"),eventos:A(event,0)}),O({estado:E("HIPÓTESE","SEM PADRÃO"),eventos:A(event,6,rows=>unique(rows,r=>r.tipo+"/"+r.direcao)),observacoes:O({volume_relativo:non,amplitude_atr_anterior:non,posicao_fechamento:N(B(0,1)),delta_normalizado_base:aggression?N(B(-1,1)):nil}),cobertura_agressao:E("CONFIRMADO","DADOS INSUFICIENTES")},r=>(r.eventos.length>0)===(r.estado==="HIPÓTESE")&&(r.cobertura_agressao==="CONFIRMADO"||r.observacoes.delta_normalizado_base===null)&&(aggression||r.cobertura_agressao==="DADOS INSUFICIENTES")));
+    }
+    function levels(p){return O({resistencia_usd:pos,suporte_inferior_usd:pos,suporte_superior_usd:pos,invalidacao_usd:pos,atr_anterior:pos,topo:pivot(p,"topo",true),fundo:pivot(p,"fundo",true),disponiveis_em_utc:date},(r,c)=>{
+      let avail=epoch(r.disponiveis_em_utc),a=n(r.invalidacao_usd),b=n(r.suporte_inferior_usd),d=n(r.suporte_superior_usd),e=n(r.resistencia_usd),atr=n(r.atr_anterior);
+      return avail===boundary(c,p,-1)&&Math.max(epoch(r.topo.confirmado_em_utc),epoch(r.fundo.confirmado_em_utc))<=avail&&0<a&&a<b&&b===n(r.fundo.preco)&&b<d&&d<e&&e===n(r.topo.preco)&&isclose(d,b+.25*atr,1e-12)&&isclose(a,b-atr,1e-12)
+    })}
+    function flow(p,k,futures=false){return O({estado:conf,ancora_utc:date,fim_utc:date,cvd_base:num,delta_normalizado:N(B(-1,1)),...(futures?{esperados:count,observados:count,cvd_cotacao:nil}:{periodo_fonte:E(p),cvd_cotacao:num,cvd_base_por_hora:num})},(r,c)=>lag(r,c,p,"ancora_utc","fim_utc",k)&&(!futures||r.esperados===k&&r.observados===k))}
+    function strength(p,k){return O({estado:conf,periodo_fonte:E(p),razao:pos,variacao_pct:num,janela:count,inicio_referencia_utc:date,inicio_candle_utc:date,fim_candle_utc:date,retorno_ativo_pct:num,retorno_referencia_pct:num},(r,c)=>r.janela===k&&lag(r,c,p,"inicio_candle_utc","fim_candle_utc")&&epoch(r.inicio_referencia_utc)===boundary(epoch(r.inicio_candle_utc),p,-k))}
+    function avwap(m,p,k){return O({estado:E("CALCULADO"),mercado:E(m),fonte:E(spot),produto:E("spot"),periodo:E(p),unidade_base:E(m.split(":")[1].slice(0,-4)),unidade_cotacao:E("USDT"),tipo:E(k),id_ancora:id,anchor_start_utc:date,known_at_utc:date,fim_exclusivo_utc:date,candles_esperados:count,candles_validos:count,valor:pos,distancia_pct:num,inclinacao_pct_1bar:N(num),cruzamento:N(E("ACIMA","ABAIXO","NENHUM"))},(r,c)=>{
+      let a=epoch(r.anchor_start_utc),b=epoch(r.known_at_utc),e=epoch(r.fim_exclusivo_utc);return a===boundary(a,p)&&a<b&&b<=e&&e===close(c,p)&&b===boundary(a,p,p==="4h"?3:1)&&r.id_ancora===m+"/"+p+"/"+k+"/"+a+"/"+b&&r.candles_esperados===r.candles_validos&&r.candles_validos===Math.floor((e-a)/steps[p])&&r.candles_validos>0
+    })}
+    const venues=A(E("binance","bybit","okx","hyperliquid"),4,rows=>unique(rows,x=>x)&&ordered(rows,x=>x));
+    const funding=O({fim_exclusivo_utc:date,valor_pct_8h_estimado:num,exchanges:venues,oi_elegivel_usd:pos,participacao_no_oi_observado_pct:B(0,100),escopo:E("AMOSTRA DE PERPÉTUOS"),representatividade:E("MINORIA DO OI OBSERVADO","MAIORIA DO OI OBSERVADO")},r=>epoch(r.fim_exclusivo_utc)%DAY===0&&r.exchanges.length>0&&(n(r.participacao_no_oi_observado_pct)<=50)===(r.representatividade==="MINORIA DO OI OBSERVADO"));
+    function samples(fields){return A(O({fim_exclusivo_utc:date,exchanges:venues,...fields}),768,(rows,c)=>{
+      let end=close(c,"15m"),stamps=rows.map(r=>epoch(r.fim_exclusivo_utc));return rows.length>0&&unique(stamps,x=>x)&&ordered(stamps,x=>x)&&stamps[stamps.length-1]===end&&stamps.every(t=>t%900===0&&end-8*DAY<t)&&rows.every(r=>r.exchanges.length>0)
+    })}
+    const rules=new Map();
+    function add(path,r){let key=grantKey(path);need(!rules.has(key),"ANALYTIC_DUP");rules.set(key,r)}
+    for(let m of markets){
+      let root=["radar.json","mercados",m];
+      for(let p of periods){let path=[...root,"periodos",p],swing=[...path,"estrutura","estrutura_pivos"];
+        for(let i of ["rsi14","macd"])add([...path,"divergencias",i],divergence(m,p,i));
+        add([...swing,"eventos"],breakouts(m,p));add([...swing,"resistencia"],pivot(p,"topo",true));add([...swing,"suporte"],pivot(p,"fundo",true));
+        add([...path,"estrutura","triangulo"],O({linha_superior:num,linha_inferior:num,fechamento:E("acima","abaixo","dentro")},r=>n(r.linha_inferior)<n(r.linha_superior)));
+        add([...path,"preco_volume"],priceVolume(p,m!==bit));
+        if(m!==bit){let slots=p==="1h"?{ruptura_altista_1h:"ruptura_altista"}:p==="4h"?{fundo_4h:"fundo",topo_4h:"topo"}:{};for(let [slot,k] of Object.entries(slots))add([...path,"avwap","slots",slot],avwap(m,p,k))}
+        if(m===bit&&p==="1h")add([...path,"estrutura","niveis_dinamicos"],levels(p));
+      }
+      if(m!==bit){for(let [k,[p,c]] of Object.entries(windows))add([...root,"fluxo_cvd","janelas",k],flow(p,c));
+        if(m!==bench)for(let ref of [bench,eth])if(ref!==m)for(let [k,[p,c]] of Object.entries(horizons))add([...root,"forca_relativa","janelas",ref,k],strength(p,c))}
+    }
+    add(["radar.json","ranking_altcoins","ativos"],A(O({mercado:E("BINANCE:ETHUSDT","BINANCE:PENDLEUSDT","BINANCE:FETUSDT"),variacao_relativa_pct:num,retorno_absoluto_pct:num,fim_utc:date},(r,c)=>epoch(r.fim_utc)===close(c,"1h")),3,rows=>unique(rows,r=>r.mercado)&&ordered(rows,r=>n(r.variacao_relativa_pct),true)));
+    for(let s of scopes)add(["radar.json","analitica_p04_entrega","estado_por_escopo",s],E("HABILITADO","NAO_HABILITADO"));
+    for(let [k,c] of [["tecnico_principal",25],["tecnico_intradiario",15],["tecnico_mensal",5]])for(let f of ["atualizados","esperados"])add(["radar.json","cobertura_modulos",k,f],R("count",{},v=>f==="esperados"?v===c:v<=c));
+    for(let asset of assets){let root=["coinalyze.json","ativos",asset];
+      add([...root,"funding_historico_ponderado_diario"],A(funding,90,rows=>rows.length>0&&unique(rows,r=>r.fim_exclusivo_utc)&&ordered(rows,r=>r.fim_exclusivo_utc)));
+      for(let h of [1,4,24,168])add([...root,"variacoes_oi",h+"h"],O({exchanges:venues,fim_exclusivo_utc:date,variacao_pct:num},(r,c)=>r.exchanges.length>0&&epoch(r.fim_exclusivo_utc)===close(c,"15m")));
+      for(let h of [1,4])add([...root,"cvd_futures_"+h+"h"],O({delta_base:num,ancora_utc:date,fim_exclusivo_utc:date,exchanges:venues},(r,c)=>r.exchanges.length>0&&lag(r,c,"15m","ancora_utc","fim_exclusivo_utc",h*4)));
+      add([...root,"liquidacoes_15m"],samples({longs_usd:non,shorts_usd:non}));add([...root,"oi_historico_15m"],samples({oi_usd:non}));
+      root=["kraken.json","mercados",symbols[asset]];
+      for(let [k,[p,c]] of Object.entries(windows))add([...root,"fluxo_cvd","janelas",k],flow(k==="24h"?"5m":p,k==="24h"?288:c,true));
+      for(let [k,c] of [["15m",1],["1h",4],["4h",16],["24h",96],["7d",672]])add([...root,"open_interest","variacoes",k],O({estado:conf,inicio_utc:date,fim_utc:date,base_pct:num,cotacao_pct:nil},(r,t)=>lag(r,t,"15m","inicio_utc","fim_utc",c)));
+      for(let [k,c] of [["15m",3],["1h",12],["4h",48],["24h",288]])add([...root,"liquidacoes","janelas",k],O({estado:conf,ancora_utc:date,fim_utc:date,esperados:count,observados:count,volume_base:non,longs_base:non,shorts_base:non,estado_lado:conf},(r,t)=>lag(r,t,"5m","ancora_utc","fim_utc",c)&&r.esperados===c&&r.observados===c&&isclose(n(r.longs_base)+n(r.shorts_base),n(r.volume_base),1e-6,1e-12)));
+    }
+    const basePaths=[["radar.json","cobertura","atualizados"],["radar.json","cobertura","esperados"],...markets.flatMap(m=>periods.flatMap(p=>leaves.map(l=>["radar.json","mercados",m,"periodos",p,...l])))];
+    need(rules.size===493&&basePaths.length===542,"ANALYTIC_SCHEMA");
+    function validate(r,x,c){
+      let z=n(x),ok=false;
+      switch(r.type){
+        case "record":need(exact(x,keys(r.keys)),"ANALYTIC_RECORD");for(let k of keys(r.keys))validate(r.keys[k],x[k],c);ok=true;break;
+        case "array":need(Array.isArray(x)&&x.length<=r.max_items,"ANALYTIC_ARRAY");for(let a of x)validate(r.items,a,c);ok=true;break;
+        case "record_union":ok=r.variants.some(q=>{try{validate(q,x,c);return true}catch(e){return false}});break;
+        case "nullable":if(x!==null)validate(r.value,x,c);ok=true;break;
+        case "enum":ok=typeof x==="string"&&r.values.includes(x);break;
+        case "utc":ok=epoch(x)<=c;break;
+        case "identifier":ok=typeof x==="string"&&Array.from(x).length>0&&Array.from(x).length<=160;break;
+        case "null":ok=x===null;break;
+        case "count":ok=integer(x)&&x>=0&&x<=2147483647;break;
+        case "number":case "positive":case "nonnegative":case "bounded_number":ok=Number.isFinite(z)&&(x instanceof Float||integer(x))&&(r.type==="number"||r.type==="positive"&&z>0||r.type==="nonnegative"&&z>=0||r.type==="bounded_number"&&z>=r.inclusive[0]&&z<=r.inclusive[1]);break;
+      }
+      need(ok,"ANALYTIC_TYPE");need(!r.check||r.check(x,c),"ANALYTIC_SEMANTICS");
+    }
+    function check(path,x,c){let r=rules.get(grantKey(path));if(r)validate(r,x,c);else leaf(path,x,c)}
+    const pathCmp=(a,b)=>{for(let i=0;i<Math.min(a.length,b.length);i++){let d=cmp(a[i],b[i]);if(d)return d}return a.length-b.length};
+    const MISSING=Symbol("MISSING");
+    function lookup(v,p){for(let k of p){if(!obj(v)||!own(v,k))return MISSING;v=v[k]}return v}
+    function project(value,key,g,cut,now){
+      let tree=Object.create(null),deadlines=[],paths=[];
+      for(let r of g.values()){let path=[r.source,...r.path];if(!key.every((s,i)=>path[i]===s)||!active(r,cut,now))continue;
+        let rel=path.slice(key.length),x=lookup(value,rel);if(x===MISSING)continue;
+        try{check(path,x,cut)}catch(e){continue}
+        if(!rel.length)return {value:x,until:r.until_s,paths:[[]]};
+        let cursor=tree;for(let s of rel.slice(0,-1)){if(!own(cursor,s))cursor[s]=Object.create(null);cursor=cursor[s]}cursor[rel[rel.length-1]]=x;deadlines.push(r.until_s);paths.push(rel);
+      }
+      return deadlines.length?{value:tree,until:Math.min(...deadlines),paths:paths.sort(pathCmp)}:null;
+    }
+    function describe(r){const out={};for(let [k,v] of Object.entries(r)){if(k==="check")continue;if(k==="keys")out[k]=Object.fromEntries(Object.entries(v).map(([n,x])=>[n,describe(x)]));else if(k==="items"||k==="value")out[k]=describe(v);else if(k==="variants")out[k]=v.map(describe);else out[k]=Array.isArray(v)?v.slice():v}return out}
+    return {assets,symbols,baseline:()=>basePaths.map(p=>p.slice()),paths:()=>[...rules.keys()].map(JSON.parse),has:p=>rules.has(grantKey(p)),check,project,pathCmp,describe:p=>describe(rules.get(grantKey(p)))};
+  }
+  const analytics=createAnalytics();
+  function policy(raw,a){need(digest(raw)===a.policy_sha256,"POLICY_HASH");let p=parse(raw,2*M);need(exact(p,["version","scope","purpose","grants"])&&[1,2].includes(p.version)&&p.scope===a.scope&&p.purpose==="TRADER_PESSOAL_NAO_COMERCIAL"&&Array.isArray(p.grants)&&p.grants.length<=(p.version===2?1035:542)&&(p.version===1||a.mode==="FULL"),"POLICY");let g=new Map();for(let r of p.grants){need(exact(r,["source","path","from_s","until_s","rights","evidence"])&&Array.isArray(r.path)&&r.path.every(x=>typeof x==="string")&&allowedRights(r.rights)&&hex(r.evidence)&&clock(r.from_s)&&clock(r.until_s)&&r.from_s<r.until_s,"GRANT");let path=[r.source,...r.path],k=grantKey(path);need((allowedLeaf(path)||p.version===2&&analytics.has(path))&&!g.has(k),"GRANT_SCOPE");g.set(k,r)}if(p.version===2)need(analytics.baseline().every(p=>g.has(grantKey(p))),"ANALYTIC_BASELINE");g.version=p.version;return g}
   const active=(r,cut,now)=>r&&r.from_s<=cut&&cut<=now&&now<r.until_s&&rights.slice(0,3).every(k=>r.rights[k]);
   const na=(reason)=>({state:"NA",reason});
   function restored(parts){need(parts.length>0,"PARTS");if(parts.length===1&&parts[0][0].length===0)return parts[0][1];let groups=new Map();for(let [p,v] of parts){need(Array.isArray(p)&&p.length>0&&(typeof p[0]==="string"||integer(p[0])&&p[0]>=0),"PART_PATH");if(!groups.has(p[0]))groups.set(p[0],[]);groups.get(p[0]).push([p.slice(1),v])}let ks=[...groups.keys()];if(ks.every(integer)){need(ks.every(x=>x<ks.length),"ARRAY_GAP");return Array.from({length:ks.length},(_,i)=>restored(groups.get(i)))}need(ks.every(k=>typeof k==="string"),"MIXED_PATH");let out=Object.create(null);for(let k of ks)out[k]=restored(groups.get(k));return out}
@@ -84,22 +205,39 @@ function createVerifier(){
     let g=policy(anchor.policyRaw,a),cache=new Map(),reads=[],total=0;
     async function read(path,m){let e=all.get(path);need(e&&e.type==="blob"&&e.mode==="100644"&&positive(e.size)&&e.size<=cap(path)&&hex(e.sha,40),"BLOB_PATH");if(m)need(validMeasure(m,cap(path))&&m.bytes===e.size,"MEASURE");if(!cache.has(path)){let b=await readBlob(commit.sha,path);need(b&&b.commit===commit.sha&&b.path===path&&b.oid===e.sha&&typeof b.raw==="string"&&b.raw.length<=cap(path),"BLOB_RESPONSE");let got=measure(b.raw);need(got.bytes===e.size&&oid(b.raw)===e.sha,"BLOB_HASH");cache.set(path,{raw:b.raw,m:got});reads.push(path);total+=got.bytes;need(total<=MAX,"READ_CAP")}let b=cache.get(path);if(m)need(eq(b.m,m),"SHA256");return b.raw}
     let rr=await read("recibo_transporte.json"),r=parse(rr,8192),v=r.version;need([1,2].includes(v)&&exact(r,["version","status","identity","index","overview","artifacts","valid_until",...(v===2?["fase5"]:[])])&&r.status==="PROVISORIO"&&eq(r.identity,a)&&eq(r.artifacts,baseArts)&&clock(r.valid_until)&&now<r.valid_until,"RECEIPT");
-    let ir=await read("index.json",r.index),d=parse(ir,2*M);need(exact(d,["version","identity","scope","authorization_operational","producer_status","valid_until","legacy_manifest","coverage","context","modules","sections","files","limitations","overview"])&&eq(r.overview,d.overview)&&validMeasure(d.overview,128*K)&&d.version===1&&d.scope===a.scope&&eq(d.identity,a)&&d.authorization_operational===false&&d.producer_status==="PROVISORIO"&&clock(d.valid_until)&&now<d.valid_until&&d.valid_until<=Math.min(a.expires_at,a.cut+DAY)&&r.valid_until===Math.min(d.valid_until,...Object.values(baseArts).map(x=>x.expires))&&eq(d.legacy_manifest,anchor.manifest)&&obj(d.files),"INDEX");
-    let cat=catalog(a.mode);need(exact(d.sections,keys(cat)),"CATALOG");if(a.mode==="PULSE")need(d.context.estado==="REFERENCIA_FULL"&&d.valid_until<=Math.min(ts(d.context.expira_em_utc),ts(d.context.artefato_origem.expira_em_utc)),"PULSE_CONTEXT");
+    let ir=await read("index.json",r.index),d=parse(ir,2*M);need(exact(d,["version","identity","scope","authorization_operational","producer_status","valid_until","legacy_manifest","coverage","context","modules","sections","files","limitations","overview"])&&eq(r.overview,d.overview)&&validMeasure(d.overview,128*K)&&d.version===g.version&&d.scope===a.scope&&eq(d.identity,a)&&d.authorization_operational===false&&d.producer_status==="PROVISORIO"&&clock(d.valid_until)&&now<d.valid_until&&d.valid_until<=Math.min(a.expires_at,a.cut+DAY)&&r.valid_until===Math.min(d.valid_until,...Object.values(baseArts).map(x=>x.expires))&&eq(d.legacy_manifest,anchor.manifest)&&obj(d.files),"INDEX");
+    let extended=g.version===2,cat=catalog(a.mode,g.version);need(exact(d.sections,keys(cat)),"CATALOG");if(a.mode==="PULSE")need(d.context.estado==="REFERENCIA_FULL"&&d.valid_until<=Math.min(ts(d.context.expira_em_utc),ts(d.context.artefato_origem.expira_em_utc)),"PULSE_CONTEXT");
     let sizes={"recibo_transporte.json":utf8(rr).length,"index.json":utf8(ir).length,"overview.json":d.overview.bytes};
     for(let p of keys(d.files)){need(/^parts\/[0-9]{5}\.json$/.test(p)&&validMeasure(d.files[p],128*K),"INDEX_PATH");sizes[p]=d.files[p].bytes}
     let baseBytes=inventory(base,sizes,new Set(keys(d.files).length?["parts"]:[]));need(v===2||ext.length===0,"V1_EXTRA");
-    let over=parse(await read("overview.json",r.overview),128*K);need(exact(over,["version","identity","producer_status","authorization_operational","valid_until","coverage","context","detailed_index","page_pattern","families","limitations"])&&eq(over.coverage,d.coverage)&&eq(over.context,d.context)&&eq(over.limitations,d.limitations)&&eq(over.identity,a)&&over.version===1&&over.authorization_operational===false&&over.producer_status==="PROVISORIO"&&over.valid_until===d.valid_until&&over.detailed_index==="index.json"&&over.page_pattern==="parts/NNNNN.json","OVERVIEW");
-    need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>own(cat,l)),"LABELS");let out=Object.create(null),pages=new Map();
-    for(let label of labels){let row=d.sections[label],p=cat[label];need(row.source===p[0]&&eq(row.path,p.slice(1)),"SECTION_ID");if(row.state==="NA"){need(exact(row,["source","path","state","reason"])&&["NA_NAO_DISPONIVEL","NA_SQLITE_INVALIDO","NA_EXPIRADO","NA_DIREITO_PENDENTE","NA_LIMITE"].includes(row.reason),"NA");out[label]=na(row.reason);continue}need(exact(row,["source","path","state","reason","origin_cut","valid_until","reused","projection","value","parts"])&&row.reason===null&&row.state==="DISPONIVEL"&&clock(row.valid_until)&&clock(row.origin_cut),"SECTION_STATE");if(now>=row.valid_until){out[label]=na("NA_EXPIRADO");continue} // No broader base authorization than DEC271 A2.
-      if(a.mode!=="FULL"||!(p[0]==="radar.json"&&(label==="report/cobertura"||p.length===5&&p[1]==="mercados"&&p[3]==="periodos"))){out[label]=na("NA_ESCOPO_DIAGNOSTICO");continue}
+    let over=parse(await read("overview.json",r.overview),128*K);need(exact(over,["version","identity","producer_status","authorization_operational","valid_until","coverage","context","detailed_index","page_pattern","families","limitations"])&&eq(over.coverage,d.coverage)&&eq(over.context,d.context)&&eq(over.limitations,d.limitations)&&eq(over.identity,a)&&over.version===g.version&&over.authorization_operational===false&&over.producer_status==="PROVISORIO"&&over.valid_until===d.valid_until&&over.detailed_index==="index.json"&&over.page_pattern==="parts/NNNNN.json","OVERVIEW");
+    need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>own(cat,l)),"LABELS");let out=Object.create(null),pages=new Map(),sectionLimits=Object.create(null);
+    for(let label of labels){let row=d.sections[label],p=cat[label];need(row.source===p[0]&&eq(row.path,p.slice(1)),"SECTION_ID");if(row.state==="NA"){need(exact(row,["source","path","state","reason"])&&["NA_NAO_DISPONIVEL","NA_SQLITE_INVALIDO","NA_EXPIRADO","NA_DIREITO_PENDENTE","NA_LIMITE",...(extended?["NA_VALIDACAO"]:[])].includes(row.reason),"NA");out[label]=na(row.reason);continue}need(exact(row,["source","path","state","reason","origin_cut","valid_until","reused","projection","value","parts",...(extended?["grant_paths","limited"]:[])])&&row.reason===null&&row.state==="DISPONIVEL"&&clock(row.valid_until)&&clock(row.origin_cut),"SECTION_STATE");if(!extended&&now>=row.valid_until){out[label]=na("NA_EXPIRADO");continue} // No broader base authorization than DEC271 A2.
+      if(!extended&&(a.mode!=="FULL"||!(p[0]==="radar.json"&&(label==="report/cobertura"||p.length===5&&p[1]==="mercados"&&p[3]==="periodos")))){out[label]=na("NA_ESCOPO_DIAGNOSTICO");continue}
       need(row.origin_cut===a.cut&&row.reused===false&&row.valid_until<=d.valid_until&&["INTEGRAL","PARCIAL"].includes(row.projection)&&Array.isArray(row.parts)&&row.parts.length>0&&validMeasure(row.value,32*M),"SECTION_LINEAGE");
+      if(extended){
+        need(typeof row.limited==="boolean"&&Array.isArray(row.grant_paths)&&row.grant_paths.length>0&&row.grant_paths.length<=g.size&&row.grant_paths.every(p=>Array.isArray(p)&&p.every(k=>typeof k==="string")),"ANALYTIC_CLAIMS");
+        if(row.limited)sectionLimits[label]="NA_LIMITE";
+        let claimed=row.grant_paths,grants=claimed.map(rel=>g.get(grantKey([...p,...rel])));
+        if(!claimed.every((rel,i)=>!i||analytics.pathCmp(claimed[i-1],rel)<0)||!grants.every(r=>active(r,a.cut,a.cut))||row.valid_until!==Math.min(d.valid_until,...grants.map(r=>r.until_s))){out[label]=na("NA_VALIDACAO");continue}
+        if(!grants.some(r=>active(r,a.cut,now))){out[label]=na("NA_EXPIRADO");continue}
+      }
       let fragments=[],seen=new Set();for(let part of row.parts){need(exact(part,["file","item","path"])&&own(d.files,part.file)&&integer(part.item)&&part.item>=0&&Array.isArray(part.path),"PART");let id=part.file+":"+part.item;need(!seen.has(id),"PART_DUP");seen.add(id);if(!pages.has(part.file)){let q=parse(await read(part.file,d.files[part.file]),128*K);need(exact(q,["items"])&&Array.isArray(q.items),"PAGE");pages.set(part.file,q.items)}let o=pages.get(part.file)[part.item];need(exact(o,["section","path","value"])&&o.section===label&&eq(o.path,part.path),"ITEM");fragments.push([o.path,o.value])}let value=restored(fragments);need(eq(measure(canon(value)),row.value),"RECONSTRUCT");
+      if(extended){
+        let original=analytics.project(value,p,g,a.cut,a.cut);
+        if(!original||!eq(original.paths,row.grant_paths)||!eq(original.value,value)){out[label]=na("NA_VALIDACAO");continue}
+        let current=analytics.project(value,p,g,a.cut,now);
+        if(!current){out[label]=na("NA_EXPIRADO");continue}
+        let changed=!eq(current.value,value),deadline=Math.min(r.valid_until,changed?current.until:row.valid_until);
+        if(now>=deadline){out[label]=na("NA_EXPIRADO");continue}
+        need(deadline<=current.until,"LEAF_EXPIRY");
+        out[label]={state:"DISPONIVEL",data:current.value,origin_cut:row.origin_cut,valid_until:deadline,projection:changed?"PARCIAL":row.projection,reused:false};continue
+      }
       let deadlines=[];function walk(x,path){if(obj(x)){need(keys(x).length>0,"EMPTY_SUBTREE");for(let k of keys(x))walk(x[k],[...path,k]);return}need(!Array.isArray(x),"LEAF_COMPOUND");let grant=g.get(grantKey(path));need(active(grant,a.cut,now),"LEAF_GRANT");leaf(path,x,a.cut);deadlines.push(grant.until_s)}walk(value,p);need(deadlines.length&&row.valid_until<=Math.min(...deadlines),"LEAF_EXPIRY");out[label]={state:"DISPONIVEL",data:value,origin_cut:row.origin_cut,valid_until:row.valid_until,projection:row.projection,reused:false}}
     let f5=na("NA_NAO_COLETADO");if(v===2){try{f5=await extension({a,anchor,receipt:r,official:{...official,...artifacts(a,meta,now,true)},now,read,entries:ext,baseBytes,baseCount:keys(sizes).length,labels:requestedF5})}catch(e){f5=na("NA_VINCULO_INVALIDO")}}
     let {valid_until:f5ValidUntil=null,...f5Sections}=f5;
-    function output(x){if(x instanceof Float)return x.n;if(Array.isArray(x))return x.map(output);if(obj(x))return Object.fromEntries(keys(x).map(k=>[k,output(x[k])]));return x}return output({state:"DIAGNOSTICO",authorization_operational:false,v3:"NA_VERIFICACAO_INDEPENDENTE",zip:"NA_BYTES_ZIP_NAO_LIDOS",valid_until:r.valid_until,run_id:a.run_id,commit:commit.sha,sections:out,fase5:f5Sections,f5_valid_until:f5ValidUntil,reads,bytes:total})
+    function output(x){if(x instanceof Float)return x.n;if(Array.isArray(x))return x.map(output);if(obj(x))return Object.fromEntries(keys(x).map(k=>[k,output(x[k])]));return x}return output({state:"DIAGNOSTICO",authorization_operational:false,v3:"NA_VERIFICACAO_INDEPENDENTE",zip:"NA_BYTES_ZIP_NAO_LIDOS",valid_until:r.valid_until,run_id:a.run_id,commit:commit.sha,sections:out,...(extended?{section_limits:sectionLimits}:{}),fase5:f5Sections,f5_valid_until:f5ValidUntil,reads,bytes:total})
   }
   // A connector is deliberately injected. No credentials, network or writes here.
-  return {verify,utf8,hash,digest,oid,measure,parse,canon,catalog,restored,floatRepr,identity,artifacts,inventory,series,fLabels,seriesPath,f5Identity,boundary,constants:{REPO,WF,REF},selfCheck:()=>digest("abc")==="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"&&hash(utf8("abc"),true)==="a9993e364706816aba3e25717850c26c9cd0d89d"};
+  return {verify,analyticPaths:()=>analytics.paths(),baselinePaths:()=>analytics.baseline(),analyticShape:p=>analytics.describe(p),validateAnalytic:(p,raw,cut)=>{need(analytics.has(p),"ANALYTIC_PATH");analytics.check(p,parse(raw,2*M).value,cut);return true},utf8,hash,digest,oid,measure,parse,canon,catalog,restored,floatRepr,identity,artifacts,inventory,series,fLabels,seriesPath,f5Identity,boundary,constants:{REPO,WF,REF},selfCheck:()=>digest("abc")==="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"&&hash(utf8("abc"),true)==="a9993e364706816aba3e25717850c26c9cd0d89d"};
 }
