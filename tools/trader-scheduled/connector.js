@@ -121,9 +121,77 @@ function createPolicyRecovery(v){
   return {recover,base64,inflate,utf8Text,linesOf,pin};
 }
 
+function createArtifactMetadata(v){
+  "use strict";
+  const PAGE=10,MAX_PAGES=10,MAX_BYTES=4*1024*1024;
+  const need=(ok,code)=>{if(!ok)throw Error(code)},pos=x=>Number.isSafeInteger(x)&&x>0,own=(x,k)=>Object.prototype.hasOwnProperty.call(x,k);
+  const baseNames=["radar-privado","historico-radar-privado"],f5Names=["fase5-privado"],names=[...baseNames,...f5Names];
+  const fields=["id","name","size_in_bytes","digest","expired","created_at","expires_at","workflow_run"];
+  function projection(x){
+    need(x&&fields.every(k=>own(x,k)),"ARTIFACT_FIELDS");
+    let p=Object.fromEntries(fields.map(k=>[k,x[k]]));
+    if(own(x,"updated_at")){
+      need(typeof x.updated_at==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x.updated_at)&&Number.isFinite(Date.parse(x.updated_at))&&new Date(Date.parse(x.updated_at)).toISOString().replace(".000Z","Z")===x.updated_at&&Date.parse(x.updated_at)>=Date.parse(x.created_at),"ARTIFACT_UPDATED");
+      p.updated_at=x.updated_at;
+    }
+    return v.canon(p);
+  }
+  function same(x,y){try{return projection(x)===projection(y)}catch(e){return false}}
+  function page(p,index,limit,total,seen){
+    need(p&&(!own(p,"truncated")||p.truncated===false)&&Number.isSafeInteger(p.total_count)&&p.total_count>=0&&p.total_count<=limit&&(total===null||total===p.total_count)&&Array.isArray(p.artifacts)&&p.artifacts.length===Math.min(PAGE,Math.max(0,p.total_count-(index-1)*PAGE)),"ARTIFACT_PAGINATION");
+    for(let x of p.artifacts){need(x&&pos(x.id)&&!seen.has(x.id),"ARTIFACT_DUPLICATE_ID");seen.add(x.id)}
+    return p.total_count;
+  }
+  // get(path,budget) must charge actual raw UTF-8 bytes to budget.remaining
+  // and preserve the existing 2 MiB per response limit, before parsing.
+  async function read(get,runId){
+    need(pos(runId),"ARTIFACT_RUN_ID");
+    let budget={remaining:MAX_BYTES},runSeen=new Set();
+    let list=await get("/actions/runs/"+runId+"/artifacts?per_page=10&page=1",budget);
+    need(page(list,1,PAGE,null,runSeen)>0,"ARTIFACT_LIST");
+    let seen=new Set(),general=new Map(),total=null,pages=0;
+    do{
+      let n=++pages;need(n<=MAX_PAGES,"ARTIFACT_PAGE_LIMIT");
+      let p=await get("/actions/artifacts?per_page=10&page="+n,budget);
+      total=page(p,n,PAGE*MAX_PAGES,total,seen);
+      for(let x of p.artifacts)general.set(x.id,x);
+    }while(pages*PAGE<total);
+    need(seen.size===total,"ARTIFACT_REPO_INCOMPLETE");
+    let details=Object.create(null),bad=new Set();
+    for(let x of list.artifacts){
+      if(!names.includes(x.name))continue;
+      let y=general.get(x.id);
+      if(y&&same(x,y))details[x.id]=y;else bad.add(x.name);
+    }
+    // Do not impose target-run identity on unrelated repository artifacts.
+    // A relevant same-run row missing from the run listing is a contradiction.
+    for(let y of general.values())if(y.workflow_run?.id===runId&&names.includes(y.name)&&!runSeen.has(y.id))bad.add(y.name);
+    for(let x of list.artifacts)if(bad.has(x.name))delete details[x.id];
+    // A repo-only relevant row must also fail when the original run list has no
+    // row of that name (including optional history), rather than disappear.
+    return {list,details,bad:[...bad],pages,repoTotal:total,bytes:MAX_BYTES-budget.remaining};
+  }
+  function validate(a,meta,snapshot,now,f5=false){
+    let selected=f5?f5Names:baseNames;
+    need(!snapshot.bad.some(n=>selected.includes(n)),"ARTIFACT_DETAIL");
+    // Keep every approved norm / identity / temporal / required gate.
+    return v.artifacts(a,{...meta,list:snapshot.list,details:snapshot.details},now,f5);
+  }
+  function stable(a,meta,before,after,now,f5=false){
+    let selected=f5?f5Names:baseNames;
+    let x=validate(a,meta,before,now,f5),y=validate(a,meta,after,now,f5);
+    need(v.canon(x)===v.canon(y),"ARTIFACT_CHANGED");
+    let rows=s=>s.list.artifacts.filter(r=>selected.includes(r.name)).sort((l,r)=>l.id-r.id);
+    let l=rows(before),r=rows(after);
+    need(l.length===r.length&&l.every((row,i)=>same(row,r[i])),"ARTIFACT_CHANGED");
+    return y;
+  }
+  return {read,validate,stable,limits:{page:PAGE,maxPages:MAX_PAGES,maxBytes:MAX_BYTES}};
+}
+
 function createConnectorConsumer(createVerifier){
   "use strict";
-  const v=createVerifier(),policies=createPolicyRecovery(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
+  const v=createVerifier(),policies=createPolicyRecovery(v),artifactMetadata=createArtifactMetadata(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
   const need=(x,c)=>{if(!x)throw Error(c)}, hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x), pos=x=>Number.isSafeInteger(x)&&x>0,eq=(a,b)=>v.canon(a)===v.canon(b);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   // No I/O until an independent run authority, release pins, clock and replay cursor are present.
@@ -133,7 +201,7 @@ function createConnectorConsumer(createVerifier){
     need(evidence.provenance==="INDEPENDENT_PIN"&&evidence.manifest&&evidence.manifest.sha256===a.manifest_sha256&&pos(evidence.manifest.bytes)&&evidence.manifest.bytes<=128*1024,"NA_ANCORAS");
     need(release.engine===a.engine&&release.dispatcher===a.dispatcher&&release.basePolicyHash===a.policy_sha256&&hex(release.engineTree,40)&&hex(release.workflowHash,64)&&hex(release.launcherHash,64)&&now>=a.cut&&now<Math.min(a.expires_at,a.cut+86400)&&!seenRuns.some(id=>id>=a.run_id),"NA_RELEASE_OU_REPLAY");
     let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0;
-    async function get(repo,path){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");metadataCalls++;metadataBytes+=v.utf8(s).length;return JSON.parse(s)}
+    async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
     async function blob(repo,ref,path,category){let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
     const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");metadataCalls++;metadataBytes+=v.utf8(raw).length;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
     const ref={ref:"refs/heads/"+REF,object:{type:"commit",sha:repo.oid}};
@@ -149,13 +217,24 @@ function createConnectorConsumer(createVerifier){
     const basePolicy=policies.recover(launcherCode.raw,"TRADER_POLICY",release.basePolicyHash,evidence.policyRaw);
     const anchor={identity:a,manifest:evidence.manifest,policyRaw:basePolicy,engineTree:release.engineTree,workflowHash:release.workflowHash,launcherHash:release.launcherHash,provenance:"INDEPENDENT_PIN",latestRunId:listed.id};
     if(evidence.f5){try{let f=evidence.f5;need(f.authority.policy_sha256===release.f5PolicyHash&&f.gitPolicyHash===release.f5GitPolicyHash,"F5_RELEASE");let policyRaw=policies.recover(launcherCode.raw,"F5_POLICY",release.f5PolicyHash,f.policyRaw),gitPolicyRaw=policies.recover(launcherCode.raw,"F5_GIT_POLICY",release.f5GitPolicyHash,f.gitPolicyRaw);anchor.f5={...f,policyRaw,gitPolicyRaw}}catch(e){/* base remains eligible; F5 stays NA */}}
-    let list=await get(REPO,"/actions/runs/"+a.run_id+"/artifacts?per_page=10&page=1");need(Number.isSafeInteger(list.total_count)&&list.total_count>0&&list.total_count<=10&&Array.isArray(list.artifacts)&&list.artifacts.length===list.total_count,"ARTIFACT_LIST");let details=Object.create(null);for(let x of list.artifacts){if(["radar-privado","historico-radar-privado"].includes(x.name)){need(pos(x.id)&&!own(details,x.id),"ARTIFACT_ID");details[x.id]=await get(REPO,"/actions/artifacts/"+x.id)}else if(x.name==="fase5-privado"&&anchor.f5){try{need(pos(x.id)&&!own(details,x.id),"F5_ARTIFACT_ID");details[x.id]=await get(REPO,"/actions/artifacts/"+x.id)}catch(e){/* F5 fails closed in core */}}}
+    const getArtifacts=(path,budget)=>get(REPO,path,budget);
+    const initialArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
+    const artifactContext={repo:repo.rep,workflow,run};
+    artifactMetadata.validate(a,artifactContext,initialArtifacts,now);
+    const {list,details}=initialArtifacts;
+    if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
+    const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k]),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
+    artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);
     const {f5_valid_until,...output}=result;
+    if(output.fase5.state==="DISPONIVEL"){
+      try{artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end,true)}
+      catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}
+    }
     if(output.fase5.state==="DISPONIVEL"&&(!Number.isSafeInteger(f5_valid_until)||end>=f5_valid_until))output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};
-    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls},cursor_write_performed:false,cursor_requires_independent_persistence:true};
+    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes},cursor_write_performed:false,cursor_requires_independent_persistence:true};
   }
   return {consume};
 }

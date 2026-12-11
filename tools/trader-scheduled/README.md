@@ -14,7 +14,7 @@ Base AI: dd14ac23e64a3b563b225e0d82e4a1b08381bb51. Somente código público/fixt
 
 `release`: {engine, engineTree, dispatcher, workflowHash, launcherHash, basePolicyHash, f5PolicyHash, f5GitPolicyHash} obtidos do release aceito independentemente, não do recibo. `evidence`: {identity, manifest:{sha256,bytes}, provenance:"INDEPENDENT_PIN", f5?, policyRaw?}. identity tem campos exatos SourceAuthority do leitor Python. Exigir run_id, modo solicitado/efetivo, corte, validade, manifesto e vínculo financeiro provenientes de evidência independente autorizada. `evidence.f5`: {authority:RunAuthority, policyRaw?, gitPolicyRaw?, gitPolicyHash, legacy:{manifesto_incremental.json:{sha256,bytes}, radar.json ou pulso_privado.json:{sha256,bytes}}}. A autoridade e os hashes esperados permanecem independentes. Os bytes A1/A2/A3 são recuperados do launcher pinado autenticado (blob Git e SHA256 independente), nunca do recibo. Fornecimento de `policyRaw`, `f5.policyRaw`, `f5.gitPolicyRaw` é opcional e, se presente, exige igualdade exata. A2 inválida bloqueia base; A1/A3 inválidas isolam F5. Não há interpretação de Python: gramática restrita a literais ASCII concatenados e `inflate(b64decode(...))`, base64 estrito e zlib/DEFLATE limitado (128 KiB launcher/input, 2 MiB A2, 64 KiB A1/A3). Validador de grants anterior permanece intacto. O literal provenance não comprova origem; quem chama deve verificá-la. Se manifest/corte/commit financeiro/principal não puderem ser estabelecidos independentemente sem ZIP, o objetivo real fica bloqueado (base ou extensão conforme dependência). Não preencher por observação visual. A interface não é prova CR-PROOF-V1/V3.
 
-O adaptador consulta ref da branch trader-view por lista de branches (falha fechada se lista pode estar incompleta), commit→tree recursiva, repo privado, workflow por nome e lista geral Actions filtrada branch/main + workflow_dispatch (seleciona primeiro workflow id, não fallback ao run anterior; rota workflow-specific foi rejeitada neste chat), detalhe do run, commit motor/tree, bytes workflow/launcher pinados e seus hashes/literais, lista completa e detalhes de artefatos. Ao final reconcilia latest/ref. Leitura de conteúdo exclusivamente no commit imutável. F5 metadata/falhas opcionais isoladas. Sem escrever nada. Não baixa ZIP; digest API não prova bytes do ZIP. Sem consulta financeira, dados reais, ordens ou prova. Para rodada futura, se algum recurso/âncora não estiver disponível, não analisar dados como atuais.
+O adaptador consulta ref da branch trader-view por lista de branches (falha fechada se lista pode estar incompleta), commit→tree recursiva, repo privado, workflow por nome e lista geral Actions filtrada branch/main + workflow_dispatch (seleciona primeiro workflow id, não fallback ao run anterior; rota workflow-specific foi rejeitada neste chat), detalhe do run, commit motor/tree, bytes workflow/launcher pinados e seus hashes/literais, lista completa por run e segunda listagem geral paginada de artefatos, cruzadas por ID real. Ao final reconcilia latest/ref. Leitura de conteúdo exclusivamente no commit imutável. F5 metadata/falhas opcionais isoladas. Sem escrever nada. Não baixa ZIP; digest API não prova bytes do ZIP. Sem consulta financeira, dados reais, ordens ou prova. Para rodada futura, se algum recurso/âncora não estiver disponível, não analisar dados como atuais.
 
 ## Escopo
 
@@ -236,6 +236,38 @@ Teste focal em V8 isolado com vetores gerados por CPython 3.13.5 stdlib zlib (st
   },
   {
     "name": "Authenticated ASCII literals and rejection of ambiguous syntax",
+    "pass": true
+  }
+]
+
+## Delta DEC276 B2 — metadados oficiais
+
+As duas consultas são distintas e autenticadas, porém da mesma autoridade GitHub. Não se chama o endpoint individual indisponível nem se duplica a primeira resposta. Cada snapshot lê a lista do run (até 10) e TODAS as páginas gerais (10 por página, máximo 10 páginas/100 registros); rejeita total_count incoerente, truncamento, duplicação e ausência/divergência de ID relevante. Cada resposta tem limite de 2 MiB, cada snapshot até 4 MiB de UTF-8 efetivamente recebido; até dois snapshots (pré/pós), 22 chamadas de metadados de artefatos no pior caso. Outros runs são permitidos; novos artefatos relevantes do mesmo run ausentes da primeira lista são divergência. Compara campos id/name/size_in_bytes/digest/expired/created_at/expires_at/workflow_run completo e updated_at quando presente em qualquer resposta (presença, valor e formato). Mantém norm do verificador, não substitui ZIP digest por prova dos bytes ZIP. Reconcilia ambos snapshots e valida frescor com o relógio final. Falha de completude global bloqueia base; divergência exclusivamente F5 isola F5. A interface de fixture do verificador não mudou. 
+
+Testes focais V8 com dados inteiramente inventados: `runTests(createVerifier, createConnectorConsumer, false, ["B2 independent responses pagination and metadata gates","B2 F5 isolation in real adapter path"])`. Os testes antigos do adaptador tiveram somente rotas sintéticas atualizadas. Não reexecutados oráculos/corpus/políticas aceitos.
+
+[
+  {
+    "b2F5Transport": {
+      "metadataCalls": 14,
+      "metadataBytes": 7659,
+      "codeCalls": 2,
+      "viewCalls": 6,
+      "artifactRepoPages": 2,
+      "artifactMetadataBytes": 3076
+    }
+  },
+  {
+    "name": "B2 F5 isolation in real adapter path",
+    "pass": true
+  },
+  {
+    "b2Pages": 2,
+    "b2Calls": 3,
+    "b2Bytes": 4861
+  },
+  {
+    "name": "B2 independent responses pagination and metadata gates",
     "pass": true
   }
 ]
