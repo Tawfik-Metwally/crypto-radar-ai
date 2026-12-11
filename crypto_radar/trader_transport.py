@@ -13,8 +13,8 @@ RECEIPT = "recibo_transporte.json"
 RADAR = actions.ARTIFACT
 HISTORY = "historico-radar-privado"
 MAX_RECEIPT = 8192
-MAX_PAYLOAD = 4 * 1024 * 1024
-MAX_FILES = 512
+MAX_PAYLOAD = view.MAX_TRANSPORT
+MAX_FILES = view.MAX_TRANSPORT_FILES
 PART = re.compile(r"parts/[0-9]{5}\.json")
 
 
@@ -217,6 +217,8 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
     view.require(receipt["index"] == view.measure(index) and receipt["overview"] == doc["overview"]
                  and receipt["valid_until"] == min(doc["valid_until"],*(item["expires"] for item in checked.values())),
                  "TRANSPORTE_INDICE")
+    if doc["version"] == view.analytics.VERSION:
+        view.require(partitions is not None, "TRANSPORTE_ARVORE")
     if partitions is not None:
         base_entries, extension_entries = partitions
         files = doc["files"]

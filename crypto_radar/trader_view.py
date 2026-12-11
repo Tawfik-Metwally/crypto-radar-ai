@@ -18,6 +18,7 @@ from .incremental_delivery import (CONTEXT, CURRENT, MANIFEST, MAX_MANIFEST_BYTE
 from .market import MARKETS, REPORT_PERIODS, DAY, period_boundary, utc_text
 from .strategic_context import canonical_bytes, decode, epoch, validate_context, MAX_CONTEXT_BYTES
 from .dependence_extra import paper_confirmed
+from . import trader_analytics as analytics
 
 REPO = "Tawfik-Metwally/crypto-radar-data"
 WORKFLOW = ".github/workflows/kraken-privado.yml"
@@ -29,6 +30,12 @@ SQLITE = "historico.sqlite3"
 MAX_INDEX = 2 * 1024 * 1024
 MAX_PART = 128 * 1024  # Local candidate; tune after connector test.
 MAX_VIEW = 32 * 1024 * 1024
+MAX_TRANSPORT = 4 * 1024 * 1024
+MAX_TRANSPORT_FILES = 512
+# Reserve the existing index, overview and receipt maxima plus space for the
+# independently optional F5 extension. Includes misc JSON page delimiters below.
+ANALYTIC_BYTES = MAX_TRANSPORT - MAX_INDEX - MAX_PART - 8192 - 1024 * 1024
+ANALYTIC_FRAGMENTS = MAX_TRANSPORT_FILES - 3 - 22
 MAX_SQLITE = 64 * 1024 * 1024
 MAX_SNAPSHOT = 2 * 1024 * 1024
 MAX_HISTORY = 1000
@@ -181,13 +188,30 @@ def checked_sources(files, a):
     return manifest, sources, name, report, technical
 
 
+def baseline_paths():
+    return frozenset((FULL, "mercados", market, "periodos", period, *path)
+                     for market in MARKETS for period in REPORT_PERIODS for path in DIAGNOSTIC_LEAVES) | {
+        (FULL, "cobertura", field) for field in DIAGNOSTIC_COVERAGE
+    }
+
+
+BASELINE_PATHS = baseline_paths()
+
+
 def grants_for(raw, a):
+    return _read_policy(raw, a)[1]
+
+
+def _read_policy(raw, a):
     policy = read_object(raw, MAX_INDEX)
     require(digest(raw) == a.policy_sha256 and canonical_bytes(policy) == raw
             and policy.keys() == {"version", "scope", "purpose", "grants"}
-            and type(policy["version"]) is int and policy["version"] == 1 and policy["scope"] == a.scope
+            and type(policy["version"]) is int and policy["version"] in (1, analytics.VERSION) and policy["scope"] == a.scope
             and policy["purpose"] == "TRADER_PESSOAL_NAO_COMERCIAL" and type(policy["grants"]) is list)
-    grants = {}
+    version, grants = policy["version"], {}
+    extended = version == analytics.VERSION
+    require(not extended or a.mode == "FULL" and len(policy["grants"]) <= len(BASELINE_PATHS) + len(analytics.SPECS)
+            and policy["grants"], "VIEW_SCHEMA")
     for grant in policy["grants"]:
         require(type(grant) is dict and grant.keys() == {"source", "path", "from_s", "until_s", "rights", "evidence"})
         require(type(grant["source"]) is str and type(grant["path"]) is list
@@ -197,8 +221,43 @@ def grants_for(raw, a):
                 and grant["from_s"] < grant["until_s"] and hex_ok(grant["evidence"])
                 and type(grant["rights"]) is dict and set(grant["rights"]) == set(RIGHTS)
                 and all(type(x) is bool for x in grant["rights"].values()))
+        require(not extended or (key in BASELINE_PATHS or key in analytics.SPECS)
+                and not grant["rights"]["reuse"], "VIEW_SCHEMA")
         grants[key] = grant
-    return grants
+    require(not extended or BASELINE_PATHS <= grants.keys(), "VIEW_SCHEMA")
+    return version, grants
+
+
+def analytic_projection(value, key, grants, cut, now, *, document=None, reader=False):
+    """Only exact leaf or schema-checked composite grants. No inheritance."""
+    tree, deadlines, invalid = {}, [], False
+    if key in grants:
+        items = ((key, grants[key]),)
+    else:
+        items = ((k, grant) for k, grant in grants.items() if k[:len(key)] == key)
+    for path, grant in items:
+        if not authorized(grant, cut, now):
+            continue
+        relative = path[len(key):]
+        item = lookup(value, relative)
+        if item is MISSING:
+            continue
+        if path in analytics.SPECS:
+            item = analytics.select(path, item, cut, document=document, reader=reader)
+            if item is analytics.ABSENT:
+                invalid = True
+                continue
+        elif not diagnostic_leaf(path, item, cut):
+            invalid = True
+            continue
+        if not relative:
+            return item, grant["until_s"], False
+        cursor = tree
+        for segment in relative[:-1]:
+            cursor = cursor.setdefault(segment, {})
+        cursor[relative[-1]] = item
+        deadlines.append(grant["until_s"])
+    return (tree, min(deadlines), invalid) if deadlines else (MISSING, None, invalid)
 
 
 def authorized(grant, cut, now, reused=False):
@@ -213,7 +272,7 @@ def expired(grants, key, cut, now, reused):
                for candidate, grant in grants.items())
 
 
-def selections(mode):
+def selections(mode, version=1):
     """Stable groups; grants explicitly cover a whole named subtree or its descendants."""
     name = FULL if mode == "FULL" else PULSE
     prefix = () if mode == "FULL" else ("tecnico",)
@@ -228,8 +287,13 @@ def selections(mode):
             yield ("market/" + market + "/" + field, name, root + (field,))
         for period in REPORT_PERIODS:
             yield ("market/" + market + "/" + period, name, root + ("periodos", period))
-    for source in ("kraken.json", "coinalyze.json"):
-        yield (source.removesuffix(".json"), source, ())
+    if version == analytics.VERSION:
+        for asset in analytics.ASSETS:
+            yield ("coinalyze/" + asset, "coinalyze.json", ("ativos", asset))
+            yield ("kraken/" + asset, "kraken.json", ("mercados", analytics.SYMBOLS[asset]))
+    else:
+        for source in ("kraken.json", "coinalyze.json"):
+            yield (source.removesuffix(".json"), source, ())
     for field in PORTFOLIO_FIELDS:
         yield ("portfolio/" + field, "carteira.json", (field,))
     yield ("context", CONTEXT, ())
@@ -434,13 +498,19 @@ def pack_fragments(buckets, records, limit):
     return output
 
 
+def section_bucket(label):
+    family = label.split("/")
+    return "/".join(family[:2]) if family[0] in ("market", "coinalyze", "kraken") else family[0]
+
+
 def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=None, part_limit=MAX_PART):
     """Return in-memory index and payload bytes; no I/O or changes to input files."""
     a = identity
     valid_identity(a)
     require(clock(now) and a.cut <= now < min(a.expires_at, a.cut+DAY) and type(part_limit) is int
             and 1024 <= part_limit <= MAX_PART)
-    grants = grants_for(policy_bytes, a)
+    version, grants = _read_policy(policy_bytes, a)
+    extended = version == analytics.VERSION
     manifest, sources, name, report, technical = checked_sources(files, a)
     expires = min(a.expires_at, a.cut+DAY)
     context = manifest["contexto"]
@@ -477,8 +547,8 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
         except (ValueError, sqlite3.Error, zlib.error, AttributeError, KeyError, TypeError):
             sources[SQLITE] = {}
             history_invalid = True
-    buckets, records, size = {}, {}, 0
-    for label, source, path in selections(a.mode):
+    buckets, records, size, fragments = {}, {}, 0, 0
+    for label, source, path in selections(a.mode, version):
         value = lookup(sources.get(source, MISSING), path)
         entry = {"source": source, "path": list(path), "state": "NA", "reason": "NA_NAO_DISPONIVEL"}
         records[label] = entry
@@ -491,10 +561,15 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
             rows = value["rows"]
             origin_cut = epoch(rows[0]["referencia_utc"])
             reused = origin_cut < a.cut
-        selected, until = project(value, (source, *path), grants, origin_cut, now, reused=reused)
+        invalid = False
+        if extended:
+            selected, until, invalid = analytic_projection(value, (source, *path), grants, origin_cut, now,
+                                                           document=sources[source])
+        else:
+            selected, until = project(value, (source, *path), grants, origin_cut, now, reused=reused)
         if selected is MISSING or source == SQLITE and canonical_bytes(selected) != canonical_bytes(value):
-            entry["reason"] = ("NA_EXPIRADO" if expired(grants,(source,*path),origin_cut,now,reused)
-                               else "NA_DIREITO_PENDENTE")
+            entry["reason"] = ("NA_VALIDACAO" if invalid else "NA_EXPIRADO"
+                               if expired(grants, (source,*path), origin_cut, now, reused) else "NA_DIREITO_PENDENTE")
             continue
         deadline = min(expires, until)
         if source == CONTEXT:
@@ -508,21 +583,27 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
             entry["reason"] = "NA_LIMITE"
             continue
         added = sum(len(raw) for _, raw in parts)
-        if size+added > MAX_VIEW:
+        # One fragment is an upper bound on number of pages. The byte charge
+        # includes worst-case envelope and delimiter costs, before packing.
+        if extended:
+            added += len(parts) * (len(b'{"items":[]}') + 1)
+        if (size+added > (ANALYTIC_BYTES if extended else MAX_VIEW)
+                or extended and fragments+len(parts) > ANALYTIC_FRAGMENTS):
             entry["reason"] = "NA_LIMITE"
             continue
         entry.update(state="DISPONIVEL", reason=None, origin_cut=origin_cut, valid_until=deadline,
                      reused=reused, projection="INTEGRAL" if canonical_bytes(selected) == canonical_bytes(value) else "PARCIAL",
                      value=measure(canonical_bytes(selected)), parts=[])
-        bucket = "/".join(label.split("/")[:2]) if label.startswith("market/") else label.split("/")[0]
+        bucket = section_bucket(label)
         buckets.setdefault((bucket, deadline), []).extend((label, rel, raw) for rel, raw in parts)
         size += added
+        fragments += len(parts)
     output = pack_fragments(buckets, records, part_limit)
     public_context = context_metadata(context)
     coverage_label = "report/cobertura" if a.mode == "FULL" else "technical/cobertura"
     coverage = {key: records[coverage_label][key] for key in ("state", "reason")}
     coverage["section"] = coverage_label
-    index = {"version": 1, "identity": asdict(a), "scope": a.scope, "authorization_operational": False,
+    index = {"version": version, "identity": asdict(a), "scope": a.scope, "authorization_operational": False,
              "producer_status": "PROVISORIO", "valid_until": expires, "legacy_manifest": measure(files[MANIFEST]),
              "coverage": coverage, "context": public_context, "modules": module_metadata(manifest["modulos"], a.cut),
              "sections": records, "files": {k: measure(v) for k,v in output.items()}, "limitations": ["PROJECAO_AUTORIZADA_NAO_ARQUIVO_BRUTO",
@@ -532,7 +613,7 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
     # particular field or an independent integrity check, not for every turn.
     families = {}
     for label, entry in records.items():
-        bucket = "/".join(label.split("/")[:2]) if label.startswith("market/") else label.split("/")[0]
+        bucket = section_bucket(label)
         group = families.setdefault(bucket, {"available": 0, "partial": 0, "unavailable": {}, "pages": {}})
         if entry["state"] == "NA":
             reason = entry["reason"]
@@ -551,7 +632,7 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
             else:
                 ranges.append({"first": number, "last": number, "valid_until": deadline})
         group["page_ranges"] = ranges
-    overview = canonical_bytes({"version": 1, "identity": asdict(a), "producer_status": "PROVISORIO",
+    overview = canonical_bytes({"version": version, "identity": asdict(a), "producer_status": "PROVISORIO",
                 "authorization_operational": False, "valid_until": expires, "coverage": index["coverage"],
                 "context": public_context, "detailed_index": INDEX, "page_pattern": "parts/NNNNN.json", "families": families, "limitations": index["limitations"]})
     index["overview"] = measure(overview)
@@ -592,15 +673,16 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
     require(a.scope == ("SINTETICO_TESTE" if fixture else "PRIVADO") and hex_ok(receipt.view_commit, 40)
             and (receipt.run_status, receipt.conclusion, receipt.event) == ("completed", "success", "workflow_dispatch"))
     require(clock(now) and a.cut <= now < min(a.expires_at, a.cut+DAY))
-    grants = grants_for(policy_bytes, a)
+    version, grants = _read_policy(policy_bytes, a)
+    extended = version == analytics.VERSION
     index = read_object(index_raw, MAX_INDEX)
     require(hex_ok(receipt.index_sha256) and digest(index_raw) == receipt.index_sha256
             and canonical_bytes(index) == index_raw and canonical_bytes(index["identity"]) == canonical_bytes(asdict(a))
-            and type(index["version"]) is int and index["version"] == 1 and index["scope"] == a.scope
+            and type(index["version"]) is int and index["version"] == version and index["scope"] == a.scope
             and index["authorization_operational"] is False and index["producer_status"] == "PROVISORIO"
             and clock(index["valid_until"]) and now < index["valid_until"] <= min(a.expires_at, a.cut+DAY)
             and index["legacy_manifest"]["sha256"] == a.manifest_sha256)
-    catalog = {label: (source, path) for label, source, path in selections(a.mode)}
+    catalog = {label: (source, path) for label, source, path in selections(a.mode, version)}
     require(set(index["sections"]) == set(catalog))
     if a.mode == "PULSE":
         require(index["context"]["estado"] == "REFERENCIA_FULL"
@@ -613,21 +695,29 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
         source, path = catalog[label]
         require(entry["source"] == source and entry["path"] == list(path))
         if entry["state"] == "NA":
+            if extended:
+                require(entry.keys() == {"source", "path", "state", "reason"} and entry["reason"] in (
+                    "NA_NAO_DISPONIVEL", "NA_SQLITE_INVALIDO", "NA_EXPIRADO", "NA_DIREITO_PENDENTE",
+                    "NA_LIMITE", "NA_VALIDACAO"))
             result[label] = {"state": "NA", "reason": entry["reason"]}
             continue
         require(entry["state"] == "DISPONIVEL" and clock(entry["valid_until"]) and clock(entry["origin_cut"]))
-        if now >= entry["valid_until"]:
+        if not extended and now >= entry["valid_until"]:
             result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
             continue
         require(entry["valid_until"] <= index["valid_until"] and entry["origin_cut"] <= a.cut
                 and type(entry["reused"]) is bool and entry["projection"] in ("INTEGRAL", "PARCIAL"))
+        if extended:
+            require(entry.keys() == {"source", "path", "state", "reason", "origin_cut", "valid_until",
+                                     "reused", "projection", "value", "parts"} and entry["reason"] is None)
         if source != SQLITE:
             origin_cut, reused = lineage(source, path, a, index["context"])
             require((origin_cut, reused) == (entry["origin_cut"], entry["reused"]))
         if source == CONTEXT or a.mode == "PULSE":
             require(entry["valid_until"] <= epoch(index["context"]["expira_em_utc"]))
         key = (source, *path)
-        require(any(candidate[:len(key)] == key and authorized(grant, entry["origin_cut"], now, entry["reused"])
+        grant_time = a.cut if extended else now
+        require(any(candidate[:len(key)] == key and authorized(grant, entry["origin_cut"], grant_time, entry["reused"])
                     for candidate, grant in grants.items()))
         parts, names = [], set()
         for part in entry["parts"]:
@@ -655,9 +745,28 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
         if source == SQLITE:
             require(a.mode == "FULL" and value["rows"] and epoch(value["rows"][0]["referencia_utc"]) == entry["origin_cut"]
                     and entry["reused"] == (entry["origin_cut"] < a.cut))
-        permitted, until = project(value, (source, *path), grants, entry["origin_cut"], now, reused=entry["reused"])
+        projection, deadline = entry["projection"], entry["valid_until"]
+        if extended:
+            permitted, until, _ = analytic_projection(value, key, grants, entry["origin_cut"], grant_time, reader=True)
+            if permitted is MISSING or canonical_bytes(permitted) != canonical_bytes(value):
+                result[label] = {"state": "NA", "reason": "NA_VALIDACAO"}
+                continue
+            require(deadline <= until)
+            permitted, until, _ = analytic_projection(value, key, grants, entry["origin_cut"], now,
+                                                      reader=True)
+            if permitted is MISSING:
+                result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
+                continue
+            if canonical_bytes(permitted) != canonical_bytes(value):
+                value, projection = permitted, "PARCIAL"
+                deadline = min(index["valid_until"], until)
+            if now >= deadline:
+                result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
+                continue
+        else:
+            permitted, until = project(value, (source, *path), grants, entry["origin_cut"], now, reused=entry["reused"])
         require(permitted is not MISSING and canonical_bytes(permitted) == canonical_bytes(value)
-                and entry["valid_until"] <= until)
+                and deadline <= until)
         result[label] = {"state": "DISPONIVEL", "data": value, "origin_cut": entry["origin_cut"],
-                         "valid_until": entry["valid_until"], "projection": entry["projection"], "reused": entry["reused"]}
+                         "valid_until": deadline, "projection": projection, "reused": entry["reused"]}
     return result
