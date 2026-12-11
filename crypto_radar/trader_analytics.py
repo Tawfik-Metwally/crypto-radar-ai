@@ -22,6 +22,9 @@ DOCUMENT = "radar.json"
 TREND = ("indeterminada", "altista", "baixista", "lateralizada")
 FOLLOWUP = {"EM FORMAÇÃO": None, "INVALIDADO": "FALSA RUPTURA",
             "CONFIRMADO": "RETESTE", "SEM CONFIRMAÇÃO NA JANELA": None}
+COINALYZE_DISPLAY_NAMES = {"Binance": "binance", "Bybit": "bybit", "OKX": "okx",
+                           "Hyperliquid": "hyperliquid"}
+COINALYZE_VENUES = tuple(venue for venue in EXCHANGES if venue != "kraken")
 
 
 @dataclass(frozen=True)
@@ -306,8 +309,35 @@ def avwap(market, period, kind):
 
 
 def venues(maximum=4):
-    return seq(enum(*(venue for venue in EXCHANGES if venue != "kraken")), maximum,
+    return seq(enum(*COINALYZE_VENUES), maximum,
                lambda rows, cut: rows == sorted(set(rows)))
+
+
+def coinalyze_venues(row, selected):
+    # The aggregate is keyed by the catalogue display name. Translate the
+    # whole set or reject it; dropping a contributor would mislabel the value.
+    names = row["exchanges"]
+    if type(names) is not list or any(type(name) is not str for name in names) or names != sorted(set(names)):
+        raise ValueError("COINALYZE_VENUES")
+    venues = [COINALYZE_DISPLAY_NAMES.get(name, name) for name in names]
+    if any(venue not in COINALYZE_VENUES for venue in venues) or len(set(venues)) != len(venues):
+        raise ValueError("COINALYZE_VENUES")
+    if selected is not None or names != venues:
+        if type(selected) is not list or any(type(name) is not str for name in selected):
+            raise ValueError("COINALYZE_PROVENANCE")
+        for name, venue in zip(names, venues):
+            if name not in selected or sum(COINALYZE_DISPLAY_NAMES.get(item, item) == venue for item in selected) != 1:
+                raise ValueError("COINALYZE_PROVENANCE")
+    return {**row, "exchanges": sorted(venues)}
+
+
+def coinalyze_projection(key, value, document):
+    selected = document["ativos"][key[2]].get("exchanges_selecionadas")
+    if key[3] == "funding_historico_ponderado_diario" and type(value) is list:
+        return [coinalyze_venues(row, selected) for row in value]
+    if key[3] in ("variacoes_oi", "cvd_futures_1h", "cvd_futures_4h"):
+        return coinalyze_venues(value, selected)
+    return value
 
 
 def sampled_funding():
@@ -472,6 +502,8 @@ def select(key, value, cut, *, document=None, reader=False):
     try:
         if not reader and not source_valid(key, document, cut):
             return ABSENT
+        if not reader and key[0] == "coinalyze.json":
+            value = coinalyze_projection(key, value, document)
         return _project(SPECS[key][3], value, cut, reader)
     except (ValueError, TypeError, OverflowError, KeyError, AttributeError, OSError):
         return ABSENT
