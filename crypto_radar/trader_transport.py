@@ -217,7 +217,7 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
     view.require(receipt["index"] == view.measure(index) and receipt["overview"] == doc["overview"]
                  and receipt["valid_until"] == min(doc["valid_until"],*(item["expires"] for item in checked.values())),
                  "TRANSPORTE_INDICE")
-    if doc["version"] == view.analytics.VERSION:
+    if doc["version"] in view.analytics.ANALYTIC_VERSIONS:
         view.require(partitions is not None, "TRANSPORTE_ARVORE")
     if partitions is not None:
         base_entries, extension_entries = partitions

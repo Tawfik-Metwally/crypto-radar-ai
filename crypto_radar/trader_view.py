@@ -206,10 +206,11 @@ def _read_policy(raw, a):
     policy = read_object(raw, MAX_INDEX)
     require(digest(raw) == a.policy_sha256 and canonical_bytes(policy) == raw
             and policy.keys() == {"version", "scope", "purpose", "grants"}
-            and type(policy["version"]) is int and policy["version"] in (1, analytics.VERSION) and policy["scope"] == a.scope
+            and type(policy["version"]) is int and policy["version"] in (1, *analytics.ANALYTIC_VERSIONS) and policy["scope"] == a.scope
             and policy["purpose"] == "TRADER_PESSOAL_NAO_COMERCIAL" and type(policy["grants"]) is list)
     version, grants = policy["version"], {}
-    extended = version == analytics.VERSION
+    extended = version in analytics.ANALYTIC_VERSIONS
+    derived = version == analytics.DERIVED_VERSION
     require(not extended or a.mode == "FULL" and len(policy["grants"]) <= len(BASELINE_PATHS) + len(analytics.SPECS)
             and policy["grants"], "VIEW_SCHEMA")
     for grant in policy["grants"]:
@@ -217,14 +218,17 @@ def _read_policy(raw, a):
         require(type(grant["source"]) is str and type(grant["path"]) is list
                 and all(type(x) is str and x for x in grant["path"]))
         key = (grant["source"], *grant["path"])
+        require(analytics.SIGNALS not in key or derived and key in analytics.DERIVED_SPECS, "VIEW_SCHEMA")
+        require(not derived or key not in analytics.WITHHELD_ORIGINS, "VIEW_SCHEMA")
         require(key not in grants and clock(grant["from_s"]) and clock(grant["until_s"])
                 and grant["from_s"] < grant["until_s"] and hex_ok(grant["evidence"])
                 and type(grant["rights"]) is dict and set(grant["rights"]) == set(RIGHTS)
                 and all(type(x) is bool for x in grant["rights"].values()))
-        require(not extended or (key in BASELINE_PATHS or key in analytics.SPECS)
+        require(not extended or (key in BASELINE_PATHS or key in analytics.SPECS or derived and key in analytics.DERIVED_SPECS)
                 and not grant["rights"]["reuse"], "VIEW_SCHEMA")
         grants[key] = grant
     require(not extended or BASELINE_PATHS <= grants.keys(), "VIEW_SCHEMA")
+    require(not derived or (analytics.SPECS.keys() - analytics.WITHHELD_ORIGINS) <= grants.keys(), "VIEW_SCHEMA")
     return version, grants
 
 
@@ -239,11 +243,17 @@ def analytic_projection(value, key, grants, cut, now, *, document=None, reader=F
         if not authorized(grant, cut, now):
             continue
         relative = path[len(key):]
-        item = lookup(value, relative)
+        # Virtual fields only exist in the candidate View. The manifested
+        # report remains the sole producer input for their original records.
+        virtual = path in analytics.DERIVED_SPECS
+        if virtual and analytics.SIGNALS not in key:
+            continue
+        item = lookup(document, analytics.DERIVED_SPECS[path][0][1:]) if virtual and not reader else lookup(value, relative)
         if item is MISSING:
             continue
-        if path in analytics.SPECS:
-            item = analytics.select(path, item, cut, document=document, reader=reader)
+        if virtual or path in analytics.SPECS:
+            select = analytics.select_derived if virtual else analytics.select
+            item = select(path, item, cut, document=document, reader=reader)
             if item is analytics.ABSENT:
                 invalid = True
                 continue
@@ -288,7 +298,7 @@ def selections(mode, version=1):
             yield ("market/" + market + "/" + field, name, root + (field,))
         for period in REPORT_PERIODS:
             yield ("market/" + market + "/" + period, name, root + ("periodos", period))
-    if version == analytics.VERSION:
+    if version in analytics.ANALYTIC_VERSIONS:
         for asset in analytics.ASSETS:
             yield ("coinalyze/" + asset, "coinalyze.json", ("ativos", asset))
             yield ("kraken/" + asset, "kraken.json", ("mercados", analytics.SYMBOLS[asset]))
@@ -300,6 +310,11 @@ def selections(mode, version=1):
     yield ("context", CONTEXT, ())
     for kind in ("technical", "swing"):
         yield ("history/" + kind, SQLITE, (kind,))
+    if version == analytics.DERIVED_VERSION:
+        for market in MARKETS:
+            for period in REPORT_PERIODS:
+                yield ("derived/" + market + "/" + period, FULL,
+                       ("mercados", market, "periodos", period, analytics.SIGNALS))
 
 
 MISSING = object()
@@ -501,7 +516,7 @@ def pack_fragments(buckets, records, limit):
 
 def section_bucket(label):
     family = label.split("/")
-    return "/".join(family[:2]) if family[0] in ("market", "coinalyze", "kraken") else family[0]
+    return "/".join(family[:2]) if family[0] in ("market", "coinalyze", "kraken", "derived") else family[0]
 
 
 def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=None, part_limit=MAX_PART):
@@ -511,7 +526,7 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
     require(clock(now) and a.cut <= now < min(a.expires_at, a.cut+DAY) and type(part_limit) is int
             and 1024 <= part_limit <= MAX_PART)
     version, grants = _read_policy(policy_bytes, a)
-    extended = version == analytics.VERSION
+    extended = version in analytics.ANALYTIC_VERSIONS
     manifest, sources, name, report, technical = checked_sources(files, a)
     expires = min(a.expires_at, a.cut+DAY)
     context = manifest["contexto"]
@@ -554,6 +569,8 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
     passes = ((baseline_grants, True), (grants, False)) if extended else ((grants, False),)
     for current_grants, baseline in passes:
         for label, source, path in catalog:
+            if baseline and path[-1:] == (analytics.SIGNALS,):
+                continue
             if baseline and (source, *path[:1]) not in ((FULL, "mercados"), (FULL, "cobertura")):
                 continue
             measurements = prepare_section(label, source, path, sources, a, context, current_grants,
@@ -589,6 +606,13 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
 
 def prepare_section(label, source, path, sources, a, context, grants, now, expires, part_limit, extended, history_invalid):
     value = lookup(sources.get(source, MISSING), path)
+    if path[-1:] == (analytics.SIGNALS,):
+        key = (source, *path)
+        granted = [origin for target, (origin, _, _) in analytics.DERIVED_SPECS.items()
+                   if target[:-1] == key and authorized(grants.get(target), a.cut, now)]
+        # A virtual section never reads a namesake in the legacy report.
+        value = (MISSING if granted and all(lookup(sources.get(source, MISSING), origin[1:]) is MISSING
+                                            for origin in granted) else {})
     entry = {"source": source, "path": list(path), "state": "NA", "reason": "NA_NAO_DISPONIVEL"}
     if value is MISSING:
         if source == SQLITE and history_invalid:
@@ -709,7 +733,7 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
             and (receipt.run_status, receipt.conclusion, receipt.event) == ("completed", "success", "workflow_dispatch"))
     require(clock(now) and a.cut <= now < min(a.expires_at, a.cut+DAY))
     version, grants = _read_policy(policy_bytes, a)
-    extended = version == analytics.VERSION
+    extended = version in analytics.ANALYTIC_VERSIONS
     index = read_object(index_raw, MAX_INDEX)
     require(hex_ok(receipt.index_sha256) and digest(index_raw) == receipt.index_sha256
             and canonical_bytes(index) == index_raw and canonical_bytes(index["identity"]) == canonical_bytes(asdict(a))

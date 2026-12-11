@@ -16,6 +16,9 @@ from .report import P04_SCOPES
 from .strength import HORIZONS
 
 VERSION = 2
+DERIVED_VERSION = 3
+ANALYTIC_VERSIONS = (VERSION, DERIVED_VERSION)
+SIGNALS = "sinais_derivados"
 PIVOT_WINGS = 2
 ABSENT = object()
 DOCUMENT = "radar.json"
@@ -130,15 +133,17 @@ def pivot(value, cut, period, expected=None, confirmed=False):
                  else epoch(at) == confirmation <= last_close))
 
 
-def pivot_rule(period, expected=None, *, indicator=None, confirmed=False):
-    fields = dict(inicio_utc="utc", preco="positive", tipo=enum("topo", "fundo"),
+def pivot_rule(period, expected=None, *, indicator=None, confirmed=False, derived=False):
+    fields = dict(inicio_utc="utc", tipo=enum("topo", "fundo"),
                   confirmado_em_utc=nullable(Rule("utc")))
-    if indicator is not None:
-        fields["indicador"] = bounded(0, 100) if indicator == "rsi14" else "number"
+    if not derived:
+        fields["preco"] = "positive"
+        if indicator is not None:
+            fields["indicador"] = bounded(0, 100) if indicator == "rsi14" else "number"
     return record(fields, lambda row, cut: pivot(row, cut, period, expected, confirmed))
 
 
-def divergences(market, period, indicator):
+def divergences(market, period, indicator, *, derived=False):
     categories = ("altista_classica", "altista_oculta", "baixista_classica", "baixista_oculta")
 
     def event(row, cut):
@@ -147,17 +152,20 @@ def divergences(market, period, indicator):
         first, second = row["pivos"]
         a, b = epoch(first["inicio_utc"]), epoch(second["inicio_utc"])
         direction, category = row["tipo"].split("_")
-        price = second["preco"] - first["preco"]
-        change = second["indicador"] - first["indicador"]
         confirmed, invalidated = second["confirmado_em_utc"], row["invalidado_em_utc"]
         kind = "fundo" if direction == "altista" else "topo"
+        geometry = True
+        if not derived:
+            price = second["preco"] - first["preco"]
+            change = second["indicador"] - first["indicador"]
+            geometry = (price * change < 0 and (category == "classica") == (price < 0 if kind == "fundo" else price > 0)
+                        and row["nivel_invalidacao"] == second["preco"])
         return (first["tipo"] == second["tipo"] == kind and first["confirmado_em_utc"] is not None
                 and epoch(first["confirmado_em_utc"]) <= b and a < b
                 and row["distancia_segundos"] == b - a and row["distancia_barras"] > PIVOT_WINGS
                 and period_boundary(a, period, row["distancia_barras"]) == b
                 and row["id"] == f"{market}/{period}/{indicator}/{row['tipo']}/{a}/{b}"
-                and price * change < 0 and (category == "classica") == (price < 0 if kind == "fundo" else price > 0)
-                and row["nivel_invalidacao"] == second["preco"]
+                and geometry
                 and row["estado"] == ("EM FORMAÇÃO" if confirmed is None else "INVALIDADO" if invalidated else "CONFIRMADO")
                 and (invalidated is None or confirmed is not None
                      and epoch(confirmed) < epoch(invalidated) == period_boundary(epoch(invalidated), period)))
@@ -166,8 +174,10 @@ def divergences(market, period, indicator):
     # no free-text ID is ever retained unless the reconstruction above matches.
     fields = dict(id=RuleText, periodo=enum(period), indicador=enum(indicator), tipo=categories,
                   estado=enum("CONFIRMADO", "EM FORMAÇÃO", "INVALIDADO"),
-                  pivos=seq(pivot_rule(period, indicator=indicator), 2), distancia_barras="count",
-                  distancia_segundos="count", nivel_invalidacao="positive", invalidado_em_utc=nullable(Rule("utc")))
+                  pivos=seq(pivot_rule(period, indicator=indicator, derived=derived), 2), distancia_barras="count",
+                  distancia_segundos="count", invalidado_em_utc=nullable(Rule("utc")))
+    if not derived:
+        fields["nivel_invalidacao"] = "positive"
     states = ("CONFIRMADO", "EM FORMAÇÃO", "INVALIDADO")
     items = seq(record(fields, event, discard=("evidencias", "metodologia")), 12,
                 lambda rows, cut: len({(r["tipo"], r["estado"]) for r in rows}) == len(rows))
@@ -183,7 +193,7 @@ def divergences(market, period, indicator):
                        pares_avaliados="count", eventos=items), consistent, discard=("metodologia",))
 
 
-def breakouts(market, period):
+def breakouts(market, period, *, derived=False):
     def followup(row, cut):
         touch, end = row["toque_em_utc"], row["resolvido_em_utc"]
         state = row["estado"]
@@ -192,8 +202,10 @@ def breakouts(market, period):
                 and (touch is None or end is None or epoch(touch) < epoch(end))
                 and (state != "CONFIRMADO" or touch is not None))
 
-    base = dict(estado=tuple(FOLLOWUP), janela_candles="count", margem="nonnegative",
+    base = dict(estado=tuple(FOLLOWUP), janela_candles="count",
                 toque_em_utc=nullable(Rule("utc")), resolvido_em_utc=nullable(Rule("utc")))
+    if not derived:
+        base["margem"] = "nonnegative"
 
     def event(row, cut):
         p, follow = row["pivo"], row["acompanhamento"]
@@ -205,8 +217,8 @@ def breakouts(market, period):
                 and close == period_boundary(start, period, 1)
                 and row["id"] == f"{market}/{period}/estrutura/{p['tipo']}/{epoch(p['inicio_utc'])}/{start}"
                 and row["tipo"] == ("BOS" if trend == direction else "CHoCH" if trend in TREND[1:3] else "ROMPIMENTO")
-                and (row["limiar"] >= p["preco"] if top else row["limiar"] <= p["preco"])
-                and follow["margem"] == abs(row["limiar"] - p["preco"])
+                and (derived or ((row["limiar"] >= p["preco"] if top else row["limiar"] <= p["preco"])
+                                 and follow["margem"] == abs(row["limiar"] - p["preco"])))
                 and all(v is None or close < epoch(v) <= period_boundary(close, period, 12)
                         and epoch(v) == period_boundary(epoch(v), period)
                         for v in (follow["toque_em_utc"], follow["resolvido_em_utc"])))
@@ -215,14 +227,16 @@ def breakouts(market, period):
                             discard=("fechamento",) if kind else ()) for kind in dict.fromkeys(FOLLOWUP.values()))
     fields = dict(id=RuleText, tipo=enum("BOS", "CHoCH", "ROMPIMENTO"),
                   direcao=enum("altista", "baixista"), tendencia_anterior=TREND,
-                  ocorrido_em_utc="utc", confirmado_em_utc="utc", pivo=pivot_rule(period, confirmed=True),
-                  limiar="number", atr_anterior="nonnegative", acompanhamento=Rule(variants))
+                  ocorrido_em_utc="utc", confirmado_em_utc="utc", pivo=pivot_rule(period, confirmed=True, derived=derived),
+                  acompanhamento=Rule(variants))
+    if not derived:
+        fields.update(limiar="number", atr_anterior="nonnegative")
     return seq(record(fields, event, discard=("fechamento",)), 5,
                lambda rows, cut: len({row["id"] for row in rows}) == len(rows) and
                [row["ocorrido_em_utc"] for row in rows] == sorted(row["ocorrido_em_utc"] for row in rows))
 
 
-def price_volume(period, spot_aggression):
+def price_volume(period, spot_aggression, *, derived=False):
     def causality(row, cut):
         direction = row["direcao"]
         observed = period_boundary(cut, period)
@@ -235,17 +249,20 @@ def price_volume(period, spot_aggression):
 
     items = seq(record(dict(tipo=enum("SPRING", "UPTHRUST", "SELLING CLIMAX", "BUYING CLIMAX", "POSSÍVEL ABSORÇÃO"),
                            direcao=enum("altista", "baixista"), estado=enum("HIPÓTESE"), ocorrido_em_utc="utc",
-                           observado_em_utc="utc", pivo_referencia=pivot_rule(period, confirmed=True)),
+                           observado_em_utc="utc", pivo_referencia=pivot_rule(period, confirmed=True, derived=derived)),
                       causality, discard=("evidencia_favoravel", "evidencia_contraria", "invalidacao_por_fechamento")), 6,
                lambda rows, cut: len({(row["tipo"], row["direcao"]) for row in rows}) == len(rows))
     observations = record(dict(volume_relativo="nonnegative", amplitude_atr_anterior="nonnegative",
                                posicao_fechamento=nullable(Rule(bounded(0,1))),
                                delta_normalizado_base=nullable(Rule(bounded(-1,1))) if spot_aggression else "null"))
     insufficient = record(dict(estado=enum("DADOS INSUFICIENTES"), eventos=seq(items.shape[0], 0)))
-    complete = record(dict(estado=enum("HIPÓTESE", "SEM PADRÃO"), eventos=items, observacoes=observations,
-                           cobertura_agressao=enum("CONFIRMADO", "DADOS INSUFICIENTES")),
+    fields = dict(estado=enum("HIPÓTESE", "SEM PADRÃO"), eventos=items,
+                  cobertura_agressao=enum("CONFIRMADO", "DADOS INSUFICIENTES"))
+    if not derived:
+        fields["observacoes"] = observations
+    complete = record(fields,
                       lambda row, cut: bool(row["eventos"]) == (row["estado"] == "HIPÓTESE")
-                      and (row["cobertura_agressao"] == "CONFIRMADO" or row["observacoes"]["delta_normalizado_base"] is None)
+                      and (derived or row["cobertura_agressao"] == "CONFIRMADO" or row["observacoes"]["delta_normalizado_base"] is None)
                       and (spot_aggression or row["cobertura_agressao"] == "DADOS INSUFICIENTES"))
     return Rule((insufficient, complete))
 
@@ -466,6 +483,65 @@ def specifications():
 
 
 SPECS = {key: (source, origin, units, rule) for key, source, origin, units, rule in specifications()}
+
+
+def derived_specifications():
+    for market in MARKETS:
+        for period in REPORT_PERIODS:
+            root = (DOCUMENT, "mercados", market, "periodos", period)
+            swing = (*root, "estrutura", "estrutura_pivos")
+            for indicator in ("rsi14", "macd"):
+                yield (*root, SIGNALS, "divergencias_" + indicator), (*root, "divergencias", indicator), (
+                    divergences(market, period, indicator, derived=True), "prioritaria")
+            yield (*root, SIGNALS, "rompimentos"), (*swing, "eventos"), (breakouts(market, period, derived=True), "prioritaria")
+            yield (*root, SIGNALS, "preco_volume"), (*root, "preco_volume"), (
+                price_volume(period, market != BITSTAMP, derived=True), "prioritaria")
+            for label, kind in (("suporte", "fundo"), ("resistencia", "topo")):
+                yield (*root, SIGNALS, label), (*swing, label), (
+                    pivot_rule(period, kind, confirmed=True, derived=True), "condicional")
+            if market == BITSTAMP and period == "1h":
+                def available(row, cut):
+                    stamp = epoch(row["disponiveis_em_utc"])
+                    return (stamp == period_boundary(cut, "1h", -1) and
+                            all(epoch(row[name]["confirmado_em_utc"]) <= stamp for name in ("topo", "fundo")))
+
+                yield (*root, SIGNALS, "niveis_dinamicos"), (*root, "estrutura", "niveis_dinamicos"), (
+                    record(dict(topo=pivot_rule(period, "topo", confirmed=True, derived=True),
+                                fundo=pivot_rule(period, "fundo", confirmed=True, derived=True),
+                                disponiveis_em_utc="utc"), available), "condicional")
+
+
+DERIVED_SPECS = {path: (origin, rule, group) for path, origin, (rule, group) in derived_specifications()}
+WITHHELD_ORIGINS = frozenset(origin for origin, _, _ in DERIVED_SPECS.values()) | {
+    key for key, (_, origin, _, _) in SPECS.items()
+    if origin in ("coinalyze_aggregate.flow_history", "coinalyze_aggregate.describe_asset")}
+
+
+def derived_shape(spec, value):
+    """Copy only the target allowlist from a fully validated source value."""
+    shape = spec.shape if isinstance(spec, Rule) else spec
+    if type(shape) is dict:
+        return {name: derived_shape(child, value[name]) for name, child in shape.items()}
+    if type(shape) is list:
+        return [derived_shape(shape[0], item) for item in value]
+    if type(shape) is tuple and isinstance(shape[0], Rule):
+        # Both unions are disjoint by their already validated source keys.
+        cases = [rule for rule in shape if rule.shape.keys() <= value.keys()]
+        return derived_shape(max(cases, key=lambda rule: len(rule.shape)), value)
+    return value
+
+
+def select_derived(key, value, cut, *, document=None, reader=False):
+    origin, rule, _ = DERIVED_SPECS[key]
+    try:
+        if not reader:
+            source = select(origin, value, cut, document=document)
+            if source is ABSENT:
+                return ABSENT
+            value = derived_shape(rule, source)
+        return _project(rule, value, cut, True)
+    except (ValueError, TypeError, OverflowError, KeyError, AttributeError, OSError):
+        return ABSENT
 
 
 def source_valid(key, document, cut):
