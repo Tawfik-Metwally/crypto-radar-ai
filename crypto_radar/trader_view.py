@@ -230,7 +230,7 @@ def _read_policy(raw, a):
 
 def analytic_projection(value, key, grants, cut, now, *, document=None, reader=False):
     """Only exact leaf or schema-checked composite grants. No inheritance."""
-    tree, deadlines, invalid = {}, [], False
+    tree, deadlines, paths, invalid = {}, [], [], False
     if key in grants:
         items = ((key, grants[key]),)
     else:
@@ -251,13 +251,14 @@ def analytic_projection(value, key, grants, cut, now, *, document=None, reader=F
             invalid = True
             continue
         if not relative:
-            return item, grant["until_s"], False
+            return item, grant["until_s"], False, [()]
         cursor = tree
         for segment in relative[:-1]:
             cursor = cursor.setdefault(segment, {})
         cursor[relative[-1]] = item
         deadlines.append(grant["until_s"])
-    return (tree, min(deadlines), invalid) if deadlines else (MISSING, None, invalid)
+        paths.append(relative)
+    return (tree, min(deadlines), invalid, sorted(paths)) if deadlines else (MISSING, None, invalid, [])
 
 
 def authorized(grant, cut, now, reused=False):
@@ -547,57 +548,91 @@ def build_trader_view(files, *, identity, policy_bytes, now, settings, previous=
         except (ValueError, sqlite3.Error, zlib.error, AttributeError, KeyError, TypeError):
             sources[SQLITE] = {}
             history_invalid = True
-    buckets, records, size, fragments = {}, {}, 0, 0
-    for label, source, path in selections(a.mode, version):
-        value = lookup(sources.get(source, MISSING), path)
-        entry = {"source": source, "path": list(path), "state": "NA", "reason": "NA_NAO_DISPONIVEL"}
+    buckets, records, prepared, size, fragments = {}, {}, {}, 0, 0
+    catalog = tuple(selections(a.mode, version))
+    baseline_grants = {key: grants[key] for key in BASELINE_PATHS} if extended else grants
+    passes = ((baseline_grants, True), (grants, False)) if extended else ((grants, False),)
+    for current_grants, baseline in passes:
+        for label, source, path in catalog:
+            if baseline and (source, *path[:1]) not in ((FULL, "mercados"), (FULL, "cobertura")):
+                continue
+            measurements = prepare_section(label, source, path, sources, a, context, current_grants,
+                                           now, expires, part_limit, extended, history_invalid)
+            entry, parts, added = measurements
+            if baseline and entry["reason"] == "NA_LIMITE":
+                raise ValueError("VIEW_LIMITE_BASE")
+            if baseline and entry["state"] == "NA":
+                continue
+            old_entry, old_parts, old_size = prepared.get(label, (None, (), 0))
+            if old_entry and entry["state"] == "NA":
+                old_entry["limited"] = entry["reason"] == "NA_LIMITE"
+                continue
+            next_size, next_count = size - old_size + added, fragments - len(old_parts) + len(parts)
+            if (next_size > (ANALYTIC_BYTES if extended else MAX_VIEW)
+                    or extended and next_count > ANALYTIC_FRAGMENTS):
+                require(not baseline, "VIEW_LIMITE_BASE")
+                if old_entry:
+                    old_entry["limited"] = True
+                    continue
+                entry = {"source": source, "path": list(path), "state": "NA", "reason": "NA_LIMITE"}
+                parts, added = (), 0
+            prepared[label] = entry, parts, added
+            size, fragments = size - old_size + added, fragments - len(old_parts) + len(parts)
+    for label, _, _ in catalog:
+        entry, parts, _ = prepared[label]
         records[label] = entry
-        if value is MISSING:
-            if source == SQLITE and history_invalid:
-                entry["reason"] = "NA_SQLITE_INVALIDO"
-            continue
-        origin_cut, reused = lineage(source, path, a, context)
-        if source == SQLITE:
-            rows = value["rows"]
-            origin_cut = epoch(rows[0]["referencia_utc"])
-            reused = origin_cut < a.cut
-        invalid = False
-        if extended:
-            selected, until, invalid = analytic_projection(value, (source, *path), grants, origin_cut, now,
-                                                           document=sources[source])
-        else:
-            selected, until = project(value, (source, *path), grants, origin_cut, now, reused=reused)
-        if selected is MISSING or source == SQLITE and canonical_bytes(selected) != canonical_bytes(value):
-            entry["reason"] = ("NA_VALIDACAO" if invalid else "NA_EXPIRADO"
-                               if expired(grants, (source,*path), origin_cut, now, reused) else "NA_DIREITO_PENDENTE")
-            continue
-        deadline = min(expires, until)
-        if source == CONTEXT:
-            deadline = min(deadline, epoch(sources[CONTEXT]["expira_em_utc"]))
-        if now >= deadline:
-            entry["reason"] = "NA_EXPIRADO"
-            continue
-        try:
-            parts = list(chunks(selected, (), part_limit-len(b'{"items":[]}'), label))
-        except ValueError:
-            entry["reason"] = "NA_LIMITE"
-            continue
-        added = sum(len(raw) for _, raw in parts)
-        # One fragment is an upper bound on number of pages. The byte charge
-        # includes worst-case envelope and delimiter costs, before packing.
-        if extended:
-            added += len(parts) * (len(b'{"items":[]}') + 1)
-        if (size+added > (ANALYTIC_BYTES if extended else MAX_VIEW)
-                or extended and fragments+len(parts) > ANALYTIC_FRAGMENTS):
-            entry["reason"] = "NA_LIMITE"
-            continue
-        entry.update(state="DISPONIVEL", reason=None, origin_cut=origin_cut, valid_until=deadline,
-                     reused=reused, projection="INTEGRAL" if canonical_bytes(selected) == canonical_bytes(value) else "PARCIAL",
-                     value=measure(canonical_bytes(selected)), parts=[])
-        bucket = section_bucket(label)
-        buckets.setdefault((bucket, deadline), []).extend((label, rel, raw) for rel, raw in parts)
-        size += added
-        fragments += len(parts)
+        if parts:
+            buckets.setdefault((section_bucket(label), entry["valid_until"]), []).extend(
+                (label, rel, raw) for rel, raw in parts)
+    return assemble_view(a, files, manifest, context, expires, version, records, buckets, part_limit)
+
+
+def prepare_section(label, source, path, sources, a, context, grants, now, expires, part_limit, extended, history_invalid):
+    value = lookup(sources.get(source, MISSING), path)
+    entry = {"source": source, "path": list(path), "state": "NA", "reason": "NA_NAO_DISPONIVEL"}
+    if value is MISSING:
+        if source == SQLITE and history_invalid:
+            entry["reason"] = "NA_SQLITE_INVALIDO"
+        return entry, (), 0
+    origin_cut, reused = lineage(source, path, a, context)
+    if source == SQLITE:
+        rows = value["rows"]
+        origin_cut = epoch(rows[0]["referencia_utc"])
+        reused = origin_cut < a.cut
+    invalid = False
+    if extended:
+        selected, until, invalid, paths = analytic_projection(value, (source, *path), grants, origin_cut, now,
+                                                              document=sources[source])
+    else:
+        selected, until = project(value, (source, *path), grants, origin_cut, now, reused=reused)
+    if selected is MISSING or source == SQLITE and canonical_bytes(selected) != canonical_bytes(value):
+        entry["reason"] = ("NA_VALIDACAO" if invalid else "NA_EXPIRADO"
+                           if expired(grants, (source,*path), origin_cut, now, reused) else "NA_DIREITO_PENDENTE")
+        return entry, (), 0
+    deadline = min(expires, until)
+    if source == CONTEXT:
+        deadline = min(deadline, epoch(sources[CONTEXT]["expira_em_utc"]))
+    if now >= deadline:
+        entry["reason"] = "NA_EXPIRADO"
+        return entry, (), 0
+    try:
+        parts = list(chunks(selected, (), part_limit-len(b'{"items":[]}'), label))
+    except ValueError:
+        entry["reason"] = "NA_LIMITE"
+        return entry, (), 0
+    added = sum(len(raw) for _, raw in parts)
+    # One fragment is an upper bound on number of pages. The byte charge
+    # includes worst-case envelope and delimiter costs, before packing.
+    if extended:
+        added += len(parts) * (len(b'{"items":[]}') + 1)
+        entry.update(grant_paths=[list(path) for path in paths], limited=False)
+    entry.update(state="DISPONIVEL", reason=None, origin_cut=origin_cut, valid_until=deadline,
+                 reused=reused, projection="INTEGRAL" if canonical_bytes(selected) == canonical_bytes(value) else "PARCIAL",
+                 value=measure(canonical_bytes(selected)), parts=[])
+    return entry, parts, added
+
+
+def assemble_view(a, files, manifest, context, expires, version, records, buckets, part_limit):
     output = pack_fragments(buckets, records, part_limit)
     public_context = context_metadata(context)
     coverage_label = "report/cobertura" if a.mode == "FULL" else "technical/cobertura"
@@ -661,7 +696,7 @@ def restore(parts):
     return node(parts)
 
 
-def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, fixture=False):
+def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, fixture=False, transport_until=None):
     """Selectively verify requested groups; read_part is an authenticated byte reader.
 
     The ChatGPT connector integration is future work; this reference implementation
@@ -684,6 +719,10 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
             and index["legacy_manifest"]["sha256"] == a.manifest_sha256)
     catalog = {label: (source, path) for label, source, path in selections(a.mode, version)}
     require(set(index["sections"]) == set(catalog))
+    limit = index["valid_until"]
+    if extended and transport_until is not None:
+        require(clock(transport_until) and now < transport_until <= limit)
+        limit = transport_until
     if a.mode == "PULSE":
         require(index["context"]["estado"] == "REFERENCIA_FULL"
                 and index["valid_until"] <= min(epoch(index["context"]["expira_em_utc"]),
@@ -707,9 +746,6 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
             continue
         require(entry["valid_until"] <= index["valid_until"] and entry["origin_cut"] <= a.cut
                 and type(entry["reused"]) is bool and entry["projection"] in ("INTEGRAL", "PARCIAL"))
-        if extended:
-            require(entry.keys() == {"source", "path", "state", "reason", "origin_cut", "valid_until",
-                                     "reused", "projection", "value", "parts"} and entry["reason"] is None)
         if source != SQLITE:
             origin_cut, reused = lineage(source, path, a, index["context"])
             require((origin_cut, reused) == (entry["origin_cut"], entry["reused"]))
@@ -717,8 +753,25 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
             require(entry["valid_until"] <= epoch(index["context"]["expira_em_utc"]))
         key = (source, *path)
         grant_time = a.cut if extended else now
-        require(any(candidate[:len(key)] == key and authorized(grant, entry["origin_cut"], grant_time, entry["reused"])
-                    for candidate, grant in grants.items()))
+        if extended:
+            require(entry.keys() == {"source", "path", "state", "reason", "origin_cut", "valid_until",
+                                     "reused", "projection", "value", "parts", "grant_paths", "limited"}
+                    and entry["reason"] is None and type(entry["limited"]) is bool)
+            claimed = entry["grant_paths"]
+            require(type(claimed) is list and 0 < len(claimed) <= len(grants)
+                    and all(type(p) is list and all(type(k) is str for k in p) for p in claimed))
+            claimed = [tuple(p) for p in claimed]
+            allowed = [grants.get((*key, *p)) for p in claimed]
+            if (claimed != sorted(set(claimed)) or not all(authorized(g, a.cut, a.cut) for g in allowed)
+                    or entry["valid_until"] != min(index["valid_until"], *(g["until_s"] for g in allowed))):
+                result[label] = {"state": "NA", "reason": "NA_VALIDACAO"}
+                continue
+            if not any(authorized(g, a.cut, now) for g in allowed):
+                result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
+                continue
+        else:
+            require(any(candidate[:len(key)] == key and authorized(grant, entry["origin_cut"], now, entry["reused"])
+                        for candidate, grant in grants.items()))
         parts, names = [], set()
         for part in entry["parts"]:
             file, item = part["file"], part["item"]
@@ -747,19 +800,20 @@ def read_sections(index_raw, read_part, *, receipt, policy_bytes, now, labels, f
                     and entry["reused"] == (entry["origin_cut"] < a.cut))
         projection, deadline = entry["projection"], entry["valid_until"]
         if extended:
-            permitted, until, _ = analytic_projection(value, key, grants, entry["origin_cut"], grant_time, reader=True)
-            if permitted is MISSING or canonical_bytes(permitted) != canonical_bytes(value):
+            permitted, _, _, actual_paths = analytic_projection(value, key, grants, entry["origin_cut"], grant_time,
+                                                               reader=True)
+            if permitted is MISSING or actual_paths != claimed or canonical_bytes(permitted) != canonical_bytes(value):
                 result[label] = {"state": "NA", "reason": "NA_VALIDACAO"}
                 continue
-            require(deadline <= until)
-            permitted, until, _ = analytic_projection(value, key, grants, entry["origin_cut"], now,
-                                                      reader=True)
+            permitted, until, _, _ = analytic_projection(value, key, grants, entry["origin_cut"], now,
+                                                         reader=True)
             if permitted is MISSING:
                 result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
                 continue
             if canonical_bytes(permitted) != canonical_bytes(value):
                 value, projection = permitted, "PARCIAL"
-                deadline = min(index["valid_until"], until)
+                deadline = until
+            deadline = min(limit, deadline)
             if now >= deadline:
                 result[label] = {"state": "NA", "reason": "NA_EXPIRADO"}
                 continue

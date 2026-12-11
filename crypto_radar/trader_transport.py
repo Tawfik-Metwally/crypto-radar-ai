@@ -237,7 +237,8 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
                      and (version == 2 or not extension_entries), "TRANSPORTE_ARVORE")
 
     verified = view.ViewReceipt(identity, view.digest(index), selection.oid, "completed", "success", "workflow_dispatch")
-    result = view.read_sections(index,read,receipt=verified,policy_bytes=policy_bytes,now=now,labels=labels,fixture=fixture)
+    result = view.read_sections(index,read,receipt=verified,policy_bytes=policy_bytes,now=now,labels=labels,
+                                fixture=fixture,transport_until=receipt["valid_until"])
     if f5 is not None:
         from .trader_f5 import UNAVAILABLE, read_extension
 

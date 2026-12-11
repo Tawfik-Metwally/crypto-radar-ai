@@ -16,6 +16,7 @@ from .report import P04_SCOPES
 from .strength import HORIZONS
 
 VERSION = 2
+PIVOT_WINGS = 2
 ABSENT = object()
 DOCUMENT = "radar.json"
 TREND = ("indeterminada", "altista", "baixista", "lateralizada")
@@ -118,10 +119,12 @@ def lagged_end(row, cut, period, start, end, steps=1):
 def pivot(value, cut, period, expected=None, confirmed=False):
     start = epoch(value["inicio_utc"])
     at = value["confirmado_em_utc"]
-    return (start == period_boundary(start, period) < period_boundary(cut, period)
+    last_close = period_boundary(cut, period)
+    confirmation = period_boundary(start, period, PIVOT_WINGS + 1)
+    return (start == period_boundary(start, period) < last_close
             and (expected is None or value["tipo"] == expected)
-            and (not confirmed if at is None else epoch(at) >= period_boundary(start, period, 2)
-                 and epoch(at) == period_boundary(epoch(at), period)))
+            and (not confirmed and confirmation > last_close if at is None
+                 else epoch(at) == confirmation <= last_close))
 
 
 def pivot_rule(period, expected=None, *, indicator=None, confirmed=False):
@@ -147,7 +150,7 @@ def divergences(market, period, indicator):
         kind = "fundo" if direction == "altista" else "topo"
         return (first["tipo"] == second["tipo"] == kind and first["confirmado_em_utc"] is not None
                 and epoch(first["confirmado_em_utc"]) <= b and a < b
-                and row["distancia_segundos"] == b - a and row["distancia_barras"] > 1
+                and row["distancia_segundos"] == b - a and row["distancia_barras"] > PIVOT_WINGS
                 and period_boundary(a, period, row["distancia_barras"]) == b
                 and row["id"] == f"{market}/{period}/{indicator}/{row['tipo']}/{a}/{b}"
                 and price * change < 0 and (category == "classica") == (price < 0 if kind == "fundo" else price > 0)
@@ -162,8 +165,19 @@ def divergences(market, period, indicator):
                   estado=enum("CONFIRMADO", "EM FORMAÇÃO", "INVALIDADO"),
                   pivos=seq(pivot_rule(period, indicator=indicator), 2), distancia_barras="count",
                   distancia_segundos="count", nivel_invalidacao="positive", invalidado_em_utc=nullable(Rule("utc")))
-    return seq(record(fields, event, discard=("evidencias", "metodologia")), 12,
-               lambda rows, cut: len({(r["tipo"], r["estado"]) for r in rows}) == len(rows))
+    states = ("CONFIRMADO", "EM FORMAÇÃO", "INVALIDADO")
+    items = seq(record(fields, event, discard=("evidencias", "metodologia")), 12,
+                lambda rows, cut: len({(r["tipo"], r["estado"]) for r in rows}) == len(rows))
+
+    def consistent(row, cut):
+        events = row["eventos"]
+        examined = row["pares_avaliados"]
+        observed = {event["estado"] for event in events}
+        return examined >= len(events) and row["estado"] == next(
+            (state for state in states if state in observed), "NÃO ATINGIDO" if examined else "DADOS INSUFICIENTES")
+
+    return record(dict(estado=(*states, "NÃO ATINGIDO", "DADOS INSUFICIENTES"),
+                       pares_avaliados="count", eventos=items), consistent, discard=("metodologia",))
 
 
 def breakouts(market, period):
@@ -216,11 +230,21 @@ def price_volume(period, spot_aggression):
                 and epoch(row["ocorrido_em_utc"]) == period_boundary(observed, period, -1)
                 and epoch(row["pivo_referencia"]["confirmado_em_utc"]) <= epoch(row["ocorrido_em_utc"]))
 
-    return seq(record(dict(tipo=enum("SPRING", "UPTHRUST", "SELLING CLIMAX", "BUYING CLIMAX", "POSSÍVEL ABSORÇÃO"),
+    items = seq(record(dict(tipo=enum("SPRING", "UPTHRUST", "SELLING CLIMAX", "BUYING CLIMAX", "POSSÍVEL ABSORÇÃO"),
                            direcao=enum("altista", "baixista"), estado=enum("HIPÓTESE"), ocorrido_em_utc="utc",
                            observado_em_utc="utc", pivo_referencia=pivot_rule(period, confirmed=True)),
                       causality, discard=("evidencia_favoravel", "evidencia_contraria", "invalidacao_por_fechamento")), 6,
                lambda rows, cut: len({(row["tipo"], row["direcao"]) for row in rows}) == len(rows))
+    observations = record(dict(volume_relativo="nonnegative", amplitude_atr_anterior="nonnegative",
+                               posicao_fechamento=nullable(Rule(bounded(0,1))),
+                               delta_normalizado_base=nullable(Rule(bounded(-1,1))) if spot_aggression else "null"))
+    insufficient = record(dict(estado=enum("DADOS INSUFICIENTES"), eventos=seq(items.shape[0], 0)))
+    complete = record(dict(estado=enum("HIPÓTESE", "SEM PADRÃO"), eventos=items, observacoes=observations,
+                           cobertura_agressao=enum("CONFIRMADO", "DADOS INSUFICIENTES")),
+                      lambda row, cut: bool(row["eventos"]) == (row["estado"] == "HIPÓTESE")
+                      and (row["cobertura_agressao"] == "CONFIRMADO" or row["observacoes"]["delta_normalizado_base"] is None)
+                      and (spot_aggression or row["cobertura_agressao"] == "DADOS INSUFICIENTES"))
+    return Rule((insufficient, complete))
 
 
 def dynamic_levels(period):
@@ -264,8 +288,9 @@ def strength(period, count):
 def avwap(market, period, kind):
     def check(row, cut):
         start, known, end = map(lambda k: epoch(row[k]), ("anchor_start_utc", "known_at_utc", "fim_exclusivo_utc"))
+        offset = PIVOT_WINGS + 1 if period == "4h" else 1
         return (start == period_boundary(start, period) < known <= end == period_boundary(cut, period)
-                and known == period_boundary(known, period)
+                and known == period_boundary(start, period, offset)
                 and row["id_ancora"] == f"{market}/{period}/{kind}/{start}/{known}"
                 and row["candles_esperados"] == row["candles_validos"] == (end-start)//PERIODS[period]
                 and row["candles_validos"] > 0)
@@ -316,7 +341,7 @@ def specifications():
         for period in REPORT_PERIODS:
             path = (*root, "periodos", period)
             for indicator in ("rsi14", "macd"):
-                yield (*path, "divergencias", indicator, "eventos"), source, "divergence.find_divergences", "record[]; quote price and indicator", divergences(market, period, indicator)
+                yield (*path, "divergencias", indicator), source, "divergence.find_divergences", "status, count, quote price and indicator", divergences(market, period, indicator)
             swing = (*path, "estrutura", "estrutura_pivos")
             yield (*swing, "eventos"), source, "structure.swing_structure", "record[]; quote price", breakouts(market, period)
             for label, kind in (("resistencia", "topo"), ("suporte", "fundo")):
@@ -324,11 +349,7 @@ def specifications():
             yield (*path, "estrutura", "triangulo"), source, "analysis.market_structure", "quote price", record(
                 dict(linha_superior="number", linha_inferior="number", fechamento=enum("acima", "abaixo", "dentro")),
                 lambda row, cut: row["linha_inferior"] < row["linha_superior"])
-            yield (*path, "preco_volume", "eventos"), source, "price_volume.price_volume", "hypothesis record[]", price_volume(period, market != BITSTAMP)
-            yield (*path, "preco_volume", "observacoes"), source, "price_volume.price_volume", "ratios", record(
-                dict(volume_relativo="nonnegative", amplitude_atr_anterior="nonnegative",
-                     posicao_fechamento=nullable(Rule(bounded(0,1))),
-                     delta_normalizado_base="null" if market == BITSTAMP else nullable(Rule(bounded(-1,1)))))
+            yield (*path, "preco_volume"), source, "price_volume.price_volume", "status, hypotheses and ratios", price_volume(period, market != BITSTAMP)
             if market != BITSTAMP:
                 for slot, kind in SLOTS.get(period, {}).items():
                     yield (*path, "avwap", "slots", slot), source, "avwap.anchored_slots", "USDT and percent", avwap(market, period, kind)
@@ -437,7 +458,9 @@ def source_valid(key, document, cut):
                 and flow.get("unidade_cotacao") == "USDT" and flow.get("referencia_utc") == utc_text(cut))
     if key[3] == "periodos":
         row = market.get("periodos", {}).get(key[4], {})
+        wings = document.get("configuracao", {}).get("lados_pivo")
         return (row.get("situacao") == "atualizado" and row.get("qualidade_dados") == "CONFIRMADO"
+                and type(wings) is int and wings == PIVOT_WINGS
                 and row.get("inicio_fechado_esperado_utc") == utc_text(period_boundary(cut, key[4], -1)))
     if key[3] == "forca_relativa":
         ref = document["mercados"].get(key[5], {})
