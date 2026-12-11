@@ -189,52 +189,172 @@ function createArtifactMetadata(v){
   return {read,validate,stable,limits:{page:PAGE,maxPages:MAX_PAGES,maxBytes:MAX_BYTES}};
 }
 
+function createLegacyLogReader(v){
+  "use strict";
+  const {REPO,WF}=v.constants, PREFIX="RADAR_LEGACY_ATTESTATION_V1 ", MAX=2*1024*1024;
+  const need=(ok,c)=>{if(!ok)throw Error(c)},pos=x=>Number.isSafeInteger(x)&&x>0,hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[a-f0-9]+$/.test(x);
+  const exact=(o,ks)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
+  const utc=s=>{need(typeof s==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().replace(".000Z","Z")===s,"LOG_TIME");return Date.parse(s)/1000};
+  function jobs(response,run,now){
+    need(response&&(!Object.hasOwn(response,"truncated")||response.truncated===false)&&response.total_count===1&&Array.isArray(response.jobs)&&response.jobs.length===1,"LOG_JOBS_INCOMPLETE");
+    let j=response.jobs[0];
+    need(pos(j.id)&&j.name==="coletar"&&j.run_id===run.id&&j.run_attempt===1&&j.head_branch==="main"&&j.head_sha===run.head_sha&&j.status==="completed"&&j.conclusion==="success"&&j.run_url==="https://api.github.com/repos/"+REPO+"/actions/runs/"+run.id,"LOG_JOB");
+    need(utc(run.run_started_at)<=utc(j.started_at)&&utc(j.started_at)<=utc(j.completed_at)&&utc(j.completed_at)<=utc(run.updated_at)&&utc(run.updated_at)<=now,"LOG_JOB_TIME");
+    need(Array.isArray(j.steps)&&j.steps.length>0&&j.steps.length<=64,"LOG_STEPS");
+    let prior=0,last=utc(j.started_at);
+    for(let s of j.steps){let start=utc(s.started_at),end=utc(s.completed_at);need(pos(s.number)&&s.number>prior&&start>=last&&end>=start&&end<=utc(j.completed_at)&&s.status==="completed"&&typeof s.name==="string","LOG_STEP_ORDER");prior=s.number;last=end}
+    let gen=j.steps.filter(s=>s.name==="Gerar relatório sincronizado e histórico licenciado"),uploads=j.steps.filter(s=>s.name==="Run actions/upload-artifact@v7"),finish=j.steps.filter(s=>s.name==="Complete job");
+    need(gen.length===1&&uploads.length>=1&&uploads.length<=3&&finish.length===1,"LOG_STEP_IDENTITY");
+    let g=gen[0],u=uploads[0],f=finish[0];
+    need(g.conclusion==="success"&&u.conclusion==="success"&&f.conclusion==="success"&&u.number>g.number&&f.number>u.number&&utc(g.completed_at)<=utc(u.started_at)&&utc(u.completed_at)<=utc(f.started_at),"LOG_STEP_SUCCESS");
+    return {id:j.id,job:j,g,u,f};
+  }
+  function parseLog(raw,job,run,release,now,seenRuns,fixture=false){
+    need(typeof raw==="string"&&raw.length<=MAX&&v.utf8(raw).length<=MAX&&raw.endsWith("\n")&&!raw.includes("\0")&&!raw.includes("\ufffd")&&!/\r(?!\n)/.test(raw),"LOG_CAP_OR_TRUNCATION");
+    const rows=raw.split(/\r?\n/).slice(0,-1).map((line,i)=>{
+      let m=/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?Z (.*)$/.exec(line);
+      return {i,raw:line,body:m?m[3]:null,sec:m?utc(m[1]+"Z"):null,stamp:m?m[1]+"."+(m[2]||"").padEnd(7,"0")+"Z":null};
+    });
+    need(rows.length>0&&rows.length<=40000,"LOG_LINES");
+    let first=rows.find(x=>x.stamp),last=rows[rows.length-1];
+    need(first&&first.sec>=utc(job.job.started_at)&&last.body==="Cleaning up orphan processes"&&last.sec>=utc(job.f.started_at)&&last.sec<=utc(job.f.completed_at),"LOG_INCOMPLETE");
+    let marks=rows.filter(x=>x.raw.includes("RADAR_LEGACY_ATTESTATION_V1")||x.raw.includes("fase=ancora_legada motivo=NA_ATESTADO"));
+    need(marks.length===1&&marks[0].body?.startsWith(PREFIX),"LOG_ATTESTATION_UNIQUE");
+    let mark=marks[0],line=mark.body;
+    need(line.length<=2048&&/^[\x20-\x7e]+$/.test(line),"LOG_LINE_ASCII");
+    function within(r,s){return r.sec!==null&&r.sec>=utc(s.started_at)&&r.sec<=utc(s.completed_at)}
+    const groups=rows.filter(r=>r.body?.startsWith("##[group]Run "));
+    function bounds(group){let next=groups.find(r=>r.i>group.i)?.i??rows.length,close=rows.filter(r=>r.i>group.i&&r.i<next&&r.body==="##[endgroup]");need(close.length>=1,"LOG_GROUP_END");return {group,next,close:close[0],header:rows.slice(group.i+1,close[0].i),output:rows.slice(close[0].i+1,next)}}
+    // Exact runner command header from the independently pinned workflow.
+    const generation=groups.filter(r=>r.body==="##[group]Run set -euo pipefail"&&within(r,job.g)).map(bounds).filter(b=>b.header.some(r=>r.body==="\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"));
+    need(generation.length===1,"LOG_GENERATION_GROUP");
+    const g=generation[0];
+    need(within(g.close,job.g)&&within(mark,job.g)&&mark.i>g.close.i&&mark.i<g.next&&mark.stamp>g.close.stamp,"LOG_ATTESTATION_STEP");
+    const summaries=g.output.filter(r=>/^fase=geracao_relatorio segundos=\d+ status=0$/.test(r.body||""));
+    need(summaries.length===1&&within(summaries[0],job.g)&&summaries[0].i>mark.i&&summaries[0].stamp>mark.stamp,"LOG_GENERATION_END");
+    const upload=groups.filter(r=>r.body==="##[group]Run actions/upload-artifact@v7"&&within(r,job.u)).map(bounds).filter(b=>b.header.some(r=>r.body==="  name: radar-privado"));
+    need(upload.length===1&&upload[0].group.i===g.next&&upload[0].group.stamp>summaries[0].stamp,"LOG_UPLOAD_GROUP");
+    const u=upload[0];need(within(u.close,job.u),"LOG_UPLOAD_HEADER");
+    function one(pattern){let hits=u.output.filter(r=>pattern.test(r.body||""));need(hits.length===1&&within(hits[0],job.u),"LOG_UPLOAD_RECORD");return {row:hits[0],match:pattern.exec(hits[0].body)}}
+    let hash=one(/^SHA256 digest of uploaded artifact is ([a-f0-9]{64})$/),fin=one(/^Artifact radar-privado successfully finalized\. Artifact ID ([1-9]\d*)$/),done=one(/^Artifact radar-privado has been successfully uploaded! Final size is ([1-9]\d*) bytes\. Artifact ID is ([1-9]\d*)$/);
+    need(hash.row.i<fin.row.i&&fin.row.i<done.row.i&&hash.row.stamp<fin.row.stamp&&fin.row.stamp<done.row.stamp&&fin.match[1]===done.match[2],"LOG_UPLOAD_ORDER");
+    let zip={id:Number(done.match[2]),bytes:Number(done.match[1]),sha:hash.match[1],start:utc(job.u.started_at),end:utc(job.u.completed_at)};
+    need(pos(zip.id)&&pos(zip.bytes)&&zip.bytes<=128*1024*1024,"LOG_UPLOAD_SIZE");
+    let p=v.parse(line.slice(PREFIX.length),2048);
+    need(exact(p,["version","type","identity","release","files","artifact"])&&p.version===1&&p.type==="legacy_upload_inputs","LOG_SCHEMA");
+    let a=p.identity;v.identity(a,fixture);
+    need(a.mode==="FULL"&&["FULL","AUTO"].includes(a.requested)&&a.expires_at===a.cut+86400&&a.sqlite_sha256===null&&a.run_id===run.id&&a.dispatcher===release.dispatcher&&a.dispatcher===run.head_sha&&a.engine===release.engine&&a.policy_sha256===release.basePolicyHash&&utc(job.g.started_at)<=a.cut&&a.cut<=mark.sec&&mark.sec<=now&&now<a.expires_at&&!seenRuns.some(id=>id>=a.run_id),"LOG_IDENTITY");
+    need(exact(p.release,["workflow_sha256","launcher_sha256","f5_policy_sha256","f5_git_policy_sha256"])&&p.release.workflow_sha256===release.workflowHash&&p.release.launcher_sha256===release.launcherHash&&p.release.f5_policy_sha256===release.f5PolicyHash&&p.release.f5_git_policy_sha256===release.f5GitPolicyHash,"LOG_RELEASE");
+    need(exact(p.files,["manifesto_incremental.json","radar.json"])&&exact(p.artifact,["name","producer_step","upload_step"])&&p.artifact.name==="radar-privado"&&p.artifact.producer_step==="coleta"&&p.artifact.upload_step==="artefato_radar","LOG_FILES");
+    for(let [name,cap] of [["manifesto_incremental.json",128*1024],["radar.json",16*1024*1024]]){let m=p.files[name];need(exact(m,["bytes","sha256"])&&pos(m.bytes)&&m.bytes<=cap&&hex(m.sha256,64),"LOG_MEASUREMENT")}
+    let manifest=p.files["manifesto_incremental.json"];need(manifest.sha256===a.manifest_sha256,"LOG_MANIFEST");
+    return {evidence:{identity:a,manifest,provenance:"INDEPENDENT_PIN",f5:{authority:{repo:REPO,workflow:WF,engine:a.engine,tree:release.engineTree,dispatcher:a.dispatcher,workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,run_id:a.run_id,cut:a.cut,mode:a.mode,scope:a.scope,policy_sha256:release.f5PolicyHash},gitPolicyHash:release.f5GitPolicyHash,legacy:p.files}},zip,jobId:job.id,lineHash:v.digest(line),logHash:v.digest(raw),logBytes:v.utf8(raw).length};
+  }
+  function bind(attested,normalized){
+    let x=normalized["radar-privado"],z=attested.zip;
+    need(x&&x.id===z.id&&x.bytes===z.bytes&&x.sha===z.sha&&x.created>=z.start&&x.created<=z.end,"LOG_UPLOAD_BINDING");
+  }
+  return {jobs,parseLog,bind};
+}
+
 function createConnectorConsumer(createVerifier){
   "use strict";
-  const v=createVerifier(),policies=createPolicyRecovery(v),artifactMetadata=createArtifactMetadata(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
+  const v=createVerifier(),policies=createPolicyRecovery(v),artifactMetadata=createArtifactMetadata(v),legacyLog=createLegacyLogReader(v),{REPO,WF,REF}=v.constants,AI="Tawfik-Metwally/crypto-radar-ai",ROOT="https://api.github.com/repos/",M=1024*1024;
   const need=(x,c)=>{if(!x)throw Error(c)}, hex=(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x), pos=x=>Number.isSafeInteger(x)&&x>0,eq=(a,b)=>v.canon(a)===v.canon(b);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
-  // No I/O until an independent run authority, release pins, clock and replay cursor are present.
-  async function consume({fetch,fetchFile,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false}){
-    need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&evidence&&evidence.identity&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
-    const a=evidence.identity;v.identity(a,fixture);let start=await clock();need(Number.isSafeInteger(start)&&now<=start&&start<Math.min(a.expires_at,a.cut+86400),"NA_CLOCK");now=start;
-    need(evidence.provenance==="INDEPENDENT_PIN"&&evidence.manifest&&evidence.manifest.sha256===a.manifest_sha256&&pos(evidence.manifest.bytes)&&evidence.manifest.bytes<=128*1024,"NA_ANCORAS");
-    need(release.engine===a.engine&&release.dispatcher===a.dispatcher&&release.basePolicyHash===a.policy_sha256&&hex(release.engineTree,40)&&hex(release.workflowHash,64)&&hex(release.launcherHash,64)&&now>=a.cut&&now<Math.min(a.expires_at,a.cut+86400)&&!seenRuns.some(id=>id>=a.run_id),"NA_RELEASE_OU_REPLAY");
-    let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0;
-    async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
-    async function blob(repo,ref,path,category){let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
-    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");metadataCalls++;metadataBytes+=v.utf8(raw).length;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
+  // Autonomous execution is a single trusted in-memory session. A public
+  // checkpoint is informational, never a bearer credential or resumable state.
+  // The host must retain the closure; no serialized/imported state is accepted.
+  async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false},autonomous){
+    need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
+    let a=evidence?.identity, start=await clock();
+    need(Number.isSafeInteger(start)&&now<=start,"NA_CLOCK");now=start;
+    let deadline=start+600;
+    if(autonomous){
+      need(!evidence&&typeof fetchJobLogs==="function"&&typeof readCursor==="function"&&[release.engine,release.engineTree,release.dispatcher].every(x=>hex(x,40))&&[release.workflowHash,release.launcherHash,release.basePolicyHash,release.f5PolicyHash,release.f5GitPolicyHash].every(x=>hex(x,64)),"NA_RELEASE_OU_FERRAMENTAS");
+    }
+    function authority(){
+      v.identity(a,fixture);
+      need(evidence.provenance==="INDEPENDENT_PIN"&&evidence.manifest&&evidence.manifest.sha256===a.manifest_sha256&&pos(evidence.manifest.bytes)&&evidence.manifest.bytes<=128*1024,"NA_ANCORAS");
+      need(release.engine===a.engine&&release.dispatcher===a.dispatcher&&release.basePolicyHash===a.policy_sha256&&hex(release.engineTree,40)&&hex(release.workflowHash,64)&&hex(release.launcherHash,64)&&now>=a.cut&&now<Math.min(a.expires_at,a.cut+86400)&&!seenRuns.some(id=>id>=a.run_id),"NA_RELEASE_OU_REPLAY");
+      deadline=Math.min(deadline,a.expires_at,a.cut+86400);
+    }
+    if(!autonomous){need(a,"NA_ANCORAS_OU_FERRAMENTAS");authority()}
+    let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0,logCalls=0,logBytes=0,cursorCalls=0,callCount=0,byteCount=0,phaseCalls=0,phaseBytes=0,phase=0,lastClock=start;
+    const requestHash=v.digest(v.canon({release,seenRuns,labels,f5Labels,fixture}));
+    function chargeCall(){if(autonomous){need(++callCount<=60&&++phaseCalls<=14,"HOST_CALL_BUDGET")}}
+    function chargeBytes(n){if(autonomous){need(Number.isSafeInteger(n)&&n>=0&&(byteCount+=n)<=16*M&&(phaseBytes+=n)<=8*M,"HOST_BYTE_BUDGET")}}
+    async function guard(){
+      if(!autonomous)return;
+      let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t;
+      need(v.digest(v.canon({release,seenRuns,labels,f5Labels,fixture}))===requestHash,"HOST_REQUEST_CHANGED");
+      chargeCall();cursorCalls++;let c=await readCursor();need(Array.isArray(c)&&c.every(pos)&&eq(c,seenRuns),"HOST_CURSOR_CHANGED");chargeBytes(v.utf8(v.canon(c)).length);
+      if(a)need(!c.some(id=>id>=a.run_id)&&t>=a.cut&&t<a.expires_at,"NA_RELEASE_OU_REPLAY");
+    }
+    function checkpoint(stage,context){
+      const descriptor={version:1,stage,phase:++phase,requestHash,started_at:start,deadline,context,callCount,byteCount,phaseCalls,phaseBytes};
+      phaseCalls=0;phaseBytes=0;return {state:"CONTINUE",descriptor,digest:v.digest(v.canon(descriptor)),resumable_only_in_original_session:true};
+    }
+    await guard();
+    async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");chargeCall();let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;chargeBytes(n);if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
+    async function blob(repo,ref,path,category){chargeCall();let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;chargeBytes(size);need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
+    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");chargeCall();let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");let n=v.utf8(raw).length;need(n<=2*M,"REPO_RESPONSE");chargeBytes(n);metadataCalls++;metadataBytes+=n;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
     const ref={ref:"refs/heads/"+REF,object:{type:"commit",sha:repo.oid}};
-    const commit=await get(REPO,"/commits/"+repo.oid);need(commit.sha===repo.oid&&hex(commit.commit.tree.sha,40),"COMMIT_TREE");
+    const gitCommit=await get(REPO,(autonomous?"/git/commits/":"/commits/")+repo.oid);const commit=autonomous?{sha:gitCommit.sha,commit:{tree:gitCommit.tree}}:gitCommit;need(commit.sha===repo.oid&&hex(commit.commit.tree.sha,40),"COMMIT_TREE");
     const tree=await get(REPO,"/git/trees/"+commit.commit.tree.sha+"?recursive=1");need(tree.sha===commit.commit.tree.sha&&tree.truncated===false&&Array.isArray(tree.tree),"TREE_RESPONSE");
     const workflow=await get(REPO,"/actions/workflows/kraken-privado.yml");need(workflow.path===WF&&pos(workflow.id),"WORKFLOW_ID");
-    async function latest(){let p=await get(REPO,"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1");need(Number.isSafeInteger(p.total_count)&&p.total_count>0&&Array.isArray(p.workflow_runs)&&p.workflow_runs.length===Math.min(10,p.total_count),"RUN_LIST_INCOMPLETE");let rows=p.workflow_runs;for(let i=0;i<rows.length;i++){let r=rows[i];need(pos(r.id)&&r.head_branch==="main"&&r.event==="workflow_dispatch"&&typeof r.created_at==="string"&&Number.isFinite(Date.parse(r.created_at))&&(i===0||Date.parse(rows[i-1].created_at)>=Date.parse(r.created_at)),"RUN_LIST_ORDER")}let found=rows.filter(r=>r.workflow_id===workflow.id);need(found.length>0&&found[0].id===a.run_id&&found[0].head_sha===a.dispatcher&&found[0].run_attempt===1&&found[0].status==="completed"&&found[0].conclusion==="success"&&(found.length===1||found[0].created_at!==found[1].created_at),"NA_RUN_NOT_CURRENT");return found[0]}
-    const listed=await latest(),run=await get(REPO,"/actions/runs/"+a.run_id);const runFields=["id","workflow_id","path","head_branch","event","head_sha","run_attempt","status","conclusion","created_at","run_started_at","updated_at"];need(runFields.every(k=>run[k]===listed[k]),"RUN_CHANGED");
-    const motor=await get(AI,"/commits/"+a.engine);need(motor.sha===a.engine&&motor.commit.tree.sha===release.engineTree,"ENGINE_TREE");
+    async function latest(){let p=await get(REPO,"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1");need(Number.isSafeInteger(p.total_count)&&p.total_count>0&&Array.isArray(p.workflow_runs)&&p.workflow_runs.length===Math.min(10,p.total_count),"RUN_LIST_INCOMPLETE");let rows=p.workflow_runs;for(let i=0;i<rows.length;i++){let r=rows[i];need(pos(r.id)&&r.head_branch==="main"&&r.event==="workflow_dispatch"&&typeof r.created_at==="string"&&Number.isFinite(Date.parse(r.created_at))&&(i===0||Date.parse(rows[i-1].created_at)>=Date.parse(r.created_at)),"RUN_LIST_ORDER")}let found=rows.filter(r=>r.workflow_id===workflow.id);need(found.length>0&&(a?found[0].id===a.run_id:!seenRuns.some(id=>id>=found[0].id))&&found[0].head_sha===release.dispatcher&&found[0].run_attempt===1&&found[0].status==="completed"&&found[0].conclusion==="success"&&(found.length===1||found[0].created_at!==found[1].created_at),"NA_RUN_NOT_CURRENT");return found[0]}
+    const listed=await latest(),run=await get(REPO,"/actions/runs/"+listed.id);const runFields=["id","workflow_id","path","head_branch","event","head_sha","run_attempt","status","conclusion","created_at","run_started_at","updated_at"];need(runFields.every(k=>run[k]===listed[k]),"RUN_CHANGED");
+    const motor=await get(AI,(autonomous?"/git/commits/":"/commits/")+release.engine);need(motor.sha===release.engine&&(autonomous?motor.tree?.sha:motor.commit.tree.sha)===release.engineTree,"ENGINE_TREE");
     // Pins are supplied by reviewed release authority, not scraped from the view.
-    const workflowCode=await blob(REPO,a.dispatcher,WF,"code"),launcherCode=await blob(REPO,a.dispatcher,"scripts/coletar-radar.py","code");need(v.digest(workflowCode.raw)===release.workflowHash&&v.digest(launcherCode.raw)===release.launcherHash,"DISPATCHER_HASH");
-    policies.pin(policies.linesOf(launcherCode.raw),"ENGINE",a.engine,40);
+    const workflowCode=await blob(REPO,release.dispatcher,WF,"code"),launcherCode=await blob(REPO,release.dispatcher,"scripts/coletar-radar.py","code");need(v.digest(workflowCode.raw)===release.workflowHash&&v.digest(launcherCode.raw)===release.launcherHash,"DISPATCHER_HASH");
+    policies.pin(policies.linesOf(launcherCode.raw),"ENGINE",release.engine,40);
+    let attested=null;
+    const context=()=>({run_id:listed.id,dispatcher:release.dispatcher,engine:release.engine,view:repo.oid,tree:tree.sha,runHash:v.digest(v.canon(runFields.map(k=>run[k]))),treeHash:v.digest(v.canon(tree)),...(attested?{job_id:attested.jobId,lineHash:attested.lineHash,logHash:attested.logHash}: {})});
+    if(autonomous){
+      yield checkpoint("PREFLIGHT",context());await guard();
+      const jobs=legacyLog.jobs(await get(REPO,"/actions/runs/"+listed.id+"/jobs?filter=latest&per_page=10&page=1"),run,lastClock);
+      chargeCall();logCalls++;
+      const response=await fetchJobLogs({repo_full_name:REPO,job_id:jobs.id}),raw=response?.result?.content;
+      need(typeof raw==="string"&&raw.length<=2*M,"LOG_RESPONSE");logBytes=v.utf8(raw).length;chargeBytes(logBytes);
+      attested=legacyLog.parseLog(raw,jobs,run,release,lastClock,seenRuns,fixture);
+      evidence=attested.evidence;a=evidence.identity;authority();await guard();
+    }
     const basePolicy=policies.recover(launcherCode.raw,"TRADER_POLICY",release.basePolicyHash,evidence.policyRaw);
     const anchor={identity:a,manifest:evidence.manifest,policyRaw:basePolicy,engineTree:release.engineTree,workflowHash:release.workflowHash,launcherHash:release.launcherHash,provenance:"INDEPENDENT_PIN",latestRunId:listed.id};
     if(evidence.f5){try{let f=evidence.f5;need(f.authority.policy_sha256===release.f5PolicyHash&&f.gitPolicyHash===release.f5GitPolicyHash,"F5_RELEASE");let policyRaw=policies.recover(launcherCode.raw,"F5_POLICY",release.f5PolicyHash,f.policyRaw),gitPolicyRaw=policies.recover(launcherCode.raw,"F5_GIT_POLICY",release.f5GitPolicyHash,f.gitPolicyRaw);anchor.f5={...f,policyRaw,gitPolicyRaw}}catch(e){/* base remains eligible; F5 stays NA */}}
     const getArtifacts=(path,budget)=>get(REPO,path,budget);
     const initialArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
     const artifactContext={repo:repo.rep,workflow,run};
-    artifactMetadata.validate(a,artifactContext,initialArtifacts,now);
+    const initialNorm=artifactMetadata.validate(a,artifactContext,initialArtifacts,now);if(autonomous){legacyLog.bind(attested,initialNorm);yield checkpoint("ANCHORS",{...context(),artifactHash:v.digest(v.canon(initialNorm))});await guard()}
     const {list,details}=initialArtifacts;
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
     const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
+    if(autonomous){yield checkpoint("SELECTED",{...context(),resultHash:v.digest(v.canon(result)),reads:result.reads.length});await guard()}
     const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k]),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
-    artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);
+    const finalNorm=artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);if(autonomous){need(end>=lastClock&&end<deadline,"NA_HOST_DEADLINE");legacyLog.bind(attested,finalNorm);await guard();end=lastClock;need(end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end)}
     const {f5_valid_until,...output}=result;
     if(output.fase5.state==="DISPONIVEL"){
       try{artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end,true)}
       catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}
     }
     if(output.fase5.state==="DISPONIVEL"&&(!Number.isSafeInteger(f5_valid_until)||end>=f5_valid_until))output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};
-    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes},cursor_write_performed:false,cursor_requires_independent_persistence:true};
+    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
   }
-  return {consume};
+  async function consume(options){const gen=execute(options,false),out=await gen.next();need(out.done,"HOST_UNEXPECTED_PHASE");return out.value}
+  function startAutonomous(options){
+    // Snapshot request data (not capabilities). No imported checkpoint API.
+    const request={...options,release:JSON.parse(JSON.stringify(options.release)),seenRuns:[...options.seenRuns],labels:[...options.labels],f5Labels:[...(options.f5Labels||[])]};
+    const gen=execute(request,true);let running=false,closed=false;
+    return Object.freeze({
+      async advance(...args){
+        if(args.length||running||closed){closed=true;throw Error("HOST_CONTINUATION_INVALID")}
+        running=true;try{const r=await gen.next();need(!closed,"HOST_CONTINUATION_INVALID");if(r.done)closed=true;return r.value}catch(e){closed=true;throw e}finally{running=false}
+      },
+      async abort(){closed=true;if(!running)await gen.return();return {state:"NA",reason:"HOST_ABORTED"}}
+    });
+  }
+  return {consume,startAutonomous};
 }

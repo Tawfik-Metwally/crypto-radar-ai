@@ -274,5 +274,53 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    await reject(()=>am.stable(a,meta,snapshot,missing,now));
    await reject(()=>am.stable(a,meta,snapshot,stable,cut+86400));
  });
+
+ await test("B1 autonomous log and bounded session integration",async()=>{
+   const x=mk(),a=x.anchor.identity,copy=o=>JSON.parse(JSON.stringify(o)),time=n=>new Date(n*1000).toISOString().replace(".000Z","Z");
+   const wf="synthetic pinned workflow\n",launch='ENGINE = "'+engine+'"\nTRADER_POLICY_SHA256 = "'+a.policy_sha256+'"\n'+baseBlock();
+   const release={engine,dispatcher,engineTree:tree,basePolicyHash:a.policy_sha256,workflowHash:v.digest(wf),launcherHash:v.digest(launch),f5PolicyHash:h,f5GitPolicyHash:h};
+   const payload={version:1,type:"legacy_upload_inputs",identity:a,release:{workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,f5_policy_sha256:h,f5_git_policy_sha256:h},files:{"manifesto_incremental.json":x.anchor.manifest,"radar.json":{sha256:h,bytes:1000}},artifact:{name:"radar-privado",producer_step:"coleta",upload_step:"artefato_radar"}};
+   const marker="RADAR_LEGACY_ATTESTATION_V1 "+v.canon(payload);
+   let step=(number,name,s,e)=>({number,name,status:"completed",conclusion:"success",started_at:time(cut+s),completed_at:time(cut+e)});
+   let jobs={total_count:1,jobs:[{id:501,name:"coletar",run_id:101,run_attempt:1,head_sha:dispatcher,head_branch:"main",status:"completed",conclusion:"success",run_url:"https://api.github.com/repos/"+REPO+"/actions/runs/101",started_at:time(cut-5),completed_at:time(cut+100),steps:[step(1,"Set up job",-5,-3),step(2,"Gerar relatório sincronizado e histórico licenciado",-3,55),step(3,"Run actions/upload-artifact@v7",55,70),step(4,"Complete job",70,100)]}]};
+   let logLines=[[-5,"Setup"],[-3,"##[group]Run set -euo pipefail"],[-2,"\x1b[36;1mpython scripts/coletar-radar.py relatorios || status=$?\x1b[0m"],[-1,"##[endgroup]"],[20,marker],[54,"fase=geracao_relatorio segundos=57 status=0"],[55,"##[group]Run actions/upload-artifact@v7"],[56,"  name: radar-privado"],[57,"##[endgroup]"],[61,"SHA256 digest of uploaded artifact is "+h],[62,"Artifact radar-privado successfully finalized. Artifact ID 102"],[63,"Artifact radar-privado has been successfully uploaded! Final size is 123 bytes. Artifact ID is 102"],[99,"Cleaning up orphan processes"]];
+   const log=(rows=logLines)=>rows.map(([n,s])=>time(cut+n).replace("Z",".1234567Z")+" "+s).join("\n")+"\n";
+   const reader=createLegacyLogReader(v),job=reader.jobs(jobs,x.meta.run,now);
+   let good=reader.parseLog(log(),job,x.meta.run,release,now,[],true);yes(good.evidence.identity.run_id===101&&good.evidence.manifest.bytes===100);
+   reader.bind(good,v.artifacts(a,x.meta,now));
+   const root="https://api.github.com/repos/"+REPO,ai="https://api.github.com/repos/Tawfik-Metwally/crypto-radar-ai",general=root+"/actions/artifacts?per_page=10&page=1",listPath=root+"/actions/runs?branch=main&event=workflow_dispatch&per_page=10&page=1",branchPath=root+"/branches?per_page=100";
+   const routes={[root]:x.meta.repo,[branchPath]:[{name:REF,commit:{sha:commit}}],[root+"/git/commits/"+commit]:{sha:commit,tree:{sha:tree}},[root+"/git/trees/"+tree+"?recursive=1"]:x.meta.tree,[root+"/actions/workflows/kraken-privado.yml"]:x.meta.workflow,[listPath]:{total_count:1,workflow_runs:[x.meta.run]},[root+"/actions/runs/101"]:x.meta.run,[ai+"/git/commits/"+engine]:{sha:engine,tree:{sha:tree}},[root+"/actions/runs/101/jobs?filter=latest&per_page=10&page=1"]:jobs,[root+"/actions/runs/101/artifacts?per_page=10&page=1"]:x.meta.list,[general]:copy(x.meta.list)};
+   let calls=[],cursor=[],tick=now,raw=log(),transform=(url,r)=>r;
+   const opts={release,seenRuns:[],now,clock:()=>tick,readCursor:async()=>{calls.push("cursor");return [...cursor]},labels:x.labels,fixture:true,fetch:async({url})=>{calls.push(url);yes(Object.hasOwn(routes,url));return {result:{content:JSON.stringify(transform(url,copy(routes[url])))}}},fetchFile:async({path,ref})=>{calls.push(path);let s=ref===dispatcher?(path===WF?wf:launch):x.files[path];return {result:{content:s,sha:v.oid(s),encoding:"utf-8"}}},fetchJobLogs:async({repo_full_name,job_id})=>{yes(repo_full_name===REPO&&job_id===501);calls.push("log");return {result:{content:raw}}}};
+   const consumer=createConnectorConsumer(createVerifier);
+   async function complete(session){let checkpoints=[],out;do{out=await session.advance();if(out.state==="CONTINUE"){yes(out.digest===v.digest(v.canon(out.descriptor))&&out.descriptor.phaseCalls<=14);checkpoints.push(out.descriptor)}}while(out.state==="CONTINUE");return {out,checkpoints}}
+   let s=consumer.startAutonomous(opts),r=await complete(s);yes(r.out.state==="DIAGNOSTICO"&&r.out.sections[x.label].data.rsi14===42&&r.out.authorization_operational===false&&r.out.legacy_anchor.source==="AUTHENTICATED_JOB_LOG"&&r.checkpoints.length===3&&r.out.transport.callCount===calls.length&&r.out.transport.finalPhaseCalls<=14);
+   results.push({autonomous:r.out.transport,phases:r.checkpoints.map(x=>({stage:x.stage,calls:x.phaseCalls,bytes:x.phaseBytes})),viewBytes:r.out.bytes});
+   await reject(()=>s.advance());
+   s=consumer.startAutonomous(opts);let p=await s.advance();await reject(()=>s.advance({...p,digest:"0".repeat(64)}));await reject(()=>s.advance());
+   // An untrusted checkpoint cannot construct a continuation in a fresh session.
+   await reject(()=>consumer.startAutonomous({...opts,evidence:good.evidence}).advance());
+   s=consumer.startAutonomous(opts);await s.advance();cursor=[101];await reject(()=>s.advance());cursor=[];
+   s=consumer.startAutonomous(opts);await s.advance();tick=now+600;await reject(()=>s.advance());tick=now;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===branchPath?[{name:REF,commit:{sha:"0".repeat(40)}}]:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===listPath?{...r,workflow_runs:[{...r.workflow_runs[0],id:104}]}:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.advance();await s.advance();transform=(url,r)=>url===general?{...r,artifacts:[{...r.artifacts[0],expired:true}]}:r;await reject(()=>s.advance());transform=(url,r)=>r;
+   s=consumer.startAutonomous(opts);await s.advance();await s.abort();await reject(()=>s.advance());
+   // First anchor failure must not fetch any View payload.
+   raw=log().replace(marker,"missing");calls=[];s=consumer.startAutonomous(opts);await s.advance();await reject(()=>s.advance());yes(!calls.includes("recibo_transporte.json"));raw=log();
+   for(let bad of [
+     log().replace(marker,"echo "+marker),log().replace(marker,"\x1b[0m"+marker),log().replace(marker,marker+" "),
+     log().replace(marker,marker+"\n"+time(cut+21)+" "+marker),log().replace(marker,""),
+     log().replace(marker,"").replace("Cleaning up orphan processes",marker),log().replace("##[endgroup]","missing end"),log().slice(0,-1),
+     log().replace("Final size is 123","Final size is 124").replace("Artifact ID is 102","Artifact ID is 999"),
+     log().replace(marker,marker+"x".repeat(2048)),log()+"x".repeat(2*1024*1024)
+   ])await reject(()=>reader.parseLog(bad,job,x.meta.run,release,now,[],true));
+   for(let mutate of [p=>p.identity.attempt=2,p=>p.identity.cut=cut+30,p=>p.identity.expires_at=cut+60,p=>p.identity.requested="PULSE",p=>p.identity.sqlite_sha256=h,p=>p.release.launcher_sha256=h,p=>p.files["radar.json"].bytes=16*1024*1024+1,p=>p.files["manifesto_incremental.json"].bytes=128*1024+1,p=>p.files["manifesto_incremental.json"].sha256="0".repeat(64),p=>p.artifact.upload_step="artefato_f5",p=>p.extra=true]){
+     let p=copy(payload);mutate(p);await reject(()=>reader.parseLog(log().replace(marker,"RADAR_LEGACY_ATTESTATION_V1 "+v.canon(p)),job,x.meta.run,release,now,[],true));
+   }
+   for(let mutate of [p=>p.total_count=2,p=>p.jobs[0].run_attempt=2,p=>p.jobs[0].head_sha="0".repeat(40),p=>p.jobs[0].steps[1].conclusion="failure",p=>p.jobs[0].steps[2].conclusion="skipped"]){let p=copy(jobs);mutate(p);await reject(()=>reader.jobs(p,x.meta.run,now))}
+   await reject(()=>reader.parseLog(log(),job,x.meta.run,release,now,[101],true));
+   await reject(()=>reader.bind(good,{"radar-privado":{...v.artifacts(a,x.meta,now)["radar-privado"],bytes:124}}));
+ });
  return exportFixtures?{results,fixtures}:results;
 }

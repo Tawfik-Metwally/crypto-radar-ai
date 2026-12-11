@@ -271,3 +271,54 @@ Testes focais V8 com dados inteiramente inventados: `runTests(createVerifier, cr
     "pass": true
   }
 ]
+
+## DEC276 — leitor B1 autônomo e sessão limitada
+O leitor usa release pins/cursor fornecidos por autoridade independente, último run manual main success tentativa1 e lista REST jobs completa (um job coletar), autentica código antes de logs, identifica steps e limites temporais e grupos do runner (comando exato do workflow, fim de grupo, marcador único, resumo sucesso e grupo upload radar posterior). Exige linha ASCII canônica <=2048B, logs <=2MiB/40000 linhas, término esperado do job, rejeita ambiguidade, eco/ANSI, linha NA, truncamento observável, incompatibilidade de formato. Confronta ID/digest/bytes ZIP e intervalo de upload com B2 pré/pós. Logs e metadados são da mesma autoridade; marcador não é assinatura, não prova membros ZIP/V3, nem autenticidade contra produtor/runner comprometido ou uma injeção perfeita de stdout dentro do step confiável. Se essa fronteira não for aceitável, não consumir. O conector não fornece checksum/completude criptográfica dos logs; limites e sentinelas não provam ausência de truncamento interno invisível. Sem fallback assistido.
+ 
+API `startAutonomous({fetch,fetchFile,fetchJobLogs,readCursor,release,now,clock,seenRuns,labels,f5Labels,fixture:false})` retorna sessão opaca; `await session.advance()` até resultado final; `abort()` encerra. Quatro fases: preflight, âncoras, seleção, reconciliação. Checkpoints retornados são descritores informativos, jamais credenciais; não há import/resume de JSON nem API que aceite checkpoint de terceiros. O estado vive exclusivamente no gerador/closure original autenticado pelo host; cursor reconsultado e relógio/deadline/release/request vinculados, checks finais sempre novos. Sem armazenamento de payload ou escrita de cursor. Limites 14 chamadas/8MiB por fase, 60 chamadas/16MiB por sessão, deadline de 600s ou TTL menor; readCursor é uma callback confiável do host, contabilizada uma chamada e bytes da projeção do cursor, não mede resposta externa bruta. O host deve garantir custo real de suas callbacks (uma chamada por callback); não esconder múltiplas chamadas. Commit via Git data /git/commits (sem diff REST) no modo autônomo. O host Chat Code Mode com isolates descartáveis entre invocações não oferece continuidade autenticada da closure: nesse host, se limite agregado interromper a sessão, NA_HOST_CONTINUIDADE; não transportar checkpoint por texto/modelo, não contornar limites. Sessão sintética validada, prova real pós-publicação e host persistente pendentes. API assistida original mantida, sem repetição de run aceito.
+ 
+Teste focal: `runTests(createVerifier, createConnectorConsumer,false,["B1 autonomous log and bounded session integration"])`.
+ 
+[
+  {
+    "autonomous": {
+      "metadataCalls": 15,
+      "metadataBytes": 5562,
+      "codeCalls": 2,
+      "viewCalls": 4,
+      "artifactRepoPages": 2,
+      "artifactMetadataBytes": 1600,
+      "codeBytes": 570,
+      "logCalls": 1,
+      "logBytes": 2266,
+      "cursorCalls": 6,
+      "callCount": 28,
+      "byteCount": 35990,
+      "phases": 4,
+      "finalPhaseCalls": 6,
+      "finalPhaseBytes": 1448
+    },
+    "phases": [
+      {
+        "stage": "PREFLIGHT",
+        "calls": 11,
+        "bytes": 2843
+      },
+      {
+        "stage": "ANCHORS",
+        "calls": 6,
+        "bytes": 4117
+      },
+      {
+        "stage": "SELECTED",
+        "calls": 5,
+        "bytes": 27582
+      }
+    ],
+    "viewBytes": 27580
+  },
+  {
+    "name": "B1 autonomous log and bounded session integration",
+    "pass": true
+  }
+]
