@@ -141,7 +141,7 @@ def read_object(raw, cap):
     return value
 
 
-def checked_sources(files, a):
+def checked_sources(files, a, *, historical_finance=False):
     manifest_raw = files.get(MANIFEST)
     manifest = read_object(manifest_raw, MAX_MANIFEST_BYTES)
     require(digest(manifest_raw) == a.manifest_sha256 and canonical_bytes(manifest) == manifest_raw)
@@ -177,8 +177,11 @@ def checked_sources(files, a):
     paper = sources["carteira.json"]
     require(canonical_bytes(paper) == canonical_bytes(report["carteira_simulada"]))
     integrity = paper.get("integridade_operacional", {})
-    require(integrity.get("commit") == a.portfolio_head and manifest["estado_carteira"] == "CONFIRMADO"
-            and paper_confirmed(paper, a.cut), "VIEW_CARTEIRA_NAO_CONFIRMADA")
+    confirmed = manifest["estado_carteira"] == "CONFIRMADO" and paper_confirmed(paper, a.cut)
+    historical = (historical_finance and a.mode == "FULL" and manifest["estado_carteira"] == "NAO_CONFIRMADO"
+                  and integrity.get("estado") == "CONFIRMADO" and not paper_confirmed(paper, a.cut))
+    require(integrity.get("commit") == a.portfolio_head and (confirmed or historical),
+            "VIEW_CARTEIRA_NAO_CONFIRMADA")
     technical = report if a.mode == "FULL" else report["tecnico"]
     require(type(technical) is dict and technical.get("referencia_utc") == utc_text(a.cut)
             and set(technical["mercados"]) == set(MARKETS))

@@ -141,32 +141,56 @@ def btc_levels(report, hourly):
     return None
 
 
-def position(row, market, book, cut):
+def verified_receipt(receipt):
+    return (receipt["estado"] == "CONFIRMADO" and receipt["provas_estado"] == "OK"
+            and receipt["temporal"]["state"] == "VERIFICADO")
+
+
+def cursor(book):
+    at = clock(book["referencia_utc"])
+    require(view.clock(at) and at % 60 == 0)
+    return at
+
+
+def current_finance(book, receipt, cut):
+    return (book["estado_dados"] == "ATUALIZADO" and cursor(book) == cut - cut % 60
+            and verified_receipt(receipt))
+
+
+def processed_mark(book, market, at, verified):
+    counts = fields(book.get("candles_por_mercado"))
+    return verified and at > 0 and type(counts.get(market)) is int and counts[market] > 0
+
+
+def position(row, market, book, at, verified):
     d = row["decisao"]
     quote = market_quote(market).upper()
     suffix = "_" + quote.lower()
     stop, target, extended = (d.get(k + suffix) for k in ("stop", "alvo_inicial", "alvo_estendido"))
     fill = fields(row.get("entrada_simulada"))
     if fill:
-        start, at = (clock(fill.get(k)) for k in ("inicio_candle_utc", "confirmado_em_utc"))
+        start, entry_at = (clock(fill.get(k)) for k in ("inicio_candle_utc", "confirmado_em_utc"))
         entry = fill.get("preco" + suffix)
-        if not (fill.get("mercado") == market and 0 <= start == at - 60 and at <= cut and positive(entry)):
-            entry = at = None
+        if not (fill.get("mercado") == market and 0 <= start == entry_at - 60 and entry_at <= at and positive(entry)):
+            entry = entry_at = None
     else:
-        entry, at = d.get("entrada" + suffix), clock(d.get("entrada_utc"))
-        if not (quote == "USD" and positive(entry) and 0 <= at <= cut):
-            entry = at = None
-    mark = price(book["marcacoes_usd"].get(market))
-    fx = price(row.get("fx_usdt_usd")) if quote == "USDT" and mark is not None and at is not None and at <= cut else None
-    return dict(quote=quote, quantity=row["quantidade"], entry=entry, entry_at=at,
+        entry, entry_at = d.get("entrada" + suffix), clock(d.get("entrada_utc"))
+        if not (quote == "USD" and positive(entry) and 0 <= entry_at <= at):
+            entry = entry_at = None
+    mark = None
+    if entry_at is not None and (entry_at < at or fill and entry_at == at) and processed_mark(book, market, at, verified):
+        mark = price(book["marcacoes_usd"].get(market))
+    fx = price(row.get("fx_usdt_usd")) if quote == "USDT" and mark is not None else None
+    return dict(quote=quote, quantity=row["quantidade"], entry=entry, entry_at=entry_at,
                 entry_source=("PAPER_V3_FILL" if fill else "PAPER_HISTORICAL_DECLARED") if entry is not None else None,
                 stop=stop, target=target, extended=extended, fee_pct=d["taxa_pct"],
-                slippage_bps=d.get("slippage_bps"), mark_usd=mark, mark_at=cut if mark is not None else None,
-                fx=dict(market=FX, value=fx, at=cut) if fx is not None else None)
+                slippage_bps=d.get("slippage_bps"), mark_usd=mark, mark_at=at if mark is not None else None,
+                fx=dict(market=FX, value=fx, at=at) if fx is not None else None)
 
 
-def own_book(book, cut):
-    positions = {market: position(row, market, book, cut) for market, row in book["posicoes"].items()}
+def own_book(book, receipt):
+    at, verified = cursor(book), verified_receipt(receipt)
+    positions = {market: position(row, market, book, at, verified) for market, row in book["posicoes"].items()}
     pending = {}
     rows = sorted(book["ordens_limite"].values(), key=lambda row: row["indice_adicional"])
     for i, row in enumerate(rows):
@@ -177,12 +201,13 @@ def own_book(book, cut):
                                   risk_max_pct=d["risco_max_pct"], entry_at=clock(d["entrada_utc"]))
     benchmark = None
     initial = fields(book.get("decisao_inicial"))
-    if (all(num(book.get(k)) for k in BENCHMARK) and book["buy_and_hold_usd"] > 0
+    if (processed_mark(book, BITSTAMP, at, verified)
+            and all(num(book.get(k)) for k in BENCHMARK) and book["buy_and_hold_usd"] > 0
             and positive(initial.get("entrada_usd")) and positive(book.get("ultimo_fechamento_usd"))
             and num(initial.get("taxa_pct")) and 0 <= initial["taxa_pct"] < 100
-            and 0 <= clock(initial.get("entrada_utc")) <= cut):
+            and 0 <= clock(initial.get("entrada_utc")) < at):
         benchmark = {k: book[k] for k in BENCHMARK}
-        benchmark.update(market=BITSTAMP, currency="USD", at=cut, initial_at=clock(initial["entrada_utc"]),
+        benchmark.update(market=BITSTAMP, currency="USD", at=at, initial_at=clock(initial["entrada_utc"]),
                          initial_price=initial["entrada_usd"], fee_pct=initial["taxa_pct"],
                          close=book["ultimo_fechamento_usd"])
     return dict(positions=positions, pending=pending, benchmark=benchmark)
@@ -223,6 +248,8 @@ def hypothetical(book, market, reference, stop, target, costs, policy):
 
 def project(report, book, a, evidence, from_s, policy):
     require(view.hex_ok(evidence, 40) and view.clock(from_s) and from_s <= a.cut)
+    receipt = book["integridade_operacional"]
+    current = current_finance(book, receipt, a.cut)
     settings = fields(report.get("configuracao"))
     fee, slip = (settings.get(k) for k in ("swing_taxa_lado_pct", "swing_slippage_lado_pct"))
     costs = None
@@ -244,14 +271,14 @@ def project(report, book, a, evidence, from_s, policy):
         hourly = periods["1h"]
         setup = native_setup(report, market, hourly)
         economics = None
-        if setup and setup["obstacle"] and costs and policy:
+        if current and setup and setup["obstacle"] and costs and policy:
             economics = hypothetical(book, market, hourly["close"], setup["stop"], setup["obstacle"]["value"], costs, policy)
         out[market] = dict(quote=market_quote(market).upper(), venue=view.MARKETS[market][0],
                            tick=row["tick_preco"] if row.get("fonte_tick_preco") == expected_tick and tick(row.get("tick_preco")) else None,
                            mark=recent_mark(row, a.cut), periods=periods, setup=setup,
                            btc_levels=btc_levels(report, hourly) if market == BITSTAMP else None, economics=economics)
     return dict(evidence=evidence, from_s=from_s, markets=out, costs=costs, policy=policy,
-                **own_book(book, a.cut - a.cut % 60))
+                **own_book(book, receipt))
 
 
 def policy_digest(base, evidence, from_s):
@@ -285,7 +312,8 @@ def validate(doc, a, data):
             and view.hex_ok(doc["evidence"], 40) and time(doc["from_s"])
             and exact(doc["markets"], *PREFERRED_MARKETS) and exact(doc["positions"], *data["positions"])
             and exact(doc["pending"], *(str(i) for i, row in enumerate(data["orders"]) if row["estado"] == "PENDENTE")))
-    cut = a.cut - a.cut % 60
+    cut = cursor(data["state"])
+    verified = verified_receipt(data["receipt"])
     if doc["costs"] is not None:
         require(exact(doc["costs"], "source", "fee_pct", "slippage_bps")
                 and doc["costs"]["source"] == "RADAR_SWING_SCENARIO" and costs(doc["costs"]))
@@ -337,7 +365,8 @@ def validate(doc, a, data):
                 check_pivot(btc["bottom"], "1h", btc["available"])
                 require(btc["top"]["value"] == values[3] and btc["bottom"]["value"] == values[1])
         if econ is not None:
-            require(h is not None and setup and setup["obstacle"] and doc["costs"] and doc["policy"]
+            require(current_finance(data["state"], data["receipt"], a.cut)
+                    and h is not None and setup and setup["obstacle"] and doc["costs"] and doc["policy"]
                     and exact(econ, "reference", "stop", "target", "net_pct", "ceiling", "budget_usd", "gate")
                     and all(num(econ[k]) for k in econ if k != "gate")
                     and econ["reference"] == h["close"] and econ["stop"] == setup["stop"]
@@ -354,7 +383,9 @@ def validate(doc, a, data):
                 or positive(row["entry"]) and time(row["entry_at"], cut)
                 and (row["entry_source"] == "PAPER_V3_FILL" or market == BITSTAMP
                      and row["entry_source"] == "PAPER_HISTORICAL_DECLARED"))
-        require((row["mark_usd"] is row["mark_at"] is None) or positive(row["mark_usd"]) and row["mark_at"] == cut)
+        require((row["mark_usd"] is row["mark_at"] is None) or verified and positive(row["mark_usd"])
+                and row["mark_at"] == cut and row["entry_at"] is not None
+                and (row["entry_at"] < cut or row["entry_source"] == "PAPER_V3_FILL" and row["entry_at"] == cut))
         fx = row["fx"]
         require(fx is None or row["quote"] == "USDT" and row["mark_at"] == cut
                 and exact(fx, "market", "value", "at") and fx["market"] == FX and fx["at"] == cut and positive(fx["value"]))
@@ -366,7 +397,7 @@ def validate(doc, a, data):
                 and row["stop"] <= row["invalidation"] < row["limit"] <= row["reference"] < row["target"] <= row["extended"]
                 and row["risk_max_pct"] < 100)
     b = doc["benchmark"]
-    require(b is None or exact(b, *BENCHMARK, "market", "currency", "at", "initial_at", "initial_price", "fee_pct", "close")
-            and b["market"] == BITSTAMP and b["currency"] == "USD" and b["at"] == cut and time(b["initial_at"], cut)
+    require(b is None or verified and exact(b, *BENCHMARK, "market", "currency", "at", "initial_at", "initial_price", "fee_pct", "close")
+            and b["market"] == BITSTAMP and b["currency"] == "USD" and b["at"] == cut and time(b["initial_at"], cut - 1)
             and all(num(b[k]) for k in BENCHMARK) and positive(b["buy_and_hold_usd"]) and positive(b["initial_price"])
             and positive(b["close"]) and num(b["fee_pct"]) and 0 <= b["fee_pct"] < 100)

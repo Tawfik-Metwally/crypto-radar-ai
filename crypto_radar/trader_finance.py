@@ -169,8 +169,8 @@ def stage(files, a, now, anchor_member, pre_head, *, version=1, authority=None, 
     """Use manifested, checked original inputs. No reads or market callbacks."""
     view.valid_identity(a)
     require(a.mode == "FULL" and a.cut <= now < a.expires_at and anchor_member is not None, "FINANCE_BINDING")
-    manifest, sources, _, report, _ = view.checked_sources(files, a)
     policy = projection_policy(version, authority)
+    manifest, sources, _, report, _ = view.checked_sources(files, a, historical_finance=version == 3)
     base_version = min(version, 2)
     paper = sources["carteira.json"]
     member = view.measure(files["carteira.json"])
@@ -181,6 +181,8 @@ def stage(files, a, now, anchor_member, pre_head, *, version=1, authority=None, 
     require(data["receipt"]["snapshot"] == pre_head, "FINANCE_REFS")
     extension = {}
     if version == 3:
+        require(manifest["estado_carteira"] != "NAO_CONFIRMADO"
+                or not geometry.current_finance(data["state"], data["receipt"], a.cut), "FINANCE_GEOMETRY")
         value = geometry.project(report, paper, a, *authority, limit_policy)
         geometry.validate(value, a, data)
         extension["geometry"] = value
@@ -230,7 +232,7 @@ def compare_fixture(raw, a, snapshots, bindings, *, now, policy, limit_policy, m
     data = doc["data"]
     require(canonical_bytes(book_fields(states["post"], min(doc["version"], 2))) == canonical_bytes(
         {k: data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
-    compare_owned(doc, states["post"], a)
+    compare_owned(doc, states["post"])
     require(canonical_bytes(risk_summary(states["post"],limit_policy)) == canonical_bytes(data["risk"]),
             "FINANCE_RISK")
     require(canonical_bytes(bindings["receipt"]) == canonical_bytes(data["receipt"]), "FINANCE_RECEIPT")
@@ -253,9 +255,10 @@ def anchor_line(identity, manifest, member, pre, *, version=1, authority=None):
     return line
 
 
-def compare_owned(doc, state, a):
+def compare_owned(doc, state):
     if doc["version"] == 3:
-        expected = geometry.own_book(state, a.cut - a.cut % 60)
+        require(state["referencia_utc"] == doc["data"]["state"]["referencia_utc"], "FINANCE_STATE")
+        expected = geometry.own_book(state, doc["data"]["receipt"])
         require(canonical_bytes(expected) == canonical_bytes({k: doc["geometry"][k] for k in expected}),
                 "FINANCE_STATE")
 
@@ -270,7 +273,7 @@ def compare_official(doc, a, files, *, policy, limit_policy, markets, anchor, mi
     require(data["receipt"]["snapshot"] == before, "FINANCE_REFS")
     require(canonical_bytes(book_fields(state, min(doc["version"], 2))) == canonical_bytes(
         {k:data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
-    compare_owned(doc, state, a)
+    compare_owned(doc, state)
     require(canonical_bytes(risk_summary(state,limit_policy)) == canonical_bytes(data["risk"]), "FINANCE_RISK")
 
 

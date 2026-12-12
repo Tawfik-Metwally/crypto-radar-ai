@@ -216,9 +216,16 @@ function createVerifier(){
     need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>l==="quality"||fLabels.includes(l)),"F5_LABEL");let out=Object.create(null);
     for(let label of labels){let row=label==="quality"?q:d.sections[label];if(rowNA(row)){out[label]=row;continue}if(admit&&!admit([row.path])){out[label]=na("NA_HOST_BUDGET");continue}let value=parse(await read(row.path,row.measurement),cap(row.path));if(label==="quality"){need(eq(value,{escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:technical.length,esperados:technical.length},known_at_s:Math.max(...technical.map(i=>d.sections[fLabels[i]].known_at_s)),valid_until_s:Math.min(side,...technical.map(i=>fp.get(i).until_s))}),"F5_QUALITY")}else{let i=fLabels.indexOf(label),id=series[i],g=fp.get(i);need(exact(value,"estado identity known_at_s valid_until_s first_s last_s count input_sha256 decision_sha256 l1 l6".split(" "))&&value.estado==="AVALIADO"&&eq(value.identity,id)&&["known_at_s","valid_until_s","first_s","last_s"].every(k=>clock(value[k]))&&value.first_s<value.last_s&&value.last_s===boundary(a.cut,id.period)&&positive(value.count)&&value.count<=250&&boundary(value.first_s,id.period,value.count)===value.last_s&&Math.max(g.from_s,value.last_s)<=value.known_at_s&&value.known_at_s===row.known_at_s&&value.known_at_s<=dec&&value.valid_until_s===Math.min(side,g.until_s)&&now<value.valid_until_s&&hex(value.input_sha256)&&value.decision_sha256===g.decision_sha256&&fNA(value.l6),"F5_SERIES");if(!fNA(value.l1)){need(exact(value.l1,["metodologia","campos"])&&value.l1.metodologia==="v1"&&exact(value.l1.campos,keys(units)),"F5_L1");for(let k of keys(units)){let z=value.l1.campos[k];need(exact(z,["estado","unidade","valor","known_at_s"])&&z.unidade===units[k]&&(z.estado==="CALCULADO"?clock(z.known_at_s)&&z.known_at_s<=value.known_at_s&&Number.isFinite(numeric(z.valor)):reasons.has(z.estado)&&z.valor===null&&z.known_at_s===null),"F5_METRIC")}}}out[label]={state:"DISPONIVEL",data:value,valid_until:row.valid_until}}
     return {state:"DISPONIVEL",sections:out,valid_until:v}}
+  function financeTemporal(data,cut){
+    const as_of=ts(data.state.referencia_utc), receipt=data.receipt;
+    const verified=receipt.estado==="CONFIRMADO"&&receipt.provas_estado==="OK"&&receipt.temporal.state==="VERIFICADO";
+    const current=data.state.estado_dados==="ATUALIZADO"&&as_of===cut-cut%60;
+    return {as_of,verified,reason:!verified?"NA_CARTEIRA_DEGRADADA":!current?"NA_CARTEIRA_DESATUALIZADA":null};
+  }
   function financeGeometry(g,d,a){
     const fail="NA_FINANCE_GEOMETRY", mkt=["BITSTAMP:BTCUSD","BINANCE:ETHUSDT","BINANCE:PENDLEUSDT","BINANCE:FETUSDT"];
-    const periods=["4h","1h","15m","30m"], minute=a.cut-a.cut%60;
+    const periods=["4h","1h","15m","30m"], {as_of:minute,verified,reason}=financeTemporal(d,a.cut);
+    need(minute%60===0,fail);
     const n=x=>Number.isFinite(numeric(x)), pos=x=>n(x)&&numeric(x)>0;
     const at=(x,end=a.cut)=>clock(x)&&x<=end;
     const costs=o=>n(o.fee_pct)&&numeric(o.fee_pct)>=0&&numeric(o.fee_pct)<100&&
@@ -269,7 +276,7 @@ function createVerifier(){
       }
       if(e!==null){
         const fs=["reference","stop","target","net_pct","ceiling","budget_usd"];
-        need(h&&setup?.obstacle&&g.costs&&g.policy&&exact(e,[...fs,"gate"])&&fs.every(k=>n(e[k]))&&
+        need(reason===null&&h&&setup?.obstacle&&g.costs&&g.policy&&exact(e,[...fs,"gate"])&&fs.every(k=>n(e[k]))&&
           numeric(e.reference)===numeric(h.close)&&numeric(e.stop)===numeric(setup.stop)&&
           numeric(e.target)===numeric(setup.obstacle.value)&&pos(e.ceiling)&&numeric(e.budget_usd)>=0&&
           numeric(e.budget_usd)<=Math.max(0,numeric(d.state.caixa_disponivel_usd))&&
@@ -282,7 +289,8 @@ function createVerifier(){
         numeric(p.stop)<numeric(p.target)&&numeric(p.target)<=numeric(p.extended)&&costs({...p,slippage_bps:p.slippage_bps??0})&&
         (p.entry===null?p.entry_at===null&&p.entry_source===null:pos(p.entry)&&at(p.entry_at,minute)&&
           (p.entry_source==="PAPER_V3_FILL"||m===mkt[0]&&p.entry_source==="PAPER_HISTORICAL_DECLARED"))&&
-        (p.mark_usd===null?p.mark_at===null:pos(p.mark_usd)&&p.mark_at===minute)&&
+        (p.mark_usd===null?p.mark_at===null:verified&&pos(p.mark_usd)&&p.mark_at===minute&&p.entry_at!==null&&
+          (p.entry_at<minute||p.entry_source==="PAPER_V3_FILL"&&p.entry_at===minute))&&
         (p.fx===null||p.quote==="USDT"&&p.mark_at===minute&&exact(p.fx,["market","value","at"])&&
           p.fx.market==="BITSTAMP:USDTUSD"&&pos(p.fx.value)&&p.fx.at===minute),fail);
     }
@@ -294,8 +302,8 @@ function createVerifier(){
         numeric(p.reference)<numeric(p.target)&&numeric(p.target)<=numeric(p.extended),fail);
     }
     const b=g.benchmark, bs=["buy_and_hold_usd","buy_and_hold_pct","excesso_vs_buy_and_hold_usd"];
-    need(b===null||exact(b,[...bs,"market","currency","at","initial_at","initial_price","fee_pct","close"])&&
-      b.market===mkt[0]&&b.currency==="USD"&&b.at===minute&&at(b.initial_at,minute)&&bs.every(k=>n(b[k]))&&
+    need(b===null||verified&&exact(b,[...bs,"market","currency","at","initial_at","initial_price","fee_pct","close"])&&
+      b.market===mkt[0]&&b.currency==="USD"&&b.at===minute&&at(b.initial_at,minute-1)&&bs.every(k=>n(b[k]))&&
       pos(b.buy_and_hold_usd)&&pos(b.initial_price)&&pos(b.close)&&n(b.fee_pct)&&numeric(b.fee_pct)>=0&&numeric(b.fee_pct)<100,fail);
   }
   function financeProjection(raw,pin,a,receipt,anchor,now){
@@ -429,12 +437,12 @@ function createVerifier(){
           member:financeOfficial.member,manifest:financeOfficial.manifest,artifact:baseArts["radar-privado"]}};
       }catch(e){
         if(/HOST_|INTEGRAL_|NATIVE_/.test(String(e)))throw e;
-        finance={state:"NA",reason:"NA_FINANCE_INVALID"};
+        finance={state:"NA",reason:String(e)==="Error: NA_FINANCE_GEOMETRY"?"NA_FINANCE_GEOMETRY":"NA_FINANCE_INVALID"};
       }
     }
     let {valid_until:f5ValidUntil=null,...f5Sections}=f5;
     function output(x){if(x instanceof Float)return x.n;if(Array.isArray(x))return x.map(output);if(obj(x))return Object.fromEntries(keys(x).map(k=>[k,output(x[k])]));return x}return output({state:"DIAGNOSTICO",authorization_operational:false,v3:"NA_VERIFICACAO_INDEPENDENTE",zip:"NA_BYTES_ZIP_NAO_LIDOS",valid_until:r.valid_until,run_id:a.run_id,commit:commit.sha,...(readBudget?{integral_identity:a,analytical_profile:g.version,selection_budget:{calls:readBudget.calls,bytes:readBudget.bytes,used_calls:reads.length,used_bytes:total}}:{}),sections:out,...(extended?{section_limits:sectionLimits}:{}),fase5:f5Sections,f5_valid_until:f5ValidUntil,...(financePin===null&&financeOfficial===null?{}:{finance}),reads,bytes:total})
   }
   // A connector is deliberately injected. No credentials, network or writes here.
-  return {verify,analyticPaths:()=>analytics.paths(),derivedPaths:()=>analytics.derivedPaths(),priorAnalyticPaths:()=>analytics.priorPaths(),baselinePaths:()=>analytics.baseline(),analyticShape:p=>analytics.describe(p),validateAnalytic:(p,raw,cut)=>{need(analytics.has(p)||analytics.hasDerived(p),"ANALYTIC_PATH");analytics.check(p,parse(raw,2*M).value,cut);return true},utf8,hash,digest,oid,measure,parse,canon,catalog,restored,floatRepr,identity,artifacts,inventory,series,fLabels,seriesPath,f5Identity,boundary,constants:{REPO,WF,REF},selfCheck:()=>digest("abc")==="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"&&hash(utf8("abc"),true)==="a9993e364706816aba3e25717850c26c9cd0d89d"};
+  return {verify,financeTemporal,analyticPaths:()=>analytics.paths(),derivedPaths:()=>analytics.derivedPaths(),priorAnalyticPaths:()=>analytics.priorPaths(),baselinePaths:()=>analytics.baseline(),analyticShape:p=>analytics.describe(p),validateAnalytic:(p,raw,cut)=>{need(analytics.has(p)||analytics.hasDerived(p),"ANALYTIC_PATH");analytics.check(p,parse(raw,2*M).value,cut);return true},utf8,hash,digest,oid,measure,parse,canon,catalog,restored,floatRepr,identity,artifacts,inventory,series,fLabels,seriesPath,f5Identity,boundary,constants:{REPO,WF,REF},selfCheck:()=>digest("abc")==="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"&&hash(utf8("abc"),true)==="a9993e364706816aba3e25717850c26c9cd0d89d"};
 }

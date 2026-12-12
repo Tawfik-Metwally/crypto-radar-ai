@@ -103,14 +103,16 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       }else if(result.finance?.projection_version===3&&result.finance.state==="PASS_OFFICIAL_TRANSPORT"&&
                now<result.finance.valid_until&&result.finance.source?.cut===a.cut){
         const geo=result.finance.geometry,d=result.finance.data,[type,market,period]=r.id.split("/");
+        const temporal=v.financeTemporal(d,a.cut);
         const row=geo.markets[market];
         if(type==="price"||type==="geometry"||type==="tick"||type==="native"||r.id==="btc-levels"||r.id==="costs-fx"||type==="portfolio"){
           let value=type==="price"?row?.periods[period]?.close:type==="geometry"?(row?.periods[period]?.support??row?.periods[period]?.resistance):
             type==="tick"?row?.tick:type==="native"?(row?.setup??row?.mark):r.id==="btc-levels"?geo.markets[primary[0]]?.btc_levels:
             r.id==="costs-fx"?geo.costs&&geo.policy:type==="portfolio"?(d.state[market]??({posicoes:d.positions,ordens_limite:d.orders,
               risco_operacional:d.risk,integridade_operacional:d.receipt})[market]):null;
-          state=value==null?"NA":r.id==="costs-fx"?"PARCIAL":"DISPONIVEL";
-          reason=state==="DISPONIVEL"?null:r.id==="costs-fx"?"NA_FX_SEM_MINUTO_DA_NOVA_ENTRADA":"NA_ORIGEM_ESPECIFICA";
+          state=value==null?"NA":r.id==="costs-fx"||type==="portfolio"&&temporal.reason?"PARCIAL":"DISPONIVEL";
+          reason=state==="DISPONIVEL"?null:type==="portfolio"||r.id==="costs-fx"?
+            temporal.reason??(r.id==="costs-fx"?"NA_FX_SEM_MINUTO_DA_NOVA_ENTRADA":"NA_ORIGEM_ESPECIFICA"):"NA_ORIGEM_ESPECIFICA";
         }
       }
       if(external&&["news","prior-plan"].includes(r.id)){let e=r.id==="news"?external.news:external.prior_plan;state=e.state;reason=e.reason??null}
@@ -257,7 +259,10 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
     f.authorization_operational===false&&obj(f.data)&&epoch(f.valid_until)&&now<f.valid_until&&
     (fixture||f.subject?.view===identity.commit&&f.subject?.post===identity.portfolio_head&&
       f.source?.run_id===identity.run_id&&f.source?.cut===cut);
-  const finance=financeOk?{state:"DISPONIVEL",source:"FINANCIAL_PROJECTION",transport:f.state,
+  const temporal=financeOk&&f.projection_version===3?v.financeTemporal(f.data,cut):null;
+  const historical=temporal?.reason!=null;
+  const finance=financeOk?{state:historical?"HISTORICO":"DISPONIVEL",source:"FINANCIAL_PROJECTION",transport:f.state,
+    ...(temporal?{as_of:temporal.as_of,reason:temporal.reason}:{}),
     validity:Math.min(f.valid_until,expires),measurement:f.measurement,
     data:f.data,proof:"RECIBO_DECLARADO_SEM_EQUIVALENCIA_CAUSAL"}:na(f?.reason||"NA_PROJECAO_FINANCEIRA");
   const real=financeOk&&f.projection_version===3?f.geometry:null;
@@ -296,7 +301,7 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
         {quote,support:x.support??na("NA_PIVO_CONFIRMADO"),resistance:x.resistance??na("NA_PIVO_CONFIRMADO")}:na("NA_ESTRUTURA_ATUAL")])),
       tick:current.tick??na("NA_TICK_NATIVO"),btc_levels:current.btc_levels,
       setup_levels:current.setup??na("NA_GEOMETRIA_DE_MERCADO"),
-      hypothetical:current.economics?{...current.economics,state:current.economics.gate===null&&current.economics.budget_usd>0?
+      hypothetical:historical?na(temporal.reason):current.economics?{...current.economics,state:current.economics.gate===null&&current.economics.budget_usd>0?
         "CENARIO_HIPOTETICO":"ESPERAR_GATE",authorization_operational:false,
         quantity:quote==="USD"?current.economics.budget_usd/current.economics.reference:na("NA_FX_DA_NOVA_ENTRADA")}:
         na(own||f.data.orders.some(o=>o.market===market&&o.estado==="PENDENTE")?
@@ -306,9 +311,12 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
     return {market,venue,quote,product,periods,geometry:exactGeometry,extra,
       position:financeOk?(finance.data.positions[market]??null):na("NA_PROJECAO_FINANCEIRA"),
       order_state:financeOk&&f.projection_version>=2?finance.data.orders.flatMap((o,i)=>o.market===market&&o.estado==="PENDENTE"?
-        [{...o,...(real?.pending[String(i)]??{})}]:[]):
+        [{...o,...(real?.pending[String(i)]??{}),...(temporal?{as_of:temporal.as_of,historical}: {})}]:[]):
         na(financeOk?"NA_ORDEM_SEM_MERCADO_V1":"NA_PROJECAO_FINANCEIRA"),
-      position_management:own??na(real?"NA_SEM_POSICAO_VIGENTE":"NA_PROJECAO_PARAMETROS_PROPRIOS"),
+      position_management:own?{...own,as_of:temporal.as_of,historical,
+        ...(own.mark_usd===null?{mark_reason:temporal.verified?"NA_MINUTO_MARCA_SEM_EVIDENCIA":temporal.reason}:{}),
+        ...(quote==="USDT"&&own.fx===null?{fx_reason:temporal.verified?"NA_MINUTO_FX_SEM_EVIDENCIA":temporal.reason}:{})}:
+        na(real?"NA_SEM_POSICAO_VIGENTE":"NA_PROJECAO_PARAMETROS_PROPRIOS"),
       current_cost_model:real?.costs??na("NA_CONFIGURACAO_CUSTO_NOVA_ENTRADA"),
       plan:previous.state==="DISPONIVEL"?(previous.market_states[market]??na("NA_PLANO_ATIVO")):previous,
       decision_draft:{state:"PENDENTE_ANALISE_TRADER",authorization_operational:false}};
@@ -316,6 +324,6 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
   return {version:1,identity,valid_until:expires,source:{engine:authority.engine,dispatcher:authority.dispatcher,
       manifest_sha256:authority.manifest_sha256,policy_sha256:authority.policy_sha256},
     coverage:analysis.core,quality:section("report/cobertura"),assets,finance,previous_plan:previous,
-    benchmark:real?.benchmark??na("NA_BENCHMARK_OFICIAL_NO_CORTE"),decision_draft:{state:"PENDENTE_ANALISE_TRADER",
+    benchmark:real?.benchmark??na(temporal?.reason??"NA_BENCHMARK_OFICIAL_NO_CORTE"),decision_draft:{state:"PENDENTE_ANALISE_TRADER",
       authorization_operational:false},authorization_operational:false};
 }
