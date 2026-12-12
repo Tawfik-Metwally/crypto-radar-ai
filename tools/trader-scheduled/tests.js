@@ -1,4 +1,4 @@
-async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null){
+async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null,financialCorpus=null){
  const v=createVerifier(),{REPO,WF,REF}=v.constants,cut=1893456000,now=cut+120,commit="a".repeat(40),tree="b".repeat(40),dispatcher="c".repeat(40),engine="d".repeat(40),h="e".repeat(64);
 
  // Python 3.13.5 stdlib zlib vectors, invented mk() policy only.
@@ -1206,6 +1206,46 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    yes(r.state==="NA"&&f.readPaths.length===0);outcomes.push({fault:"PULSE",state:r.state,reason:r.reason,calls:f.calls.length,reads:0});results.push({integralFaults:outcomes});
  });
 
+
+ // New independent corpus gate, never part of earlier suites. The caller
+ // passes exact Python-emitted bytes and their independently measured digest.
+ if(financialCorpus!==null)await test("Integral C frozen Python V3 proof corpus comparison",async()=>{
+   const {raw,sha256}=financialCorpus;yes(v.digest(raw)===sha256);
+   const c=JSON.parse(raw);
+   yes(c.scope==="SINTETICO_TESTE"&&c.authorization_operational===false&&c.full_engine_executed===false&&c.source_commit==="974c835b9955fe9919887d47224b76c6d234089a"&&v.digest(c.ledger_raw)===c.ledger_sha256);
+   const a=mk().anchor.identity,head={initial:a.portfolio_head,final:a.portfolio_head,stable:true},d=createIntegralFinancialDiagnostic(createVerifier);
+   const make=()=>{let f=financialRecordFixture(a,commit),s=f.record.snapshots[1];s.files[f.paths.LEDGER]=c.ledger_raw;f.refresh(s);f.record.comments[0].body=c.proof_body;return f};
+   const run=(f,at=now)=>{let raw=v.canon(f.record);return d.diagnose({a,view:commit,head,now:at,fixture:true,record:raw,pin:v.digest(raw)})};
+   const body=(f,change)=>{let r=f.record.comments[0],b=JSON.parse(r.body.split("\n")[1]);change(b);r.body="CR-PROOF-V1\n"+v.canon(b)};
+   const table=[
+    ["valid_limit","NA_MOTOR_ORACULO",()=>{}],
+    ["wrong_author","FIN_COMMENT_IDENTITY",f=>f.record.comments[0].user.id=124],
+    ["edited","FIN_COMMENT_IDENTITY",f=>f.record.comments[0].updated_at=time277(cut+91)],
+    ["late","FIN_PROOF_TIME_OR_OVERLAP",f=>{f.record.comments[0].created_at=f.record.comments[0].updated_at=time277(cut+180);f.record.listing.observed_at=f.record.listing.server_date=time277(cut+190)}],
+    ["future","FIN_COMMENT_IDENTITY",f=>f.record.comments[0].created_at=f.record.comments[0].updated_at=time277(cut+110)],
+    ["hash","FIN_PROOF_SUFFIX",f=>body(f,b=>b.sha256="0".repeat(64))],
+    ["suffix","FIN_PROOF_SUFFIX",f=>body(f,b=>b.items=[])],
+    ["wrong_commit","FIN_PROOF_BODY",f=>body(f,b=>b.commit="8".repeat(40))],
+    ["not_ancestor","FIN_ANCESTRY",f=>f.record.snapshots[1].commit.parents=["8".repeat(40)]],
+    ["incomplete","FIN_PROOF_LIST",f=>f.record.listing.complete=false]
+   ];
+   let outcomes=[];
+   for(let [name,reason,mutate] of table){
+     let f=make();mutate(f);let r=run(f,name==="late"?cut+200:now),p=c.proofs.find(x=>x.name===name);
+     yes(p&&r.reason===reason&&r.authorization_operational===false&&!r.financial_equivalence&&!r.execution_proof);
+     const transportPass=r.proof_suffix==="PASS_SYNTHETIC";yes(transportPass===(p.state==="VALIDA"));
+     outcomes.push({name,python:p.state,python_reason:p.reason,js:r.state,js_reason:r.reason,proof_transport_match:true});
+   }
+   // Python permits a pending unverified witness; the JS envelope cannot
+   // represent unknown commit bytes. Explicitly block, never mark as equal.
+   let f=make();delete f.record.snapshots[1].files[f.paths.LEDGER];let r=run(f);
+   yes(r.state==="BLOCKED"&&!r.financial_equivalence);
+   // A coherently hashed invalid limit geometry is outside the JS proof
+   // validator's economic semantics. This is a known boundary, not parity.
+   f=make();let s=f.record.snapshots[1];s.files[f.paths.LEDGER]=c.ledger_raw.replace('"stop_usdt":92','"stop_usdt":101');f.refresh(s);body(f,b=>b.sha256=v.digest(s.files[f.paths.LEDGER]));r=run(f);
+   yes(r.reason==="NA_MOTOR_ORACULO"&&r.proof_suffix==="PASS_SYNTHETIC"&&!r.financial_equivalence&&!r.authorization_operational);
+   results.push({pythonProofCorpus:{sha256,commonCases:outcomes.length,matched:outcomes.length,outcomes,nonComparable:["unverified_commit","invalid_limit_geometry"],riskPythonOnly:c.risk,fullFinancialParity:false}});
+ });
  return exportFixtures?{results,fixtures}:results;
 }
 

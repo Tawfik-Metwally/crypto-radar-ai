@@ -680,3 +680,20 @@ at log identity before View reads (not proof of a fully valid PULSE fixture).
 No Python financial parity executed in this runtime. A separate private contract
 and focal harness are required for authentic motor evidence, independently pinned
 member equivalence, and prospective shadow verification. No automatic promotion.
+
+
+### Integral C/E — independent focal Python receipt comparison
+New optional group `Integral C frozen Python V3 proof corpus comparison` accepts
+exact independently generated Python JSON bytes and their SHA256 via fifth
+`runTests` argument `{raw,sha256}`. It does not run without a corpus.
+Observed Python 3.13.5 execution of six hash-verified frozen function blocks
+with reconstructed imports/constants namespace: 12 receipt cases and pure
+reservation/risk checks. 10/10 overlapping proof transport classifications
+matched in isolated V8, using actual Python canonical decision bytes and proof.
+Two non-comparable cases (unknown commit and invalid financial geometry) remain
+blocked for financial action. Python risk is not a JS numerical parity claim.
+Full motor, CP/guard, historical and ZIP equivalence remain NA. No previous
+suite repeated, no production code changed, no private corpus bundled here.
+Offline invocation with private corpus bytes and independently pinned digest:
+`runTests(createVerifier,createConnectorConsumer,false,["Integral C frozen Python V3 proof corpus comparison"],{raw:corpusText,sha256:corpusSha256})`.
+No auto-promotion.
