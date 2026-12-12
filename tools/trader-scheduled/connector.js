@@ -251,7 +251,21 @@ function createLegacyLogReader(v){
     need(exact(p.files,["manifesto_incremental.json","radar.json"])&&exact(p.artifact,["name","producer_step","upload_step"])&&p.artifact.name==="radar-privado"&&p.artifact.producer_step==="coleta"&&p.artifact.upload_step==="artefato_radar","LOG_FILES");
     for(let [name,cap] of [["manifesto_incremental.json",128*1024],["radar.json",16*1024*1024]]){let m=p.files[name];need(exact(m,["bytes","sha256"])&&pos(m.bytes)&&m.bytes<=cap&&hex(m.sha256,64),"LOG_MEASUREMENT")}
     let manifest=p.files["manifesto_incremental.json"];need(manifest.sha256===a.manifest_sha256,"LOG_MANIFEST");
-    return {evidence:{identity:a,manifest,provenance:"INDEPENDENT_PIN",f5:{authority:{repo:REPO,workflow:WF,engine:a.engine,tree:release.engineTree,dispatcher:a.dispatcher,workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,run_id:a.run_id,cut:a.cut,mode:a.mode,scope:a.scope,policy_sha256:release.f5PolicyHash},gitPolicyHash:release.f5GitPolicyHash,legacy:p.files}},zip,jobId:job.id,lineHash:v.digest(line),logHash:v.digest(raw),logBytes:v.utf8(raw).length};
+    // Optional producer statement. Keep V1 legacy parsing and fail closed only here.
+    let finance=null;
+    try {
+      const fm=rows.filter(x=>x.raw.includes("RADAR_FINANCE_ANCHOR_V1")), prefix="RADAR_FINANCE_ANCHOR_V1 ";
+      need(fm.length===1&&fm[0].body?.startsWith(prefix)&&fm[0].body.length<=2048&&
+        within(fm[0],job.g)&&fm[0].i>mark.i&&fm[0].i<summaries[0].i&&fm[0].stamp>=mark.stamp&&
+        fm[0].stamp<summaries[0].stamp,"FINANCE_LOG");
+      const q=v.parse(fm[0].body.slice(prefix.length),2048);
+      need(exact(q,["version","identity","pre","manifest","member","policy_sha256"])&&q.version===1&&
+        v.canon(q.identity)===v.canon(a)&&v.canon(q.manifest)===v.canon(manifest)&&hex(q.pre,40)&&
+        hex(q.policy_sha256,64)&&exact(q.member,["bytes","sha256"])&&pos(q.member.bytes)&&
+        q.member.bytes<=16*1024*1024&&hex(q.member.sha256,64),"FINANCE_LOG_SCHEMA");
+      finance=q;
+    }catch(e){/* legacy anchor remains valid */}
+    return {evidence:{identity:a,manifest,finance,provenance:"INDEPENDENT_PIN",f5:{authority:{repo:REPO,workflow:WF,engine:a.engine,tree:release.engineTree,dispatcher:a.dispatcher,workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,run_id:a.run_id,cut:a.cut,mode:a.mode,scope:a.scope,policy_sha256:release.f5PolicyHash},gitPolicyHash:release.f5GitPolicyHash,legacy:p.files}},zip,jobId:job.id,lineHash:v.digest(line),logHash:v.digest(raw),logBytes:v.utf8(raw).length};
   }
   function bind(attested,normalized){
     let x=normalized["radar-privado"],z=attested.zip;
@@ -379,7 +393,7 @@ function createConnectorConsumer(createVerifier){
   async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false,integral=null},autonomous){
     need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
     const approvedRelease=release, dynamic=Object.hasOwn(release,"codeAuthority");
-    if(integral!==null)need(autonomous&&dynamic&&integral&&(["bootstrapBytes,bootstrapCalls,coreCount,minCut","bootstrapBytes,bootstrapCalls,coreCount,minCut,oracleReserve"].includes(Object.keys(integral).sort().join(",")))&&(!own(integral,"oracleReserve")||fixture&&integral.oracleReserve===true)&&Number.isSafeInteger(integral.coreCount)&&integral.coreCount>0&&integral.coreCount<=Math.min(labels.length,20)&&Number.isSafeInteger(integral.minCut)&&integral.minCut>=0&&Number.isSafeInteger(integral.bootstrapCalls)&&integral.bootstrapCalls>=0&&integral.bootstrapCalls<=14&&Number.isSafeInteger(integral.bootstrapBytes)&&integral.bootstrapBytes>=0&&integral.bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");
+    if(integral!==null)need(autonomous&&dynamic&&integral&&(["bootstrapBytes,bootstrapCalls,coreCount,minCut","bootstrapBytes,bootstrapCalls,coreCount,minCut,oracleReserve","bootstrapBytes,bootstrapCalls,coreCount,financePin,minCut","bootstrapBytes,bootstrapCalls,coreCount,financePolicy,minCut"].includes(Object.keys(integral).sort().join(","))&&(!own(integral,"financePin")||fixture)&&(!own(integral,"financePolicy")||!fixture&&hex(integral.financePolicy,64)))&&(!own(integral,"oracleReserve")||fixture&&integral.oracleReserve===true)&&Number.isSafeInteger(integral.coreCount)&&integral.coreCount>0&&integral.coreCount<=Math.min(labels.length,20)&&Number.isSafeInteger(integral.minCut)&&integral.minCut>=0&&Number.isSafeInteger(integral.bootstrapCalls)&&integral.bootstrapCalls>=0&&integral.bootstrapCalls<=14&&Number.isSafeInteger(integral.bootstrapBytes)&&integral.bootstrapBytes>=0&&integral.bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");
     need(!dynamic||autonomous,"NA_RELEASE:AUTONOMOUS_ONLY");
     const codePolicy=dynamic?dispatcherAuthority.policy(approvedRelease):null;
     let authorityProof=null,authorityCalls=0,authorityBytes=0,cursorBytes=0;
@@ -473,13 +487,15 @@ function createConnectorConsumer(createVerifier){
     const initialNorm=artifactMetadata.validate(a,artifactContext,initialArtifacts,now);if(autonomous){legacyLog.bind(attested,initialNorm);yield checkpoint("ANCHORS",{...context(),artifactHash:v.digest(v.canon(initialNorm))});await guard()}
     const {list,details}=initialArtifacts;
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
-    const verifyOptions={anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns};
+    const verifyOptions={anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,financePin:integral?.financePin??null,
+      financeOfficial:!fixture&&integral?.financePolicy&&evidence.finance?.policy_sha256===integral.financePolicy?
+        evidence.finance:null};
     const readView=(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")};
     // For the opt-in synthetic oracle only, reserve the complete FINAL
     // call path (two cursor guards, run list, repo pages, latest and ref).
     // A final list growing beyond the authenticated initial page bound
     // must fail closed, never return a truncated success.
-    const finalPageBound=integral?.oracleReserve?initialArtifacts.pages:null;
+    const finalPageBound=integral?.oracleReserve||integral?.financePolicy?initialArtifacts.pages:null;
     const finalReserve=finalPageBound===null?14:finalPageBound+5;
     need(finalReserve<=14,"FINAL_RESERVE");
     let result;
@@ -515,6 +531,8 @@ function createConnectorConsumer(createVerifier){
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
     const finalNorm=artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);if(autonomous){need(end>=lastClock&&end<deadline,"NA_HOST_DEADLINE");legacyLog.bind(attested,finalNorm);await guard();end=lastClock;need(end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end)}
     const {f5_valid_until,...output}=result;
+    if(["PASS_FIXTURE_TRANSPORT","PASS_OFFICIAL_TRANSPORT"].includes(output.finance?.state)&&end>=output.finance.valid_until)
+      output.finance={state:"NA",reason:"NA_FINANCE_EXPIRED"};
     if(output.fase5.state==="DISPONIVEL"){
       try{artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end,true)}
       catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}

@@ -216,14 +216,54 @@ function createVerifier(){
     need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>l==="quality"||fLabels.includes(l)),"F5_LABEL");let out=Object.create(null);
     for(let label of labels){let row=label==="quality"?q:d.sections[label];if(rowNA(row)){out[label]=row;continue}if(admit&&!admit([row.path])){out[label]=na("NA_HOST_BUDGET");continue}let value=parse(await read(row.path,row.measurement),cap(row.path));if(label==="quality"){need(eq(value,{escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:technical.length,esperados:technical.length},known_at_s:Math.max(...technical.map(i=>d.sections[fLabels[i]].known_at_s)),valid_until_s:Math.min(side,...technical.map(i=>fp.get(i).until_s))}),"F5_QUALITY")}else{let i=fLabels.indexOf(label),id=series[i],g=fp.get(i);need(exact(value,"estado identity known_at_s valid_until_s first_s last_s count input_sha256 decision_sha256 l1 l6".split(" "))&&value.estado==="AVALIADO"&&eq(value.identity,id)&&["known_at_s","valid_until_s","first_s","last_s"].every(k=>clock(value[k]))&&value.first_s<value.last_s&&value.last_s===boundary(a.cut,id.period)&&positive(value.count)&&value.count<=250&&boundary(value.first_s,id.period,value.count)===value.last_s&&Math.max(g.from_s,value.last_s)<=value.known_at_s&&value.known_at_s===row.known_at_s&&value.known_at_s<=dec&&value.valid_until_s===Math.min(side,g.until_s)&&now<value.valid_until_s&&hex(value.input_sha256)&&value.decision_sha256===g.decision_sha256&&fNA(value.l6),"F5_SERIES");if(!fNA(value.l1)){need(exact(value.l1,["metodologia","campos"])&&value.l1.metodologia==="v1"&&exact(value.l1.campos,keys(units)),"F5_L1");for(let k of keys(units)){let z=value.l1.campos[k];need(exact(z,["estado","unidade","valor","known_at_s"])&&z.unidade===units[k]&&(z.estado==="CALCULADO"?clock(z.known_at_s)&&z.known_at_s<=value.known_at_s&&Number.isFinite(numeric(z.valor)):reasons.has(z.estado)&&z.valor===null&&z.known_at_s===null),"F5_METRIC")}}}out[label]={state:"DISPONIVEL",data:value,valid_until:row.valid_until}}
     return {state:"DISPONIVEL",sections:out,valid_until:v}}
+  function financeProjection(raw,pin,a,receipt,anchor,now){
+    const fail="NA_FINANCE_SCHEMA", doc=parse(raw,16*K), ttl=doc.valid_until;
+    need(exact(doc,["version","authorization_operational","identity","policy_sha256","provenance",
+      "member","manifest","data","artifact","index","valid_until"])&&doc.version===1&&
+      doc.authorization_operational===false&&a.mode==="FULL"&&eq(doc.identity,a)&&
+      hex(doc.policy_sha256)&&doc.policy_sha256===pin.policy_sha256&&
+      eq(doc.provenance,{state:"PAPER_V3_USD",prices:"BITSTAMP_BINANCE_SPOT_1M",
+        fx:"BITSTAMP_USDTUSD_1M_IF_USED",costs:"PAPER_POLICY_PINNED"})&&
+      validMeasure(doc.member,16*M)&&eq(doc.member,pin.member)&&
+      eq(doc.manifest,pin.manifest)&&eq(doc.manifest,anchor.manifest)&&
+      eq(doc.artifact,receipt.artifacts["radar-privado"])&&eq(doc.index,receipt.index)&&
+      clock(ttl)&&ttl===receipt.valid_until&&now<Math.min(ttl,pin.until),"NA_FINANCE_BINDING");
+    const d=doc.data;
+    need(exact(d,["state","positions","orders","risk","receipt"]),fail);
+    const {state:s,positions:p,orders:o,risk:r,receipt:c}=d;
+    const nums="capital_inicial_usd caixa_usd caixa_reservado_usd caixa_disponivel_usd patrimonio_usd exposicao_usd resultado_nao_realizado_usd realizado_usd retorno_pct drawdown_max_pct taxas_usd pico_patrimonio_usd".split(" ");
+    const num=x=>Number.isFinite(numeric(x));
+    need(exact(s,["versao","referencia_utc","estado_dados",...nums])&&s.versao===3&&
+      ["ATUALIZADO","COBERTURA INCOMPLETA"].includes(s.estado_dados)&&ts(s.referencia_utc)<=a.cut&&
+      (s.estado_dados!=="ATUALIZADO"||ts(s.referencia_utc)===a.cut-a.cut%60)&&nums.every(k=>num(s[k])),fail);
+    const markets=["BITSTAMP:BTCUSD","BINANCE:ETHUSDT","BINANCE:PENDLEUSDT","BINANCE:FETUSDT"];
+    const position="exposicao_usd resultado_nao_realizado_usd risco_ate_stop_usd".split(" ");
+    need(obj(p)&&keys(p).every(k=>markets.includes(k)&&exact(p[k],position)&&
+      position.every(f=>num(p[k][f]))),fail);
+    need(Array.isArray(o)&&o.length<=128&&o.every(x=>exact(x,["estado","reserva_usd"])&&
+      ["PENDENTE","EXECUTADA","RECUSADA","EXPIRADA","INVALIDADA","CANCELADA"].includes(x.estado)&&
+      num(x.reserva_usd)&&numeric(x.reserva_usd)>=0&&(x.estado==="PENDENTE"||numeric(x.reserva_usd)===0)),fail);
+    const risk="risco_aberto_usd risco_reservado_usd risco_agregado_usd risco_agregado_pct limite_individual_pct limite_agregado_pct".split(" ");
+    need(exact(r,risk)&&risk.every(k=>r[k]===null?k==="risco_agregado_pct"&&numeric(s.patrimonio_usd)<=0:
+      num(r[k])&&numeric(r[k])>=0),fail);
+    need(exact(c,"estado commit snapshot provas_estado comentarios_count alerta_capacidade temporal".split(" "))&&
+      c.estado==="CONFIRMADO"&&c.commit===a.portfolio_head&&c.snapshot===pin.pre&&
+      ["OK","DEGRADED","BLOCKED"].includes(c.provas_estado)&&integer(c.comentarios_count)&&
+      c.comentarios_count>=0&&c.comentarios_count<=300&&c.alerta_capacidade===(c.comentarios_count>=250)&&
+      exact(c.temporal,["state"])&&["VERIFICADO","DEGRADADO","BLOQUEADO"].includes(c.temporal.state),fail);
+    return {state:"PASS_FIXTURE_TRANSPORT",authorization_operational:false,valid_until:Math.min(ttl,pin.until),
+      measurement:pin.measurement,A_prime:"NA_INDEPENDENT_STATE_COMPARISON_REQUIRED",
+      A1:"NA_ZIP_BYTES",A3:"NA_CONTEMPORANEOUS",B:"NA_MOTOR_INPUTS",C:"NA_ANALYTICAL_EQUIVALENCE",D:"NA_HOST_INDEPENDENTE"};
+  }
   // Caller supplies anchors independently of producer and trusted connector metadata.
-  async function verify({anchor,meta,now,labels,f5Labels:requestedF5=[],readBlob,fixture=false,seenRuns,readBudget=null}){
+  async function verify({anchor,meta,now,labels,f5Labels:requestedF5=[],readBlob,fixture=false,seenRuns,readBudget=null,financePin=null,financeOfficial=null}){
     let a=anchor.identity;identity(a,fixture);need(validMeasure(anchor.manifest,128*K)&&anchor.manifest.sha256===a.manifest_sha256,"MANIFEST_ANCHOR");need(clock(now)&&a.cut<=now&&now<Math.min(a.expires_at,a.cut+DAY),"EXPIRED");
     need(hex(anchor.engineTree,40)&&hex(anchor.workflowHash)&&hex(anchor.launcherHash)&&typeof anchor.policyRaw==="string"&&anchor.provenance==="INDEPENDENT_PIN"&&anchor.latestRunId===a.run_id,"ANCHOR");
     // Proof of the run selection/current cursor is supplied by the independently authenticated caller.
     need(Array.isArray(seenRuns)&&seenRuns.every(positive)&&!seenRuns.some(r=>r>=a.run_id),"REPLAY");
     const {repo,ref,commit,tree}=meta;need(repo.full_name===REPO&&repo.private===true&&positive(repo.id)&&ref.ref==="refs/heads/"+REF&&hex(ref.object.sha,40)&&ref.object.type==="commit"&&commit.sha===ref.object.sha&&hex(commit.commit.tree.sha,40)&&tree.sha===commit.commit.tree.sha&&tree.truncated===false&&Array.isArray(tree.tree)&&tree.tree.length<=2048,"GIT");
-    let base=[],ext=[],all=new Map();for(let e of tree.tree){need(obj(e)&&typeof e.path==="string","TREE");let isF5=e.path==="f5"||e.path.startsWith("f5/");if(isF5)ext.push(e);else base.push(e);if(all.has(e.path))need(isF5,"TREE_DUP");else all.set(e.path,e)}
+    const financePath="financeiro_seletivo.json";
+    let base=[],ext=[],financial=[],all=new Map();for(let e of tree.tree){need(obj(e)&&typeof e.path==="string","TREE");let isF5=e.path==="f5"||e.path.startsWith("f5/");if(isF5)ext.push(e);else if(e.path===financePath)financial.push(e);else base.push(e);if(all.has(e.path))need(isF5,"TREE_DUP");else all.set(e.path,e)}
     const official=artifacts(a,meta,now),baseArts=Object.fromEntries(keys(official).filter(k=>k!=="fase5-privado").map(k=>[k,official[k]]));
     let g=policy(anchor.policyRaw,a),cache=new Map(),reads=[],total=0;
     if(readBudget!==null)need(exact(readBudget,["calls","bytes","coreLabels"])&&Array.isArray(readBudget.coreLabels)&&readBudget.coreLabels.length<=20&&new Set(readBudget.coreLabels).size===readBudget.coreLabels.length&&readBudget.coreLabels.every(l=>labels.includes(l))&&integer(readBudget.calls)&&readBudget.calls>=3&&readBudget.calls<=26&&integer(readBudget.bytes)&&readBudget.bytes>0&&readBudget.bytes<=MAX&&a.mode==="FULL"&&g.version===3,"INTEGRAL_BUDGET");
@@ -237,8 +277,22 @@ function createVerifier(){
     let sizes={"recibo_transporte.json":utf8(rr).length,"index.json":utf8(ir).length,"overview.json":d.overview.bytes};
     for(let p of keys(d.files)){need(/^parts\/[0-9]{5}\.json$/.test(p)&&validMeasure(d.files[p],128*K),"INDEX_PATH");sizes[p]=d.files[p].bytes}
     let baseBytes=inventory(base,sizes,new Set(keys(d.files).length?["parts"]:[]));need(v===2||ext.length===0,"V1_EXTRA");
+    if(financial.length){let size=financial[0].size;need(positive(size)&&size<=16*K&&baseBytes+size<=MAX&&keys(sizes).length<512,"FINANCE_INVENTORY");inventory(financial,{[financePath]:size},new Set());baseBytes+=size;}
     let over=parse(await read("overview.json",r.overview),128*K);need(exact(over,["version","identity","producer_status","authorization_operational","valid_until","coverage","context","detailed_index","page_pattern","families","limitations"])&&eq(over.coverage,d.coverage)&&eq(over.context,d.context)&&eq(over.limitations,d.limitations)&&eq(over.identity,a)&&over.version===g.version&&over.authorization_operational===false&&over.producer_status==="PROVISORIO"&&over.valid_until===d.valid_until&&over.detailed_index==="index.json"&&over.page_pattern==="parts/NNNNN.json","OVERVIEW");
+    let finance={state:"NA",reason:financeOfficial?"NA_FINANCE_BUDGET_OR_PATH":"NA_FINANCE_NOT_REQUESTED"};
+    if(financePin!==null&&fixture){
+      try{
+        need(financial.length===1&&admit([financePath]),"NA_FINANCE_BUDGET_OR_PATH");
+        need(exact(financePin,["view","oid","measurement","policy_sha256","member","manifest","pre","ref","until"])&&
+          financePin.view===commit.sha&&financePin.oid===financial[0].sha&&validMeasure(financePin.measurement,16*K)&&
+          financePin.ref===a.portfolio_head&&hex(financePin.pre,40)&&clock(financePin.until)&&now<financePin.until,
+          "NA_FINANCE_PIN");
+        const raw=await read(financePath,financePin.measurement);
+        finance=financeProjection(raw,financePin,a,r,anchor,now);
+      }catch(e){const msg=String(e).replace(/^Error: /,"");if(/^HOST_|^INTEGRAL_|^NATIVE_/.test(msg))throw e;finance={state:"NA",reason:/^[A-Z0-9_]+$/.test(msg)?msg:"NA_FINANCE_INVALID"};}
+    }
     need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>own(cat,l)),"LABELS");let out=Object.create(null),pages=new Map(),sectionLimits=Object.create(null);
+    const reserveFinance=financeOfficial&&financial.length===1?[financePath]:[];
     const reservedF5=readBudget&&v===2&&anchor.f5?["f5/index.json",...requestedF5.map(l=>l==="quality"?"f5/quality.json":seriesPath(fLabels.indexOf(l)))].filter(p=>{let e=all.get(p);return e?.type==="blob"&&e.mode==="100644"&&positive(e.size)&&e.size<=cap(p)&&hex(e.sha,40)}):[];
     for(let label of labels){let row=d.sections[label],p=cat[label];need(row.source===p[0]&&eq(row.path,p.slice(1)),"SECTION_ID");if(row.state==="NA"){need(exact(row,["source","path","state","reason"])&&["NA_NAO_DISPONIVEL","NA_SQLITE_INVALIDO","NA_EXPIRADO","NA_DIREITO_PENDENTE","NA_LIMITE",...(extended?["NA_VALIDACAO"]:[])].includes(row.reason),"NA");out[label]=na(row.reason);continue}need(exact(row,["source","path","state","reason","origin_cut","valid_until","reused","projection","value","parts",...(extended?["grant_paths","limited"]:[])])&&row.reason===null&&row.state==="DISPONIVEL"&&clock(row.valid_until)&&clock(row.origin_cut),"SECTION_STATE");if(!extended&&now>=row.valid_until){out[label]=na("NA_EXPIRADO");continue} // No broader base authorization than DEC271 A2.
       if(!extended&&(a.mode!=="FULL"||!(p[0]==="radar.json"&&(label==="report/cobertura"||p.length===5&&p[1]==="mercados"&&p[3]==="periodos")))){out[label]=na("NA_ESCOPO_DIAGNOSTICO");continue}
@@ -252,7 +306,7 @@ function createVerifier(){
       }
       if(readBudget){
         need(row.parts.every(part=>exact(part,["file","item","path"])&&own(d.files,part.file)&&integer(part.item)&&part.item>=0&&Array.isArray(part.path)),"PART");
-        if(!admit([...row.parts.map(p=>p.file),...(readBudget.coreLabels.includes(label)?[]:reservedF5)])){out[label]=na("NA_HOST_BUDGET");continue}
+        if(!admit([...row.parts.map(p=>p.file),...(readBudget.coreLabels.includes(label)?[]:[...reservedF5,...reserveFinance])])){out[label]=na("NA_HOST_BUDGET");continue}
       }
       let fragments=[],seen=new Set();for(let part of row.parts){need(exact(part,["file","item","path"])&&own(d.files,part.file)&&integer(part.item)&&part.item>=0&&Array.isArray(part.path),"PART");let id=part.file+":"+part.item;need(!seen.has(id),"PART_DUP");seen.add(id);if(!pages.has(part.file)){let q=parse(await read(part.file,d.files[part.file]),128*K);need(exact(q,["items"])&&Array.isArray(q.items),"PAGE");pages.set(part.file,q.items)}let o=pages.get(part.file)[part.item];need(exact(o,["section","path","value"])&&o.section===label&&eq(o.path,part.path),"ITEM");fragments.push([o.path,o.value])}let value=restored(fragments);need(eq(measure(canon(value)),row.value),"RECONSTRUCT");
       if(extended){
@@ -266,9 +320,24 @@ function createVerifier(){
         out[label]={state:"DISPONIVEL",data:current.value,origin_cut:row.origin_cut,valid_until:deadline,projection:changed?"PARCIAL":row.projection,reused:false};continue
       }
       let deadlines=[];function walk(x,path){if(obj(x)){need(keys(x).length>0,"EMPTY_SUBTREE");for(let k of keys(x))walk(x[k],[...path,k]);return}need(!Array.isArray(x),"LEAF_COMPOUND");let grant=g.get(grantKey(path));need(active(grant,a.cut,now),"LEAF_GRANT");leaf(path,x,a.cut);deadlines.push(grant.until_s)}walk(value,p);need(deadlines.length&&row.valid_until<=Math.min(...deadlines),"LEAF_EXPIRY");out[label]={state:"DISPONIVEL",data:value,origin_cut:row.origin_cut,valid_until:row.valid_until,projection:row.projection,reused:false}}
-    let f5=na("NA_NAO_COLETADO");if(v===2){try{f5=await extension({a,anchor,receipt:r,official:{...official,...artifacts(a,meta,now,true)},now,read,entries:ext,baseBytes,baseCount:keys(sizes).length,labels:requestedF5,admit:readBudget?admit:null})}catch(e){if(readBudget&&/HOST_|INTEGRAL_READ_BUDGET/.test(String(e)))throw e;f5=na("NA_VINCULO_INVALIDO")}}
+    let f5=na("NA_NAO_COLETADO");if(v===2){try{f5=await extension({a,anchor,receipt:r,official:{...official,...artifacts(a,meta,now,true)},now,read,entries:ext,baseBytes,baseCount:keys(sizes).length,labels:requestedF5,admit:readBudget?paths=>admit([...paths,...reserveFinance]):null})}catch(e){if(readBudget&&/HOST_|INTEGRAL_READ_BUDGET/.test(String(e)))throw e;f5=na("NA_VINCULO_INVALIDO")}}
+    // Real diagnostic is after analysis, so it cannot displace an admitted analytical page.
+    if(!fixture&&financeOfficial&&financial.length===1&&admit([financePath])){
+      try{
+        const raw=await read(financePath);
+        const external={policy_sha256:financeOfficial.policy_sha256,member:financeOfficial.member,
+          manifest:financeOfficial.manifest,pre:financeOfficial.pre,until:r.valid_until,measurement:measure(raw)};
+        const diagnostic=financeProjection(raw,external,a,r,anchor,now);
+        finance={...diagnostic,state:"PASS_OFFICIAL_TRANSPORT",source:a,release:{workflow_sha256:anchor.workflowHash,launcher_sha256:anchor.launcherHash},subject:{view:commit.sha,view_tree:tree.sha,index:r.index,
+          oid:financial[0].sha,measurement:measure(raw),pre:financeOfficial.pre,post:a.portfolio_head,
+          member:financeOfficial.member,manifest:financeOfficial.manifest,artifact:baseArts["radar-privado"]}};
+      }catch(e){
+        if(/HOST_|INTEGRAL_|NATIVE_/.test(String(e)))throw e;
+        finance={state:"NA",reason:"NA_FINANCE_INVALID"};
+      }
+    }
     let {valid_until:f5ValidUntil=null,...f5Sections}=f5;
-    function output(x){if(x instanceof Float)return x.n;if(Array.isArray(x))return x.map(output);if(obj(x))return Object.fromEntries(keys(x).map(k=>[k,output(x[k])]));return x}return output({state:"DIAGNOSTICO",authorization_operational:false,v3:"NA_VERIFICACAO_INDEPENDENTE",zip:"NA_BYTES_ZIP_NAO_LIDOS",valid_until:r.valid_until,run_id:a.run_id,commit:commit.sha,...(readBudget?{integral_identity:a,analytical_profile:g.version,selection_budget:{calls:readBudget.calls,bytes:readBudget.bytes,used_calls:reads.length,used_bytes:total}}:{}),sections:out,...(extended?{section_limits:sectionLimits}:{}),fase5:f5Sections,f5_valid_until:f5ValidUntil,reads,bytes:total})
+    function output(x){if(x instanceof Float)return x.n;if(Array.isArray(x))return x.map(output);if(obj(x))return Object.fromEntries(keys(x).map(k=>[k,output(x[k])]));return x}return output({state:"DIAGNOSTICO",authorization_operational:false,v3:"NA_VERIFICACAO_INDEPENDENTE",zip:"NA_BYTES_ZIP_NAO_LIDOS",valid_until:r.valid_until,run_id:a.run_id,commit:commit.sha,...(readBudget?{integral_identity:a,analytical_profile:g.version,selection_budget:{calls:readBudget.calls,bytes:readBudget.bytes,used_calls:reads.length,used_bytes:total}}:{}),sections:out,...(extended?{section_limits:sectionLimits}:{}),fase5:f5Sections,f5_valid_until:f5ValidUntil,...(financePin===null&&financeOfficial===null?{}:{finance}),reads,bytes:total})
   }
   // A connector is deliberately injected. No credentials, network or writes here.
   return {verify,analyticPaths:()=>analytics.paths(),derivedPaths:()=>analytics.derivedPaths(),priorAnalyticPaths:()=>analytics.priorPaths(),baselinePaths:()=>analytics.baseline(),analyticShape:p=>analytics.describe(p),validateAnalytic:(p,raw,cut)=>{need(analytics.has(p)||analytics.hasDerived(p),"ANALYTIC_PATH");analytics.check(p,parse(raw,2*M).value,cut);return true},utf8,hash,digest,oid,measure,parse,canon,catalog,restored,floatRepr,identity,artifacts,inventory,series,fLabels,seriesPath,f5Identity,boundary,constants:{REPO,WF,REF},selfCheck:()=>digest("abc")==="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"&&hash(utf8("abc"),true)==="a9993e364706816aba3e25717850c26c9cd0d89d"};

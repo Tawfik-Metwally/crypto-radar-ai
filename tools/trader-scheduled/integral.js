@@ -119,7 +119,7 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       return {news:news?{state:"DISPONIVEL_FIXTURE",count:input.news.length}:na("NA_NOTICIAS_CAUSALIDADE"),prior_plan:prior?{state:"DISPONIVEL_FIXTURE"}:na("NA_PLANO_ANTERIOR_CAUSALIDADE")}
     }catch(e){return {news:na("NA_EXTERNAL_FIXTURE_INVALID"),prior_plan:na("NA_EXTERNAL_FIXTURE_INVALID")}}
   }
-  async function run({message,host,pin,fixture=false,exposure=null,financialFixture=null,financialPin=null,external=null,externalPin=null,oraclePin=null,oracleBudget=null}){
+  async function run({message,host,pin,fixture=false,exposure=null,financialFixture=null,financialPin=null,external=null,externalPin=null,oraclePin=null,oracleBudget=null,financePin=null,diagnosticFinance=false}){
     let calls=0,bytes=0,bootstrapCalls=0,bootstrapBytes=0,start=null,last=null,stage="BOOTSTRAP";
     const metrics=()=>({logical_calls:calls,logical_bytes:bytes,bootstrap_calls:bootstrapCalls,bootstrap_bytes:bootstrapBytes,
       elapsed_s:start===null||last===null?null:last-start,physical_requests:"NA_NOT_OBSERVED",external_code_bootstrap:"NA_PRELOADED_CODE_NOT_MEASURED"});
@@ -128,9 +128,10 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       need(message==="coleta nova"&&typeof fixture==="boolean"&&host&&["fetch","fetchFile","fetchJobLogs","clock"].every(k=>typeof host[k]==="function"),"INTEGRAL_HOST");
       need(exact(pin,["ref","oid","sha256"])&&hex(pin.ref,40)&&hex(pin.oid,40)&&hex(pin.sha256,64),"INTEGRAL_AUTHORITY_PIN");
       need(fixture||exposure===null&&financialFixture===null&&financialPin===null&&external===null&&externalPin===null,"INTEGRAL_REAL_FIXTURE_FORBIDDEN");
-      if(!fixture&&(oraclePin!==null||oracleBudget!==null))return na("NA_DIREITOS_E_EVIDENCIA_FINANCEIRA",{metrics:metrics(),cursor_write_performed:false});
-      need(oraclePin===null||financialFixture===null&&financialPin===null,"ORACLE_MULTIPLE_FINANCIAL_INPUTS");
+      if(!fixture&&(oraclePin!==null||oracleBudget!==null||financePin!==null))return na("NA_DIREITOS_E_EVIDENCIA_FINANCEIRA",{metrics:metrics(),cursor_write_performed:false});
+      need((oraclePin===null||financialFixture===null&&financialPin===null)&&(financePin===null||oraclePin===null),"ORACLE_MULTIPLE_FINANCIAL_INPUTS");
       need(oracleBudget===null||oraclePin!==null&&exact(oracleBudget,["calls","bytes"])&&int(oracleBudget.calls)&&oracleBudget.calls>=0&&oracleBudget.calls<=6&&int(oracleBudget.bytes)&&oracleBudget.bytes>=0&&oracleBudget.bytes<=4*M,"ORACLE_BUDGET_SCHEMA");
+      need(typeof diagnosticFinance==="boolean"&&(!diagnosticFinance||!fixture),"FINANCE_SCOPE");
       const pinCopy={...pin},selection=plan({fixture,exposure});start=await host.clock();need(epoch(start),"INTEGRAL_CLOCK");last=start;
       async function clock(){let n=await host.clock();need(epoch(n)&&n>=last&&n<start+600,"NA_HOST_DEADLINE");last=n;return n}
       function wrap(name){return async args=>{await clock();need(calls<60,"HOST_CALL_BUDGET");calls++;if(stage==="BOOTSTRAP")bootstrapCalls=calls;let r=await host[name](args),raw=r?.result?.content;
@@ -144,6 +145,8 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       }
       const auth=await boot(AUTH,pinCopy.ref,pinCopy);
       need(auth.version===2&&auth.authorization_operational===false&&auth.release?.codeAuthority?.version===2&&auth.candidate?.commit===auth.release.engine&&auth.candidate?.tree===auth.release.engineTree&&auth.provenance?.analyticalProfile===3&&epoch(auth.provenance.derivedGrantFromS)&&auth.provenance.cursor===CURSOR,"INTEGRAL_AUTHORITY_SCHEMA");
+      if(diagnosticFinance)need(auth.provenance.finance?.authorization_operational===false&&
+        auth.provenance.finance?.diagnostic==="A_PRIME"&&hex(auth.provenance.finance?.policy_sha256,64),"FINANCE_RELEASE");
       const cursor=await boot(CURSOR,"main");need(cursor.version===1&&cursor.namespace==="DEC276-CONSUMO-REAL-DIAG"&&cursor.authorization_operational===false&&Array.isArray(cursor.seenRuns)&&cursor.seenRuns.every(n=>int(n)&&n>0),"INTEGRAL_CURSOR");
       let oracle=null,oracleLoaded=null,oracleFailure=null,oracleAuthority=null;
       if(oraclePin!==null){
@@ -160,7 +163,7 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       }
       need(bootstrapCalls<=14&&bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");stage="AUTHENTICATED_CONSUMER";
       const result=await createConnectorConsumer(createVerifier).runAutonomous({fetch,fetchFile,fetchJobLogs,release:auth.release,seenRuns:cursor.seenRuns,now:start,clock,labels:selection.labels,f5Labels:selection.f5Labels,fixture,
-        integral:{bootstrapCalls,bootstrapBytes,coreCount:selection.coreCount,minCut:auth.provenance.derivedGrantFromS,...(oracleLoaded?{oracleReserve:true}:{})}});
+        integral:{bootstrapCalls,bootstrapBytes,coreCount:selection.coreCount,minCut:auth.provenance.derivedGrantFromS,...(oracleLoaded?{oracleReserve:true}:financePin!==null?{financePin}:diagnosticFinance?{financePolicy:auth.provenance.finance.policy_sha256}:{})}});
       let a=result.integral_identity;need(a&&a.cut>=auth.provenance.derivedGrantFromS&&result.transport.callCount===calls&&result.transport.byteCount===bytes,"INTEGRAL_BINDING_OR_METRICS");stage="DIAGNOSTIC";
       let now=await clock();need(now<result.valid_until&&Object.values(result.sections).every(r=>r.state!=="DISPONIVEL"||now<r.valid_until),"NA_EXPIRED_DURING_READ");
       const ext=externalFixture(a,external,externalPin);
@@ -173,7 +176,7 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
         core:analysis.core,context:analysis.context,action_blockers:analysis.action_blockers,finance_state:finance.state,finance_reason:finance.reason,...(oraclePin!==null?{oracle_reference:finance.semantic_reference||null,oracle_envelope_sha256:finance.oracle_transport==="PASS_SYNTHETIC_PINNED"?oracleAuthority.envelope.measurement.sha256:null}:{}),
         context_sha256:v.digest(JSON.stringify({sections:result.sections,fase5:result.fase5})),decision:"NA_NENHUMA_INSTRUCAO_GERADA",memory_state:"DRAFT_NOT_PERSISTED"};
       now=await clock();need(now<result.valid_until&&Object.values(result.sections).every(r=>r.state!=="DISPONIVEL"||now<r.valid_until)&&Object.values(result.fase5.sections||{}).every(r=>r.state!=="DISPONIVEL"||now<r.valid_until)&&(finance.valid_until===undefined||now<finance.valid_until),"NA_EXPIRED_DURING_READ");
-      return {state:"DIAGNOSTICO_PARCIAL",authorization_operational:false,identity,selection,analysis,finance,external:ext,verified_context:{sections:result.sections,section_limits:result.section_limits,fase5:result.fase5,valid_until:result.valid_until},
+      return {state:"DIAGNOSTICO_PARCIAL",authorization_operational:false,identity,selection,analysis,finance,...(financePin===null&&!diagnosticFinance?{}:{selective_finance:result.finance??na("NA_FINANCE_ANCHOR"),financial_reconciled_at:result.reconciled_at}),external:ext,verified_context:{sections:result.sections,section_limits:result.section_limits,fase5:result.fase5,valid_until:result.valid_until},
         report_draft:draft,memory_draft:{...draft,report_sha256:v.digest(JSON.stringify(draft))},transport:result.transport,metrics:metrics(),cursor_write_performed:false,zip:"NA_BYTES_ZIP_NAO_LIDOS",routine_cursor:"NA_DURABLE_CAS_HOST_NOT_PROVEN"}
     }catch(e){return fail(e)}
   }
