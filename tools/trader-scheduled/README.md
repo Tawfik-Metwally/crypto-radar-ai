@@ -606,3 +606,77 @@ Structural comparison against frozen schema: 271/271 paths,22/22 descriptions, n
 Independent Python->JS gate NOT executed in this Chat: frozen checkout unavailable, direct raw DNS failed, no V3 corpus found in frozen sources. New dec277_derived_oracle.py produces independent synthetic vectors and full Python producer/transport corpus including V2 delta, V3 all/expiry/pressure/F5. Run with existing Python/Node and exact clean checkout:
 `python tools/trader-scheduled/dec277_derived_oracle.py --producer /path/to/frozen/producer --compare`
 Without --compare emit JSON to privately retained evidence, runDEC277DerivedOracle consumes data in V8. Harness not executed against producer here; no independent parity claim, may need focal fixes. No real data or private matrix/policy/pins included. No CI, main, repin, activation, collection or scheduling.
+
+
+## Trader integral sem ZIP (candidate, DEC276/277)
+
+Offline diagnostic only. No schedule, dispatch, financial writes, real portfolio
+read, issue access, ZIP download, grant, or policy change. The existing accepted
+consumer remains the default; the integral option is opt-in and requires dynamic
+authority, FULL and analytical profile 3. Do not treat this as a deployed Trader.
+
+- `integral.js`: closed requirement map, deterministic four-asset priority,
+  explicit unavailable requirements, read-only routine triggered by exactly
+  "coleta nova", context/coverage/report and memory drafts. 1,027 allowed paths,
+  109 section labels, 13 essential sections (a descriptive minimum, not a
+  strategy), 5 F5 selections and 200 requirement records, 50 action blockers.
+  No exact price/level inference from excluded signals; news and prior plan are
+  fixture-only, not GitHub evidence. No strategy sufficiency or action permission.
+- `verifier.js`: optional whole-section admission based on authenticated
+  inventory and cached pages, with core priority and F5 reserve; explicit
+  NA_HOST_BUDGET before reading a section that does not fit. Existing hashes,
+  rights, lineage and TTL checks unchanged. F5 independent.
+- `connector.js`: authenticated bootstrap costs included in global budget;
+  at most one extra selected phase, preserving the original closure, new cursor
+  guard and final reconciliation; reserve an entire final phase. No imported
+  continuation or increased cap. Per-phase counters and initial/final main head
+  metadata are returned only for integral mode.
+- `financial-diagnostic.js`: invented canonical bytes ONLY, independently
+  supplied fixture pin, up to five immutable synthetic snapshots, Git tree/blob
+  hashes, CP/guard/ledger linkage and exact appended proof suffix. It is NOT
+  the official Python financial validator. Real scope returns NA without
+  reading a portfolio. Even a passing fixture returns NA_MOTOR_ORACULO,
+  financial_equivalence=false and execution_proof=false. Member-level ZIP
+  equivalence, historical proofs, risk and reservations are not established.
+- `integral-recovery.js`: in-memory CAS model, separate diagnostic identity,
+  owner lock, prospective E, persisted-intent model and exact reconciliation;
+  ambiguous outcomes block, no blind retry. No real persistence capability.
+- `tests.js`: new focal groups only, no repeat of accepted 2,928 vectors/7
+  cases. No public real policies, private release pins or financial inputs.
+
+Run with an already available Node/V8, from the candidate checkout, without
+dependencies/network. Concatenate trusted candidate sources in the following
+order in an isolated runtime; no runtime evaluation of producer payloads.
+For a local Node reproduction:
+
+```sh
+node - <<'NODE'
+const fs = require('node:fs');
+const vm = require('node:vm');
+const root = 'tools/trader-scheduled/';
+const names = ['verifier.js','connector.js','integral.js','financial-diagnostic.js','integral-recovery.js','tests.js'];
+const script = names.map(n => fs.readFileSync(root+n,'utf8')).join('\n');
+const context = vm.createContext({console});
+vm.runInContext(script + '\nrunTests(createVerifier,createConnectorConsumer,false,[' +
+  JSON.stringify('Integral A/B closed requirement map and whole-section admission')+','+
+  JSON.stringify('Integral C independent fixture bytes and proof boundary')+','+
+  JSON.stringify('Integral D synthetic CAS and ambiguity recovery')+','+
+  JSON.stringify('Integral E end-to-end selected batches and measured bootstrap')+','+
+  JSON.stringify('Integral E fail-closed eligibility and reconciliation')+
+  ']).then(r=>{console.log(JSON.stringify(r,null,2));if(r.some(x=>x.pass===false))throw Error("FOCAL_FAILED")})',context)
+  .catch(e=>{console.error(e);process.exitCode=1});
+NODE
+```
+
+Observed in isolated V8 (invented callbacks): 5/5 focal groups PASS, end-to-end
+52 calls / 246761 UTF-8 bytes (bootstrap 2 / 1065 B), 18 unique View reads,
+13/13 essential sections, 82/109 available, 27 NA_HOST_BUDGET, 29/47 context
+requirements available, F5 DISPONIVEL, 2871 ms observed wall time. Phase calls
+2/9/6/3/6/14/6/6 including bootstrap. Physical requests and preloaded source
+bootstrap unobserved; no claim about ChatGPT Tasks capability. Financial fixture
+2 snapshots / 8 blobs / one proof / 8191 B, 16 negative cases; even coherently
+rehashing incorrect reserves does not upgrade financial NA. PULSE mock blocked
+at log identity before View reads (not proof of a fully valid PULSE fixture).
+No Python financial parity executed in this runtime. A separate private contract
+and focal harness are required for authentic motor evidence, independently pinned
+member equivalence, and prospective shadow verification. No automatic promotion.

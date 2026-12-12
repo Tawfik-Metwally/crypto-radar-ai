@@ -374,9 +374,10 @@ function createConnectorConsumer(createVerifier){
   // Autonomous execution is a single trusted in-memory session. A public
   // checkpoint is informational, never a bearer credential or resumable state.
   // The host must retain the closure; no serialized/imported state is accepted.
-  async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false},autonomous){
+  async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false,integral=null},autonomous){
     need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
     const approvedRelease=release, dynamic=Object.hasOwn(release,"codeAuthority");
+    if(integral!==null)need(autonomous&&dynamic&&integral&&Object.keys(integral).sort().join(",")==="bootstrapBytes,bootstrapCalls,coreCount,minCut"&&Number.isSafeInteger(integral.coreCount)&&integral.coreCount>0&&integral.coreCount<=Math.min(labels.length,20)&&Number.isSafeInteger(integral.minCut)&&integral.minCut>=0&&Number.isSafeInteger(integral.bootstrapCalls)&&integral.bootstrapCalls>=0&&integral.bootstrapCalls<=14&&Number.isSafeInteger(integral.bootstrapBytes)&&integral.bootstrapBytes>=0&&integral.bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");
     need(!dynamic||autonomous,"NA_RELEASE:AUTONOMOUS_ONLY");
     const codePolicy=dynamic?dispatcherAuthority.policy(approvedRelease):null;
     let authorityProof=null,authorityCalls=0,authorityBytes=0,cursorBytes=0;
@@ -393,15 +394,15 @@ function createConnectorConsumer(createVerifier){
       deadline=Math.min(deadline,a.expires_at,a.cut+86400);
     }
     if(!autonomous){need(a,"NA_ANCORAS_OU_FERRAMENTAS");authority()}
-    let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0,logCalls=0,logBytes=0,cursorCalls=0,callCount=0,byteCount=0,phaseCalls=0,phaseBytes=0,phase=0,lastClock=start;
-    const requestHash=v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture}));
+    let metadataCalls=0,codeCalls=0,viewCalls=0,metadataBytes=0,codeBytes=0,logCalls=0,logBytes=0,cursorCalls=0,callCount=integral?.bootstrapCalls||0,byteCount=integral?.bootstrapBytes||0,phaseCalls=0,phaseBytes=0,phase=0,lastClock=start;
+    const requestHash=v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture,...(integral?{integral}:{})}));
     async function ioClock(){if(codePolicy?.version===2){let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t}}
     function chargeCall(){if(autonomous){need(++callCount<=60&&++phaseCalls<=14,"HOST_CALL_BUDGET")}}
     function chargeBytes(n){if(autonomous){need(Number.isSafeInteger(n)&&n>=0&&(byteCount+=n)<=16*M&&(phaseBytes+=n)<=8*M,"HOST_BYTE_BUDGET")}}
     async function guard(){
       if(!autonomous)return;
       let t=await clock();need(Number.isSafeInteger(t)&&t>=lastClock&&t<deadline,"NA_HOST_DEADLINE");lastClock=t;
-      need(v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture}))===requestHash,"HOST_REQUEST_CHANGED");
+      need(v.digest(v.canon({release:approvedRelease,seenRuns,labels,f5Labels,fixture,...(integral?{integral}:{})}))===requestHash,"HOST_REQUEST_CHANGED");
       chargeCall();cursorCalls++;let c;
       if(dynamic){
         let response=await fetchFile({repository_full_name:"Tawfik-Metwally/crypto-radar-knowledge",ref:"main",path:"research/DEC276_CURSOR_DIAGNOSTICO.json",encoding:"utf-8"}),b=response?.result;
@@ -414,14 +415,16 @@ function createConnectorConsumer(createVerifier){
       let after=await clock();need(Number.isSafeInteger(after)&&after>=lastClock&&after<deadline,"NA_HOST_DEADLINE");lastClock=after;
       if(a)need(!c.some(id=>id>=a.run_id)&&after>=a.cut&&after<a.expires_at,"NA_RELEASE_OU_REPLAY");
     }
+    const integralPhases=[];
     function checkpoint(stage,context){
+      if(integral)integralPhases.push({stage,calls:phaseCalls,bytes:phaseBytes});
       const descriptor={version:1,stage,phase:++phase,requestHash,started_at:start,deadline,context,callCount,byteCount,phaseCalls,phaseBytes};
       phaseCalls=0;phaseBytes=0;return {state:"CONTINUE",descriptor,digest:v.digest(v.canon(descriptor)),resumable_only_in_original_session:true};
     }
     await guard();
     async function get(repo,path,budget){need([REPO,AI].includes(repo)&&typeof path==="string"&&path.startsWith("/"),"META_PATH");await ioClock();chargeCall();let r=await fetch({url:ROOT+repo+path});let s=r?.result?.content;need(typeof s==="string"&&s.length<=2*M&&v.utf8(s).length<=2*M,"META_LIMIT_OR_TRUNCATION");let n=v.utf8(s).length;chargeBytes(n);if(budget){need(n<=budget.remaining,"ARTIFACT_METADATA_BUDGET");budget.remaining-=n}metadataCalls++;metadataBytes+=n;return JSON.parse(s)}
     async function blob(repo,ref,path,category){await ioClock();chargeCall();let r=await fetchFile({repository_full_name:repo,path,ref,encoding:"utf-8"});let b=r?.result;need(b&&b.encoding==="utf-8"&&!b.git_lfs_pointer&&hex(b.sha,40)&&typeof b.content==="string"&&b.content.length<=2*M,"NATIVE_BLOB");let limit=category==="code"?128*1024:2*M;need(b.content.length<=limit,"NATIVE_BLOB_SIZE");let size=v.utf8(b.content).length;chargeBytes(size);need(size<=limit&&v.oid(b.content)===b.sha,"NATIVE_BLOB_HASH");if(category==="code"){codeCalls++;codeBytes+=size}else viewCalls++;return {commit:ref,path,oid:b.sha,raw:b.content}}
-    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");await ioClock();chargeCall();let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");let n=v.utf8(raw).length;need(n<=2*M,"REPO_RESPONSE");chargeBytes(n);metadataCalls++;metadataBytes+=n;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");return {rep,oid:matches[0].commit.sha}});
+    const repo=await get(REPO,"/branches?per_page=100").then(async list=>{need(Array.isArray(list)&&list.length<100,"BRANCH_INVENTORY");let matches=list.filter(x=>x.name===REF);need(matches.length===1&&hex(matches[0].commit.sha,40),"NO_CURRENT_VIEW");await ioClock();chargeCall();let info=await fetch({url:ROOT+REPO});let raw=info?.result?.content;need(typeof raw==="string"&&raw.length<=2*M,"REPO_RESPONSE");let n=v.utf8(raw).length;need(n<=2*M,"REPO_RESPONSE");chargeBytes(n);metadataCalls++;metadataBytes+=n;let rep=JSON.parse(raw);need(rep.full_name===REPO&&rep.private===true&&pos(rep.id),"PRIVATE_REPO");let main=null;if(integral){let heads=list.filter(x=>x.name==="main");need(heads.length===1&&hex(heads[0].commit.sha,40),"INTEGRAL_MAIN");main=heads[0].commit.sha}return {rep,oid:matches[0].commit.sha,main}});
     const ref={ref:"refs/heads/"+REF,object:{type:"commit",sha:repo.oid}};
     const gitCommit=await get(REPO,(autonomous?"/git/commits/":"/commits/")+repo.oid);const commit=autonomous?{sha:gitCommit.sha,commit:{tree:gitCommit.tree}}:gitCommit;need(commit.sha===repo.oid&&hex(commit.commit.tree.sha,40),"COMMIT_TREE");
     const tree=await get(REPO,"/git/trees/"+commit.commit.tree.sha+"?recursive=1");need(tree.sha===commit.commit.tree.sha&&tree.truncated===false&&Array.isArray(tree.tree),"TREE_RESPONSE");
@@ -458,6 +461,7 @@ function createConnectorConsumer(createVerifier){
       attested=legacyLog.parseLog(raw,jobs,run,release,lastClock,seenRuns,fixture);
       evidence=attested.evidence;a=evidence.identity;authority();await guard();
     }
+    if(integral){need(a.mode==="FULL","NA_MODO_PULSE");need(a.cut>=integral.minCut,"NA_CUT_BEFORE_GRANTS")}
     const basePolicy=policies.recover(launcherCode.raw,"TRADER_POLICY",release.basePolicyHash,evidence.policyRaw);
     const anchor={identity:a,manifest:evidence.manifest,policyRaw:basePolicy,engineTree:release.engineTree,workflowHash:release.workflowHash,launcherHash:release.launcherHash,provenance:"INDEPENDENT_PIN",latestRunId:listed.id};
     if(evidence.f5){try{let f=evidence.f5;need(f.authority.policy_sha256===release.f5PolicyHash&&f.gitPolicyHash===release.f5GitPolicyHash,"F5_RELEASE");let policyRaw=policies.recover(launcherCode.raw,"F5_POLICY",release.f5PolicyHash,f.policyRaw),gitPolicyRaw=policies.recover(launcherCode.raw,"F5_GIT_POLICY",release.f5GitPolicyHash,f.gitPolicyRaw);anchor.f5={...f,policyRaw,gitPolicyRaw}}catch(e){/* base remains eligible; F5 stays NA */}}
@@ -467,10 +471,38 @@ function createConnectorConsumer(createVerifier){
     const initialNorm=artifactMetadata.validate(a,artifactContext,initialArtifacts,now);if(autonomous){legacyLog.bind(attested,initialNorm);yield checkpoint("ANCHORS",{...context(),artifactHash:v.digest(v.canon(initialNorm))});await guard()}
     const {list,details}=initialArtifacts;
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
-    const result=await v.verify({anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns,readBlob:(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")}});
+    const verifyOptions={anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns};
+    const readView=(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")};
+    let result;
+    if(!integral)result=await v.verify({...verifyOptions,readBlob:readView});
+    else {
+      // Reserve an entire final phase and one guard for a possible second
+      // selected phase. No increased call/byte/time cap or imported state.
+      const readBudget={calls:Math.min(26-phaseCalls,60-callCount-14-1),bytes:Math.min(4*M,16*M-byteCount-8*M),coreLabels:labels.slice(0,integral.coreCount)};
+      need(readBudget.calls>=3&&readBudget.bytes>0,"HOST_CALL_BUDGET");
+      let paused=null,signal,notify,split=false;
+      signal=new Promise(resolve=>{notify=resolve});
+      let task=v.verify({...verifyOptions,readBudget,readBlob:async(c,p)=>{
+        let e=tree.tree.find(x=>x.path===p);need(e&&Number.isSafeInteger(e.size),"INTEGRAL_READ_PATH");
+        if(phaseCalls>=14||phaseBytes+e.size>8*M){
+          need(!split&&!paused,"HOST_CALL_BUDGET");split=true;
+          await new Promise((resolve,reject)=>{paused={resolve,reject};notify({pause:true})});
+        }
+        return readView(c,p)
+      }}).then(value=>({value}),error=>({error}));
+      try{
+        let step=await Promise.race([task,signal]);
+        if(step.pause){
+          yield checkpoint("SELECTED_BATCH",context());await guard();
+          const resume=paused;paused=null;resume.resolve();step=await task;
+        }
+        if(step.error)throw step.error;result=step.value;
+      }finally{if(paused)paused.reject(Error("HOST_ABORTED"))}
+    }
     if(autonomous){yield checkpoint("SELECTED",{...context(),resultJsonHash:v.digest(JSON.stringify(result)),reads:result.reads.length});await guard()}
     const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id,codePolicy?.version===2);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k])&&(!dynamic||runRepo(finalRun)),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
+    let finalMain=null;if(integral){let heads=finalBranches.filter(x=>x.name==="main");need(heads.length===1&&hex(heads[0].commit.sha,40),"INTEGRAL_MAIN");finalMain=heads[0].commit.sha}
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
     const finalNorm=artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end);if(autonomous){need(end>=lastClock&&end<deadline,"NA_HOST_DEADLINE");legacyLog.bind(attested,finalNorm);await guard();end=lastClock;need(end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");artifactMetadata.stable(a,artifactContext,initialArtifacts,finalArtifacts,end)}
     const {f5_valid_until,...output}=result;
@@ -479,12 +511,12 @@ function createConnectorConsumer(createVerifier){
       catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}
     }
     if(output.fase5.state==="DISPONIVEL"&&(!Number.isSafeInteger(f5_valid_until)||end>=f5_valid_until))output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};
-    return {...output,transport:{metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes,...(dynamic?{authorityCalls,authorityBytes,cursorBytes}: {})}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(dynamic?{dispatcher_authority:authorityProof.proof}:{}),...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
+    return {...output,...(integral?{financial_head:{initial:repo.main,final:finalMain,stable:repo.main===finalMain},reconciled_at:end}:{}),transport:{...(integral?{bootstrapCalls:integral.bootstrapCalls,bootstrapBytes:integral.bootstrapBytes,integralPhases:[{stage:"BOOTSTRAP",calls:integral.bootstrapCalls,bytes:integral.bootstrapBytes},...integralPhases,{stage:"FINAL",calls:phaseCalls,bytes:phaseBytes}]}:{}),metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes,...(dynamic?{authorityCalls,authorityBytes,cursorBytes}: {})}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(dynamic?{dispatcher_authority:authorityProof.proof}:{}),...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
   }
   async function consume(options){const gen=execute(options,false),out=await gen.next();need(out.done,"HOST_UNEXPECTED_PHASE");return out.value}
   function startAutonomous(options){
     // Snapshot request data (not capabilities). No imported checkpoint API.
-    const request={...options,release:JSON.parse(JSON.stringify(options.release)),seenRuns:[...options.seenRuns],labels:[...options.labels],f5Labels:[...(options.f5Labels||[])]};
+    const request={...options,release:JSON.parse(JSON.stringify(options.release)),seenRuns:[...options.seenRuns],labels:[...options.labels],f5Labels:[...(options.f5Labels||[])],...(options.integral?{integral:JSON.parse(JSON.stringify(options.integral))}:{})};
     const gen=execute(request,true);let running=false,closed=false;
     return Object.freeze({
       async advance(...args){
@@ -497,7 +529,7 @@ function createConnectorConsumer(createVerifier){
   async function runAutonomous(options){
     const session=startAutonomous(options);
     try{
-      for(let i=0;i<6;i++){
+      for(let i=0;i<(options.integral?7:6);i++){
         let out=await session.advance();
         if(out.state!=="CONTINUE")return out;
       }
