@@ -697,3 +697,89 @@ suite repeated, no production code changed, no private corpus bundled here.
 Offline invocation with private corpus bytes and independently pinned digest:
 `runTests(createVerifier,createConnectorConsumer,false,["Integral C frozen Python V3 proof corpus comparison"],{raw:corpusText,sha256:corpusSha256})`.
 No auto-promotion.
+
+
+## Independent authentic V3 oracle — synthetic reference-only candidate
+
+The full Python motor is NOT ported or rerun. The approved original, complete
+and proof-transition outputs are read unchanged by immutable ref with
+independent external file SHA256/OID/byte pins. `financial-oracle.js` checks
+the pinned source/evidence manifests (24 source records, 22 evidence entries),
+the 30 recorded outcomes, 14 internal fingerprints, CP/guard/account/ledger
+bindings, historical projection/accepted prefix, eight post-transitions and
+idempotence, and three proof witnesses. Pretty Python JSON uses a separate
+bounded duplicate-rejecting parser. For canonical comparisons of typed
+financial JSON, the original number lexemes are preserved by the existing
+Python-compatible verifier. All measured byte digests use raw bytes; no
+reserialized checkpoint, ledger, report or evidence file is measured.
+Financial semantics/risk/execution are external reference outcomes, never
+recalculated in JS.
+
+The externally supplied synthetic oracle pin contains version/scope/authority,
+immutable corpus ref/tree, frozen motor engine/tree, Data base and reference
+base, exact five file measurements and independent envelope ref/measurement.
+The closed envelope binds the synthetic authenticated target (run/attempt/cut,
+mode/request, portfolio head, engine/dispatcher/View/tree, policy/manifest/code
+pins, artifact and initial/final head), synthetic clock/validity, explicit
+field grants (no persist/reuse/operations), distinct authentic reference
+measurements, proof-transition and transition input/pre/post pointers and
+gate sources. Neither envelope nor publisher supplies its own trusted pin.
+The reference has no authority to attest a different snapshot. Its ZIP
+witness is a CHECKPOINT_FIXTURE_NOT_PRODUCTION named carteira.json, not the
+production report; ZIP bytes were not supplied to JS. The corpus proof
+ancestry and clock are synthetic, not live GitHub witnesses. Even an intact
+envelope yields NA_SNAPSHOT_ORACLE_BINDING, financial_equivalence=false,
+execution_proof=false, zip_production_equivalence=false, auth=false.
+
+Opt-in `integral.run({...,fixture:true,oraclePin,oracleBudget})` fetches only
+the fixed private synthetic envelope and the five frozen oracle files,
+before the existing authenticated consumer, so all callbacks/bytes enter
+bootstrap and global accounting. No old financialFixture can be supplied
+with oraclePin. oracleBudget optionally lowers the six-call/four-MiB
+admission ceiling; insufficient budget yields NA_HOST_BUDGET without
+financial reads. Missing/invalid witness isolates finance. Real scope with
+oracle options returns NA_DIREITOS_E_EVIDENCIA_FINANCEIRA before any read.
+No real portfolio, issue, ZIP, publisher, grant or authority change.
+
+Synthetic oracle-only FINAL reserve is initial authenticated repository
+artifact pages + five callbacks (two cursor guards, run artifact listing,
+latest and branch reconciliation), at most 14. A final listing exceeding
+the reserved page count fails closed NA_FINAL_PAGINATION_CHANGED before
+extra pages; normal full pagination/stability still required on success.
+8 MiB byte reserve, global 60/16 MiB and phase 14/8 MiB, 600s/TTL, selected
+whole sections, closure and F5 isolation unchanged. Non-oracle reserve
+remains 14 calls. An interrupted oracle bootstrap is not replayed or resumed
+from text; the fresh read-only session reauthenticates pins and cursor.
+No cursor writes, no persistence or financial effects.
+
+New focal groups, optional sixth runTests argument `{pin,raws,envelope}`:
+- Oracle A accepted complete Python corpus: PASS, 10 raw/parser negatives.
+- Oracle A2 authentic original proof transport differential: PASS 9/9,
+  including the original positive plus seven exact negative mutations from
+  the authentic harness and FUTURE_PROOF. Code names may differ by layer;
+  later raw checkpoint absent for cursor rollback, motor semantics not compared.
+- Oracle B externally pinned reference envelope and mutations: PASS, 29
+  unchanged-pin rejections and 29 independently repinned malformed fixture
+  rejections, six further context/type checks.
+- Oracle C integrated fixture budget and reconciliation: PASS. Initial
+  conservative selection 51 calls/383482 B/13 available. Final bounded
+  reconciliation 60 calls/484779 B, 8 bootstrap calls/213580 B incl six
+  oracle reads/212515 B; 20 unique View reads; 13/13 core, 35/47 context,
+  101/109 sections, 8 budget NA, F5 available, wall 4855ms. Final phase
+  6 calls, all phase/global caps met. Budget, hash, main/View/cursor race,
+  pagination growth, interrupted bootstrap/fresh session and real scope tested.
+  Zero real financial reads/effects. Source text 360112 B (seven files,
+  including tests) preloaded by the test host, not charged as routine callbacks;
+  physical requests and scheduled-host bootstrap NA. No call headroom.
+  No prior Python/5+1/2928+7 suite rerun.
+
+Offline reproduction: load trusted verifier.js, connector.js, integral.js,
+financial-diagnostic.js, integral-recovery.js, financial-oracle.js, tests.js
+into an isolated V8/Node VM. Supply the private fixture pin independently
+from the received envelope, exact raw envelope and five oracle files
+(keyed by basename, no JSON reserialization), then call
+`runTests(createVerifier,createConnectorConsumer,false,[...newGroupNames],null,{pin,raws,envelope})`.
+Private mock-pin envelope ref is invented for the callback fixture; it is not
+a real Git commit or production authority. The private integration branch
+documents how to supply the actual immutable fixture ref independently.
+No automatically trusted external result, no operation or schedule.

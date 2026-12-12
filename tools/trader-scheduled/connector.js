@@ -144,8 +144,9 @@ function createArtifactMetadata(v){
   }
   // get(path,budget) must charge actual raw UTF-8 bytes to budget.remaining
   // and preserve the existing 2 MiB per response limit, before parsing.
-  async function read(get,runId,scale=false){
-    const pageSize=scale?100:PAGE,maxPages=scale?9:MAX_PAGES;
+  async function read(get,runId,scale=false,finalPageBound=null){
+    need(finalPageBound===null||scale&&Number.isSafeInteger(finalPageBound)&&finalPageBound>=1&&finalPageBound<=9,"FINAL_PAGE_BOUND");
+    const pageSize=scale?100:PAGE,maxPages=finalPageBound??(scale?9:MAX_PAGES);
     need(pos(runId),"ARTIFACT_RUN_ID");
     let budget={remaining:MAX_BYTES},runSeen=new Set();
     let list=await get("/actions/runs/"+runId+"/artifacts?per_page=10&page=1",budget);
@@ -154,6 +155,7 @@ function createArtifactMetadata(v){
     do{
       let n=++pages;need(n<=maxPages,"ARTIFACT_PAGE_LIMIT");
       let p=await get("/actions/artifacts?per_page="+pageSize+"&page="+n,budget);
+      if(finalPageBound!==null)need(Number.isSafeInteger(p?.total_count)&&p.total_count<=pageSize*finalPageBound,"NA_FINAL_PAGINATION_CHANGED");
       total=page(p,n,pageSize*maxPages,total,seen,pageSize);
       for(let x of p.artifacts)general.set(x.id,x);
     }while(pages*pageSize<total);
@@ -377,7 +379,7 @@ function createConnectorConsumer(createVerifier){
   async function* execute({fetch,fetchFile,fetchJobLogs,readCursor,release,evidence,now,clock,seenRuns,labels,f5Labels=[],fixture=false,integral=null},autonomous){
     need(typeof fetch==="function"&&typeof fetchFile==="function"&&typeof clock==="function"&&release&&Array.isArray(seenRuns)&&seenRuns.every(pos)&&Number.isSafeInteger(now),"NA_ANCORAS_OU_FERRAMENTAS");
     const approvedRelease=release, dynamic=Object.hasOwn(release,"codeAuthority");
-    if(integral!==null)need(autonomous&&dynamic&&integral&&Object.keys(integral).sort().join(",")==="bootstrapBytes,bootstrapCalls,coreCount,minCut"&&Number.isSafeInteger(integral.coreCount)&&integral.coreCount>0&&integral.coreCount<=Math.min(labels.length,20)&&Number.isSafeInteger(integral.minCut)&&integral.minCut>=0&&Number.isSafeInteger(integral.bootstrapCalls)&&integral.bootstrapCalls>=0&&integral.bootstrapCalls<=14&&Number.isSafeInteger(integral.bootstrapBytes)&&integral.bootstrapBytes>=0&&integral.bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");
+    if(integral!==null)need(autonomous&&dynamic&&integral&&(["bootstrapBytes,bootstrapCalls,coreCount,minCut","bootstrapBytes,bootstrapCalls,coreCount,minCut,oracleReserve"].includes(Object.keys(integral).sort().join(",")))&&(!own(integral,"oracleReserve")||fixture&&integral.oracleReserve===true)&&Number.isSafeInteger(integral.coreCount)&&integral.coreCount>0&&integral.coreCount<=Math.min(labels.length,20)&&Number.isSafeInteger(integral.minCut)&&integral.minCut>=0&&Number.isSafeInteger(integral.bootstrapCalls)&&integral.bootstrapCalls>=0&&integral.bootstrapCalls<=14&&Number.isSafeInteger(integral.bootstrapBytes)&&integral.bootstrapBytes>=0&&integral.bootstrapBytes<=8*M,"INTEGRAL_BOOTSTRAP");
     need(!dynamic||autonomous,"NA_RELEASE:AUTONOMOUS_ONLY");
     const codePolicy=dynamic?dispatcherAuthority.policy(approvedRelease):null;
     let authorityProof=null,authorityCalls=0,authorityBytes=0,cursorBytes=0;
@@ -473,12 +475,19 @@ function createConnectorConsumer(createVerifier){
     if(initialArtifacts.bad.includes("fase5-privado"))delete anchor.f5;
     const verifyOptions={anchor,meta:{repo:repo.rep,ref,commit,tree,workflow,run,list,details},now,labels,f5Labels,fixture,seenRuns};
     const readView=(c,p)=>{need(c===repo.oid,"IMMUTABLE_COMMIT");return blob(REPO,c,p,"view")};
+    // For the opt-in synthetic oracle only, reserve the complete FINAL
+    // call path (two cursor guards, run list, repo pages, latest and ref).
+    // A final list growing beyond the authenticated initial page bound
+    // must fail closed, never return a truncated success.
+    const finalPageBound=integral?.oracleReserve?initialArtifacts.pages:null;
+    const finalReserve=finalPageBound===null?14:finalPageBound+5;
+    need(finalReserve<=14,"FINAL_RESERVE");
     let result;
     if(!integral)result=await v.verify({...verifyOptions,readBlob:readView});
     else {
       // Reserve an entire final phase and one guard for a possible second
       // selected phase. No increased call/byte/time cap or imported state.
-      const readBudget={calls:Math.min(26-phaseCalls,60-callCount-14-1),bytes:Math.min(4*M,16*M-byteCount-8*M),coreLabels:labels.slice(0,integral.coreCount)};
+      const readBudget={calls:Math.min(26-phaseCalls,60-callCount-finalReserve-1),bytes:Math.min(4*M,16*M-byteCount-8*M),coreLabels:labels.slice(0,integral.coreCount)};
       need(readBudget.calls>=3&&readBudget.bytes>0,"HOST_CALL_BUDGET");
       let paused=null,signal,notify,split=false;
       signal=new Promise(resolve=>{notify=resolve});
@@ -500,7 +509,7 @@ function createConnectorConsumer(createVerifier){
       }finally{if(paused)paused.reject(Error("HOST_ABORTED"))}
     }
     if(autonomous){yield checkpoint("SELECTED",{...context(),resultJsonHash:v.digest(JSON.stringify(result)),reads:result.reads.length});await guard()}
-    const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id,codePolicy?.version===2);
+    const finalArtifacts=await artifactMetadata.read(getArtifacts,a.run_id,codePolicy?.version===2,finalPageBound);
     const finalRun=await latest();need(runFields.every(k=>finalRun[k]===listed[k])&&(!dynamic||runRepo(finalRun)),"RUN_CHANGED_AFTER_READ");let finalBranches=await get(REPO,"/branches?per_page=100");need(Array.isArray(finalBranches)&&finalBranches.length<100&&finalBranches.filter(x=>x.name===REF&&x.commit.sha===repo.oid).length===1,"VIEW_CHANGED_AFTER_READ");
     let finalMain=null;if(integral){let heads=finalBranches.filter(x=>x.name==="main");need(heads.length===1&&hex(heads[0].commit.sha,40),"INTEGRAL_MAIN");finalMain=heads[0].commit.sha}
     let end=await clock();need(Number.isSafeInteger(end)&&end>=now&&end<result.valid_until&&Object.values(result.sections).every(row=>row.state!=="DISPONIVEL"||end<row.valid_until),"NA_EXPIRED_DURING_READ");
@@ -511,7 +520,7 @@ function createConnectorConsumer(createVerifier){
       catch(e){output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"}}
     }
     if(output.fase5.state==="DISPONIVEL"&&(!Number.isSafeInteger(f5_valid_until)||end>=f5_valid_until))output.fase5={state:"NA",reason:"NA_VINCULO_INVALIDO"};
-    return {...output,...(integral?{financial_head:{initial:repo.main,final:finalMain,stable:repo.main===finalMain},reconciled_at:end}:{}),transport:{...(integral?{bootstrapCalls:integral.bootstrapCalls,bootstrapBytes:integral.bootstrapBytes,integralPhases:[{stage:"BOOTSTRAP",calls:integral.bootstrapCalls,bytes:integral.bootstrapBytes},...integralPhases,{stage:"FINAL",calls:phaseCalls,bytes:phaseBytes}]}:{}),metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes,...(dynamic?{authorityCalls,authorityBytes,cursorBytes}: {})}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(dynamic?{dispatcher_authority:authorityProof.proof}:{}),...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
+    return {...output,...(integral?{financial_head:{initial:repo.main,final:finalMain,stable:repo.main===finalMain},reconciled_at:end,...(fixture?{oracle_context:{scope:a.scope,repo:a.repo,workflow:a.workflow,branch:a.branch,run_id:a.run_id,attempt:a.attempt,cut:a.cut,expires_at:a.expires_at,mode:a.mode,requested:a.requested,portfolio_head:a.portfolio_head,view:repo.oid,view_tree:tree.sha,engine:a.engine,engine_tree:release.engineTree,dispatcher:a.dispatcher,dispatcher_tree:authorityProof.proof.dispatcherTree,baseline_commit:authorityProof.proof.baselineCommit,baseline_tree:authorityProof.proof.baselineTree,policy_sha256:a.policy_sha256,manifest_sha256:a.manifest_sha256,workflow_sha256:release.workflowHash,launcher_sha256:release.launcherHash,artifact:finalNorm["radar-privado"],financial_head:{initial:repo.main,final:finalMain,stable:repo.main===finalMain}}}: {})}:{}),transport:{...(integral?{bootstrapCalls:integral.bootstrapCalls,bootstrapBytes:integral.bootstrapBytes,...(integral.oracleReserve?{oracleFinalReserve:finalReserve,oracleFinalPageBound:finalPageBound}:{}),integralPhases:[{stage:"BOOTSTRAP",calls:integral.bootstrapCalls,bytes:integral.bootstrapBytes},...integralPhases,{stage:"FINAL",calls:phaseCalls,bytes:phaseBytes}]}:{}),metadataCalls,metadataBytes,codeCalls,viewCalls,artifactRepoPages:initialArtifacts.pages+finalArtifacts.pages,artifactMetadataBytes:initialArtifacts.bytes+finalArtifacts.bytes,...(autonomous?{codeBytes,logCalls,logBytes,cursorCalls,callCount,byteCount,phases:phase+1,finalPhaseCalls:phaseCalls,finalPhaseBytes:phaseBytes,...(dynamic?{authorityCalls,authorityBytes,cursorBytes}: {})}: {})},cursor_write_performed:false,cursor_requires_independent_persistence:true,...(dynamic?{dispatcher_authority:authorityProof.proof}:{}),...(autonomous?{legacy_anchor:{source:"AUTHENTICATED_JOB_LOG",job_id:attested.jobId,line_sha256:attested.lineHash,log_sha256:attested.logHash,proof_zip_members:false}}:{})};
   }
   async function consume(options){const gen=execute(options,false),out=await gen.next();need(out.done,"HOST_UNEXPECTED_PHASE");return out.value}
   function startAutonomous(options){

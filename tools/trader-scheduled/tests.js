@@ -1,4 +1,4 @@
-async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null,financialCorpus=null){
+async function runTests(createVerifier,createConnectorConsumer,exportFixtures=false,only=null,financialCorpus=null,oracleBundle=null){
  const v=createVerifier(),{REPO,WF,REF}=v.constants,cut=1893456000,now=cut+120,commit="a".repeat(40),tree="b".repeat(40),dispatcher="c".repeat(40),engine="d".repeat(40),h="e".repeat(64);
 
  // Python 3.13.5 stdlib zlib vectors, invented mk() policy only.
@@ -1180,11 +1180,12 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    const pin={ref:"9".repeat(40),oid:v.oid(authRaw),sha256:fault==="authority"?h:v.digest(authRaw)};
    const calls=[],readPaths=[];let bytes=0,snapshots=0,branches=0,latest=0,cursors=0,tick=now;
    function response(s,blob=false){yes(typeof s==="string");bytes+=v.utf8(s).length;return blob?{result:{content:s,sha:v.oid(s),encoding:"utf-8"}}:{result:{content:s}}}
-   const host={clock:()=>tick,fetch:async({url})=>{calls.push(url);let r;if(url.includes("/actions/artifacts?per_page=100&page=")){snapshots++;r={total_count:baseRows.length,artifacts:copy(baseRows)};if(fault==="f5"&&snapshots===2)r.artifacts=r.artifacts.map(z=>z.name==="fase5-privado"?{...z,expired:true}:z)}else{yes(Object.hasOwn(routes,url));r=copy(routes[url]);if(url===listPath){latest++;if(fault==="in_progress"||fault==="run-race"&&latest===2)r.workflow_runs[0].status="in_progress"}if(url===branchPath){branches++;if(branches===2&&fault==="view-race")r.find(z=>z.name===REF).commit.sha="8".repeat(40);if(branches===2&&fault==="main-race")r.find(z=>z.name==="main").commit.sha="8".repeat(40)}if(fault==="tree"&&url===root+"/git/trees/"+tree+"?recursive=1")r.truncated=true}return response(JSON.stringify(r))},
+   const host={clock:()=>tick,fetch:async({url})=>{calls.push(url);let r;if(url.includes("/actions/artifacts?per_page=100&page=")){snapshots++;r={total_count:baseRows.length,artifacts:copy(baseRows)};if(fault==="f5"&&snapshots===2)r.artifacts=r.artifacts.map(z=>z.name==="fase5-privado"?{...z,expired:true}:z);if(fault==="artifact-growth"&&snapshots===2){r.total_count=101;while(r.artifacts.length<100)r.artifacts.push({id:200+r.artifacts.length,name:"unrelated",workflow_run:{id:1}})}}else{yes(Object.hasOwn(routes,url));r=copy(routes[url]);if(url===listPath){latest++;if(fault==="in_progress"||fault==="run-race"&&latest===2)r.workflow_runs[0].status="in_progress"}if(url===branchPath){branches++;if(branches===2&&fault==="view-race")r.find(z=>z.name===REF).commit.sha="8".repeat(40);if(branches===2&&fault==="main-race")r.find(z=>z.name==="main").commit.sha="8".repeat(40)}if(fault==="tree"&&url===root+"/git/trees/"+tree+"?recursive=1")r.truncated=true}return response(JSON.stringify(r))},
    fetchFile:async({repository_full_name,path,ref})=>{calls.push(path);let s;if(repository_full_name==="Tawfik-Metwally/crypto-radar-knowledge"){if(path.endsWith("AUTORIDADE_RELEASE_DIAGNOSTICA_V2.json")){yes(ref===pin.ref);s=authRaw}else{yes(ref==="main"&&path==="research/DEC276_CURSOR_DIAGNOSTICO.json");cursors++;s=JSON.stringify({version:1,namespace:"DEC276-CONSUMO-REAL-DIAG",authorization_operational:false,seenRuns:fault==="duplicate"||fault==="cursor-race"&&cursors>=7?[101]:[]})}}else if(ref===dispatcher){s=path===WF?wf:launch;if(fault==="code")s+="changed"}else{yes(ref===commit);readPaths.push(path);s=x.files[path]}return response(s,true)},
    fetchJobLogs:async()=>{calls.push("log");return response(fault==="anchor"?raw.replace(marker,"NO_ATTESTATION"):raw)}};
    const record=financialRecordFixture(a,commit),financialFixture=v.canon(record.record);
-   return {host,pin,calls,readPaths,financialFixture,financialPin:v.digest(financialFixture),bytes:()=>bytes};
+   const oracleTarget={scope:a.scope,repo:a.repo,workflow:a.workflow,branch:a.branch,run_id:a.run_id,attempt:a.attempt,cut:a.cut,expires_at:a.expires_at,mode:a.mode,requested:a.requested,portfolio_head:a.portfolio_head,view:commit,view_tree:tree,engine:a.engine,engine_tree:pins.engineTree,dispatcher:a.dispatcher,dispatcher_tree:f.next.sha,baseline_commit:f.baseline,baseline_tree:f.b.sha,policy_sha256:a.policy_sha256,manifest_sha256:a.manifest_sha256,workflow_sha256:pins.workflowHash,launcher_sha256:pins.launcherHash,artifact:v.artifacts(a,x.meta,now)["radar-privado"],financial_head:{initial:a.portfolio_head,final:a.portfolio_head,stable:true}};
+   return {host,pin,calls,readPaths,financialFixture,financialPin:v.digest(financialFixture),bytes:()=>bytes,oracleTarget};
  }
  await test("Integral E end-to-end selected batches and measured bootstrap",async()=>{
    const f=integralHost(),started=Date.now(),r=await integralFactory().run({message:"coleta nova",host:f.host,pin:f.pin,fixture:true,financialFixture:f.financialFixture,financialPin:f.financialPin});
@@ -1246,6 +1247,130 @@ async function runTests(createVerifier,createConnectorConsumer,exportFixtures=fa
    yes(r.reason==="NA_MOTOR_ORACULO"&&r.proof_suffix==="PASS_SYNTHETIC"&&!r.financial_equivalence&&!r.authorization_operational);
    results.push({pythonProofCorpus:{sha256,commonCases:outcomes.length,matched:outcomes.length,outcomes,nonComparable:["unverified_commit","invalid_limit_geometry"],riskPythonOnly:c.risk,fullFinancialParity:false}});
  });
+
+ // Opt-in new oracle-only tests; private fixture bundle supplied externally.
+ // Export synthetic mock context without running any prior test.
+ if(only?.includes("Oracle fixture target export"))fixtures.push(integralHost().oracleTarget);
+ if(oracleBundle!==null){
+   const o=createFinancialOracleEvidence(v),{pin:authority,raws,envelope}=oracleBundle;
+   let inspected=null;
+   const inspect=()=>inspected||(inspected=o.inspect(raws,authority));
+   await test("Oracle A accepted complete Python corpus",async()=>{
+     const t0=Date.now(),c=inspect();
+     yes(c.summary.results===30&&c.summary.fingerprints===14&&c.summary.proofs===3&&c.summary.transitions===8&&c.summary.history_decisions===5&&c.summary.source_records===24);
+     yes(c.summary.semantic_reference==="PASS_ACCEPTED_CORPUS"&&c.summary.snapshot_applicability==="NA_SNAPSHOT_ORACLE_BINDING");
+     yes(c.reference.member.kind==="CHECKPOINT_FIXTURE_NOT_PRODUCTION"&&c.reference.member.measurement.sha256===c.reference.checkpoint.sha256&&c.proof_transition.checkpoint.sha256!==c.reference.checkpoint.sha256);
+     yes(c.transitions.idempotence.before.sha256===c.transitions.idempotence.after.sha256);
+     let cases=0;for(let name of o.fileNames){let altered={...raws,[name]:raws[name]+" "};await reject(()=>o.inspect(altered,authority));cases++}
+     for(let raw of ['{"x":1,"x":2}','{"x":1,"\\u0078":2}','{"x":1e999}','{"x":1}x','['.repeat(82)+'0'+']'.repeat(82)]){await reject(()=>o.strict(raw));cases++}
+     results.push({oracleCorpus:c.summary,negativeRawCases:cases,wallMs:Date.now()-t0,rawHashes:o.fileNames.map(n=>({name:n,bytes:authority.files[n].bytes}))})
+   });
+
+   await test("Oracle A2 authentic original proof transport differential",async()=>{
+     const c=inspect(),original=o.strict(raws["original-output.json"]),w=original.witnesses.proof;
+     const policy={repo:REPO,issue_url:"https://api.github.com/repos/"+REPO+"/issues/1",allowed_user_ids:[123]};
+     const execution=o.strict(w.decisions)[0].entrada_utc,base={rows:[w.comment],ledger:w.decisions,policy,listingComplete:true,observed:w.observed_at,ancestry:w.ancestry_fixture};
+     const cases=[
+       ["proof_valid",{},null],
+       ["incomplete_listing",{listingComplete:false},"ORACLE_PROOF_LIST"],
+       ["late_proof",{rows:[{...w.comment,created_at:execution,updated_at:execution}]},"ORACLE_PROOF_ITEM"],
+       ["edited_proof",{rows:[{...w.comment,updated_at:execution}]},"ORACLE_PROOF_AUTHOR"],
+       ["wrong_author",{rows:[{...w.comment,user:{id:999}}]},"ORACLE_PROOF_AUTHOR"],
+       ["wrong_hash",{ledger:"[]"},"ORACLE_WITNESS_BYTES"],
+       ["not_ancestor",{ancestry:false},"ORACLE_PROOF_ANCESTRY"],
+       ["overlap",{rows:[w.comment,{...w.comment,id:2}]},"ORACLE_PROOF_OVERLAP"]
+     ];
+     let outcomes=[];
+     for(let [name,delta,reason] of cases){let js=null;try{let r=o.receiptTransport({...base,...delta});yes(!r.authorization_operational&&!r.execution_proof);js=r.state}catch(e){js=String(e).replace(/^Error: /,"")}
+       yes(js===(reason||"PASS_TRANSPORT_FIXTURE")&&((original.results[name]==="PASS")===(reason===null)));
+       outcomes.push({case:name,python:original.results[name],js,match:"TRANSPORT_CLASSIFICATION"})
+     }
+     const q=o.strict(raws["proof-output.json"]),at=new Date(Date.parse(q.proof.created_at)-1000).toISOString().replace(".000Z","Z");
+     let code=null;try{o.receiptTransport({rows:[q.proof],ledger:q.ledger,policy:{repo:"synthetic-owner/paper-model",issue_url:"https://api.github.com/repos/synthetic-owner/paper-model/issues/6",allowed_user_ids:[7]},listingComplete:true,observed:at,ancestry:true})}catch(e){code=String(e).replace(/^Error: /,"")}
+     yes(q.results.future_clock==="FUTURE_PROOF"&&code==="ORACLE_PROOF_CLOCK");
+     outcomes.push({case:"future_clock",python:q.results.future_clock,js:code,match:"TRANSPORT_CLASSIFICATION"});
+     results.push({authenticProofDifferential:{matched:outcomes.length,cases:outcomes,notCompared:["cursor_rollback:no_later_checkpoint_bytes","financial_semantics:external_motor_only"],priorCorpusRerun:false}})
+   });
+   await test("Oracle B externally pinned reference envelope and mutations",async()=>{
+     let c=inspect(),f=integralHost(),target=f.oracleTarget,e=o.strict(envelope),limit=e.clock.valid_until,check=(raw=envelope,pin=authority,t=target,at=now,seen=[])=>o.checkEnvelope(raw,pin,t,at,limit,seen,c);
+     let r=check();yes(r.reason==="NA_SNAPSHOT_ORACLE_BINDING"&&r.oracle_transport==="PASS_SYNTHETIC_PINNED"&&r.semantic_reference==="PASS_ACCEPTED_CORPUS"&&!r.financial_equivalence&&!r.execution_proof&&!r.zip_production_equivalence&&!r.authorization_operational);
+     // An adversary cannot update the external pin. Independently authored
+     // malformed fixtures below are additionally tested with a fixture pin,
+     // to exercise semantic binding after the outer digest check.
+     let mutations=[
+       ["run",e=>e.target.run_id++],["attempt",e=>e.target.attempt++],["cut",e=>e.target.cut++],
+       ["commit",e=>e.target.view="8".repeat(40)],["tree",e=>e.target.view_tree="8".repeat(40)],
+       ["portfolio",e=>e.target.portfolio_head="8".repeat(40)],["artifact",e=>e.target.artifact.id++],
+       ["artifact_digest",e=>e.target.artifact.sha="8".repeat(64)],["policy",e=>e.target.policy_sha256="8".repeat(64)],
+       ["engine",e=>e.target.engine="8".repeat(40)],["dispatcher_tree",e=>e.target.dispatcher_tree="8".repeat(40)],
+       ["authority",e=>e.authority="fixture:publisher"],["corpus_ref",e=>e.corpus.ref="8".repeat(40)],
+       ["member",e=>e.reference.member.measurement.sha256="8".repeat(64)],["guard",e=>e.reference.guard.sha256="8".repeat(64)],
+       ["ledger",e=>e.reference.ledger.sha256="8".repeat(64)],["migration",e=>e.reference.migration_sha256="8".repeat(64)],
+       ["proof",e=>delete e.proof_transition.proof],["author",e=>e.authority="fixture:wrong-author"],
+       ["clock",e=>e.clock.server_date++],["stale",e=>e.clock.valid_until=now],
+       ["reuse",e=>e.grants.reuse=true],["scope",e=>e.scope="PRIVADO"],["field_grant",e=>e.grants.fields.pop()],
+       ["risk_witness",e=>e.gates.risk="complete-output.json"],
+       ["post_state",e=>e.transition_inputs.sale.after.sha256="8".repeat(64)],
+       ["prefix",e=>e.transition_inputs.admission.previous_ledger.sha256="8".repeat(64)],
+       ["promote",e=>e.binding="SNAPSHOT_APPLICABLE"],["auth",e=>e.authorization_operational=true]
+     ];
+     let checks=[];
+     for(let [name,mut] of mutations){let x=JSON.parse(envelope);mut(x);let raw=JSON.stringify(x),p={...authority,envelope:{...authority.envelope,measurement:o.measure(raw)}};
+       await reject(()=>check(raw));await reject(()=>check(raw,p));checks.push(name)}
+     // Lexically fractional version is not an integer even when Number(1.0)=1.
+     let fractional=envelope.replace(/"version"\s*:\s*1,/, '"version": 1.0,');
+     yes(fractional!==envelope);await reject(()=>check(fractional,{...authority,envelope:{...authority.envelope,measurement:o.measure(fractional)}}));
+     await reject(()=>check(envelope,authority,target,limit));await reject(()=>check(envelope,authority,target,now,[target.run_id]));
+     let race=JSON.parse(JSON.stringify(target));race.financial_head.final="8".repeat(40);race.financial_head.stable=false;await reject(()=>check(envelope,authority,race));
+     let changed={...authority,authority:"fixture:other"};await reject(()=>check(envelope,changed));
+     // A rehashed result in the data file still fails the independent corpus
+     // digest, even when syntactically valid and internally coherent.
+     let changedRisk=JSON.parse(raws["original-output.json"]);changedRisk.witnesses.pending_limit.risk.risco_reservado_usd=0;
+     await reject(()=>o.inspect({...raws,"original-output.json":JSON.stringify(changedRisk)},authority));
+     results.push({envelopeMutations:checks.length,independentPinRejections:checks.length,repinnedFixtureRejections:checks.length,extraContextChecks:6,allBlocked:true,referenceOnly:true})
+   });
+   await test("Oracle C integrated fixture budget and reconciliation",async()=>{
+     function host(fault=null,oracleFault=null){
+       let f=integralHost("FULL",fault),fetch=f.host.fetchFile,extraCalls=0,extraBytes=0,reads=[];
+       f.host.fetchFile=async args=>{
+         if(args.path.startsWith("experiments/trader_integral_nozip/")){
+           extraCalls++;reads.push(args.path);let name=args.path.split("/").at(-1),raw=name==="envelope.json"?envelope:raws[name],ref=name==="envelope.json"?authority.envelope.ref:authority.corpus_ref;
+           yes(args.repository_full_name===REPO&&args.ref===ref&&typeof raw==="string"&&args.encoding==="utf-8");
+           if(oracleFault==="interrupt"&&name==="original-output.json")throw Error("ORACLE_INTERRUPTED");
+           if(oracleFault==="hash"&&name==="complete-output.json")raw+=" ";
+           extraBytes+=v.utf8(raw).length;
+           return {result:{content:raw,sha:v.oid(raw),encoding:"utf-8"}}
+         }
+         return fetch(args)
+       };
+       return {...f,extra:()=>({calls:extraCalls,bytes:extraBytes,reads})}
+     }
+     async function execute(f,opts={}){
+       const start=Date.now(),r=await integralFactory().run({message:"coleta nova",host:f.host,pin:f.pin,fixture:true,oraclePin:authority,...opts});
+       yes(!r.authorization_operational&&!r.cursor_write_performed);
+       if(r.state==="DIAGNOSTICO_PARCIAL"){
+         yes(r.metrics.logical_calls===f.calls.length+f.extra().calls&&r.metrics.logical_bytes===f.bytes()+f.extra().bytes&&r.transport.callCount===r.metrics.logical_calls&&r.transport.byteCount===r.metrics.logical_bytes);
+         yes(r.transport.integralPhases.every(p=>p.calls<=14&&p.bytes<=8*1024*1024)&&r.transport.integralPhases.reduce((n,p)=>n+p.calls,0)===r.metrics.logical_calls&&r.transport.integralPhases.reduce((n,p)=>n+p.bytes,0)===r.metrics.logical_bytes&&r.metrics.logical_calls<=60&&r.metrics.logical_bytes<=16*1024*1024);
+         yes(new Set(f.readPaths).size===f.readPaths.length&&new Set(f.extra().reads).size===f.extra().reads.length&&!r.finance.financial_equivalence&&!r.finance.execution_proof);
+       }
+       return {r,elapsedMs:Date.now()-start}
+     }
+     let f=host(),{r,elapsedMs}=await execute(f);
+     if(r.state!=="DIAGNOSTICO_PARCIAL"||r.finance.reason!=="NA_SNAPSHOT_ORACLE_BINDING")throw Error(JSON.stringify({state:r.state,reason:r.reason,finance:r.finance,metrics:r.metrics}));
+     yes(r.transport.oracleFinalReserve===6&&r.transport.oracleFinalPageBound===1&&r.finance.semantic_reference==="PASS_ACCEPTED_CORPUS"&&f.extra().calls===6&&r.metrics.bootstrap_calls===8&&r.analysis.core.available===13&&r.report_draft.oracle_envelope_sha256===authority.envelope.measurement.sha256&&r.memory_draft.report_sha256===v.digest(JSON.stringify(r.report_draft)));
+     results.push({oracleIntegrated:{calls:r.metrics.logical_calls,bytes:r.metrics.logical_bytes,bootstrapCalls:r.metrics.bootstrap_calls,bootstrapBytes:r.metrics.bootstrap_bytes,extraCalls:f.extra().calls,extraBytes:f.extra().bytes,phases:r.transport.integralPhases,viewReads:f.readPaths.length,core:r.analysis.core,context:r.analysis.context,available:Object.values(r.verified_context.sections).filter(x=>x.state==="DISPONIVEL").length,budgetNA:Object.values(r.verified_context.sections).filter(x=>x.reason==="NA_HOST_BUDGET").length,f5:r.verified_context.fase5.state,finance:r.finance.reason,elapsedMs}});
+     f=host();({r}=await execute(f,{oracleBudget:{calls:5,bytes:4*1024*1024}}));yes(r.state==="DIAGNOSTICO_PARCIAL"&&r.finance.reason==="NA_HOST_BUDGET"&&f.extra().calls===0&&r.analysis.core.available===13);
+     f=host(null,"hash");({r}=await execute(f));yes(r.state==="DIAGNOSTICO_PARCIAL"&&r.finance.reason==="ORACLE_BLOB"&&f.extra().calls===5&&!r.report_draft.oracle_envelope_sha256);
+     f=host("main-race");({r}=await execute(f));yes(r.state==="DIAGNOSTICO_PARCIAL"&&r.finance.reason==="ORACLE_TARGET"&&!r.finance.semantic_reference);
+     f=host("view-race");({r}=await execute(f));yes(r.state==="NA"&&r.reason==="VIEW_CHANGED_AFTER_READ"&&!r.verified_context);
+     f=host("cursor-race");({r}=await execute(f));yes(r.state==="NA"&&r.reason==="HOST_CURSOR_CHANGED"&&!r.verified_context);
+     f=host("artifact-growth");({r}=await execute(f));yes(r.state==="NA"&&r.reason==="NA_FINAL_PAGINATION_CHANGED"&&!r.verified_context&&f.calls.length+f.extra().calls<=60);
+     f=host(null,"interrupt");({r}=await execute(f));yes(r.state==="DIAGNOSTICO_PARCIAL"&&r.finance.reason==="ORACLE_INTERRUPTED"&&f.extra().calls===4&&!r.report_draft.oracle_envelope_sha256);
+     f=host();({r}=await execute(f));yes(r.state==="DIAGNOSTICO_PARCIAL"&&r.finance.oracle_transport==="PASS_SYNTHETIC_PINNED"&&f.extra().calls===6&&!r.cursor_write_performed);
+     f=host();({r}=await execute(f,{fixture:false}));yes(r.reason==="NA_DIREITOS_E_EVIDENCIA_FINANCEIRA"&&f.extra().calls===0&&f.calls.length===0);
+     results.push({oracleIntegratedNegatives:["budget_before_read","corpus_blob_mismatch","main_race","view_race","cursor_race","final_pagination_growth","interrupted_bootstrap_fresh_session","real_scope"],realFinancialReads:0,externalEffects:0})
+   });
+ }
  return exportFixtures?{results,fixtures}:results;
 }
 
