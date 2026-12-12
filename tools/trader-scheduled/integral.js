@@ -65,14 +65,14 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
     for(let m of order){
       for(let p of corePeriods){
         let root=["mercados",m,"periodos",p];
-        gap("price/"+m+"/"+p,"ACTION","Fechamento exato nativo","radar.json",[...root,"fechamento"],"NA_DIREITO_PENDENTE","FRESH_CLOSED_CANDLE");
-        gap("geometry/"+m+"/"+p,"ACTION","Pivôs e níveis de preço, stop/alvos","radar.json",[...root,"estrutura","estrutura_pivos"],"NA_ORIGEM_MISTA_EXCLUIDA","SAME_CUT_NATIVE_QUOTE");
+        gap("price/"+m+"/"+p,"ACTION","Fechamento exato nativo","radar.json",[...root,"ultimo_fechado","fechamento"],"NA_PROJECAO_GEOMETRIA","FRESH_CLOSED_CANDLE");
+        gap("geometry/"+m+"/"+p,"ACTION","Pivôs e níveis de preço","radar.json",[...root,"estrutura","estrutura_pivos"],"NA_PROJECAO_GEOMETRIA","SAME_CUT_NATIVE_QUOTE");
       }
       gap("tick/"+m,"ACTION","Tick e limites nativos","radar.json",["mercados",m,"tick_preco"],"NA_FORA_SCHEMA_V3","SAME_SOURCE_CUT");
       gap("native/"+m,"ACTION","Mapa operacional e níveis de referência","radar.json",["mercados",m,"operacional"],"NA_FORA_SCHEMA_V3","SAME_SOURCE_CUT");
       gap("f5/"+m+"/1d","COMPLEMENTARY","F5 diário não selecionado nesta prioridade","fase5-privado",[m+"/1d"],"NA_NAO_SELECIONADO_PRIORIDADE","F5_INDEPENDENT_TTL")
     }
-    gap("btc-levels","ACTION","Níveis BTC exatos","radar.json",["radar_btc","niveis"],"NA_DIREITO_PENDENTE","NATIVE_PRICE_CUT");
+    gap("btc-levels","ACTION","Níveis BTC exatos","radar.json",["radar_btc","niveis"],"NA_GEOMETRIA_BTC","NATIVE_PRICE_CUT");
     gap("prior-plan","CONTEXT","Plano anterior com versão, corte e identidade","Knowledge",["Trader","plano_anterior"],"NA_PLANO_ANTERIOR","PROSPECTIVE_PLAN_VALIDITY");
     for(let kind of ["technical","swing"])gap("history/"+kind,"CONTEXT","Histórico e comparação causal "+kind,"historico.sqlite3",[kind],"NA_DIREITO_PENDENTE","MANIFEST_HISTORY_RETENTION");
     gap("comparison","CONTEXT","Comparação oficial de coletas","radar.json",["comparacao"],"NA_FORA_SCHEMA_V3","CURRENT_PRIOR_IDENTITY");
@@ -100,7 +100,20 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
           if(r.tier==="CORE"&&r.id.startsWith("market/")&&(row.data.situacao!=="atualizado"||row.data.qualidade_dados!=="CONFIRMADO"||!int(row.data.fechados_consecutivos)||row.data.fechados_consecutivos<=0)){state="PARCIAL";reason="NA_QUALIDADE_CORE"}
           if(result.section_limits?.[label]){if(state==="DISPONIVEL"&&r.tier!=="CORE")state="PARCIAL";reason="NA_LIMITE"}
         }else reason=row?.reason||(row?.state==="DISPONIVEL"?"NA_EXPIRADO":isF5?result.fase5.reason:"NA_SECAO_AUSENTE")||"NA_SECAO_AUSENTE";
-      }else if(external&&["news","prior-plan"].includes(r.id)){let e=r.id==="news"?external.news:external.prior_plan;state=e.state;reason=e.reason??null}
+      }else if(result.finance?.projection_version===3&&result.finance.state==="PASS_OFFICIAL_TRANSPORT"&&
+               now<result.finance.valid_until&&result.finance.source?.cut===a.cut){
+        const geo=result.finance.geometry,d=result.finance.data,[type,market,period]=r.id.split("/");
+        const row=geo.markets[market];
+        if(type==="price"||type==="geometry"||type==="tick"||type==="native"||r.id==="btc-levels"||r.id==="costs-fx"||type==="portfolio"){
+          let value=type==="price"?row?.periods[period]?.close:type==="geometry"?(row?.periods[period]?.support??row?.periods[period]?.resistance):
+            type==="tick"?row?.tick:type==="native"?(row?.setup??row?.mark):r.id==="btc-levels"?geo.markets[primary[0]]?.btc_levels:
+            r.id==="costs-fx"?geo.costs&&geo.policy:type==="portfolio"?(d.state[market]??({posicoes:d.positions,ordens_limite:d.orders,
+              risco_operacional:d.risk,integridade_operacional:d.receipt})[market]):null;
+          state=value==null?"NA":r.id==="costs-fx"?"PARCIAL":"DISPONIVEL";
+          reason=state==="DISPONIVEL"?null:r.id==="costs-fx"?"NA_FX_SEM_MINUTO_DA_NOVA_ENTRADA":"NA_ORIGEM_ESPECIFICA";
+        }
+      }
+      if(external&&["news","prior-plan"].includes(r.id)){let e=r.id==="news"?external.news:external.prior_plan;state=e.state;reason=e.reason??null}
       coverage.push({id:r.id,tier:r.tier,state,reason,fields})
     }
     let core=coverage.filter(x=>x.tier==="CORE"),context=coverage.filter(x=>x.tier==="CONTEXT"),action=coverage.filter(x=>x.tier==="ACTION"),
@@ -109,7 +122,8 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       core:{available:core.filter(x=>x.state==="DISPONIVEL").length,total:core.length},
       context:{available:context.filter(x=>["DISPONIVEL","DISPONIVEL_FIXTURE"].includes(x.state)).length,total:context.length},
       declared_coverage:c?.state==="DISPONIVEL"?{atualizados:c.data.atualizados??null,esperados:c.data.esperados??null}:null,
-      coverage,action_blockers:action.map(x=>({id:x.id,reason:x.reason})),sufficient_for_strategy:false,sufficient_for_action:false,authorization_operational:false}
+      coverage,action_blockers:action.filter(x=>x.state!=="DISPONIVEL").map(x=>({id:x.id,reason:x.reason})),
+      sufficient_for_strategy:false,sufficient_for_action:false,authorization_operational:false}
   }
   function externalFixture(a,input,pin){
     if(input===null||input===undefined)return {news:na("NA_NOTICIAS_FONTE"),prior_plan:na("NA_PLANO_ANTERIOR")};
@@ -121,7 +135,7 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       return {news:news?{state:"DISPONIVEL_FIXTURE",count:input.news.length}:na("NA_NOTICIAS_CAUSALIDADE"),prior_plan:prior?{state:"DISPONIVEL_FIXTURE"}:na("NA_PLANO_ANTERIOR_CAUSALIDADE")}
     }catch(e){return {news:na("NA_EXTERNAL_FIXTURE_INVALID"),prior_plan:na("NA_EXTERNAL_FIXTURE_INVALID")}}
   }
-  async function run({message,host,pin,fixture=false,exposure=null,financialFixture=null,financialPin=null,external=null,externalPin=null,oraclePin=null,oracleBudget=null,financePin=null,diagnosticFinance=false,priorPlan=null,fixtureGeometry=null}){
+  async function run({message,host,pin,fixture=false,exposure=null,financialFixture=null,financialPin=null,external=null,externalPin=null,oraclePin=null,oracleBudget=null,financePin=null,diagnosticFinance=false,priorPlan=null,fixtureGeometry=null,bootstrapBundleBytes=null,compact=false}){
     let calls=0,bytes=0,bootstrapCalls=0,bootstrapBytes=0,start=null,last=null,stage="BOOTSTRAP";
     const metrics=()=>({logical_calls:calls,logical_bytes:bytes,bootstrap_calls:bootstrapCalls,bootstrap_bytes:bootstrapBytes,
       elapsed_s:start===null||last===null?null:last-start,physical_requests:"NA_NOT_OBSERVED",external_code_bootstrap:"NA_PRELOADED_CODE_NOT_MEASURED"});
@@ -135,6 +149,12 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       need(oracleBudget===null||oraclePin!==null&&exact(oracleBudget,["calls","bytes"])&&int(oracleBudget.calls)&&oracleBudget.calls>=0&&oracleBudget.calls<=6&&int(oracleBudget.bytes)&&oracleBudget.bytes>=0&&oracleBudget.bytes<=4*M,"ORACLE_BUDGET_SCHEMA");
       need(fixture||fixtureGeometry===null,"SHADOW_FIXTURE_ONLY");
       need(typeof diagnosticFinance==="boolean"&&(!diagnosticFinance||!fixture),"FINANCE_SCOPE");
+      need(typeof compact==="boolean"&&(bootstrapBundleBytes===null||int(bootstrapBundleBytes)&&bootstrapBundleBytes>0&&bootstrapBundleBytes<=M)
+        &&(!compact||bootstrapBundleBytes!==null),"INTEGRAL_BUNDLE_BUDGET");
+      const priorBytes=priorPlan===null?0:v.utf8(v.canon(priorPlan)).length;
+      need(priorBytes<=8192,"SHADOW_PLAN_LIMIT");
+      calls=bootstrapCalls=bootstrapBundleBytes===null?0:1;
+      bytes=bootstrapBytes=(bootstrapBundleBytes??0)+v.utf8(v.canon(pin)).length+priorBytes;
       const pinCopy={...pin},selection=plan({fixture,exposure});start=await host.clock();need(epoch(start),"INTEGRAL_CLOCK");last=start;
       async function clock(){let n=await host.clock();need(epoch(n)&&n>=last&&n<start+600,"NA_HOST_DEADLINE");last=n;return n}
       function wrap(name){return async args=>{await clock();need(calls<60,"HOST_CALL_BUDGET");calls++;if(stage==="BOOTSTRAP")bootstrapCalls=calls;let r=await host[name](args),raw=r?.result?.content;
@@ -181,6 +201,9 @@ function createIntegralTrader(createVerifier,createConnectorConsumer){
       now=await clock();need(now<result.valid_until&&Object.values(result.sections).every(r=>r.state!=="DISPONIVEL"||now<r.valid_until)&&Object.values(result.fase5.sections||{}).every(r=>r.state!=="DISPONIVEL"||now<r.valid_until)&&(finance.valid_until===undefined||now<finance.valid_until),"NA_EXPIRED_DURING_READ");
       const shadow=buildTraderShadow(v,{identity,selection,result,analysis,now,fixture,fixtureGeometry,priorPlan,
           priorAuthority:auth.provenance?.shadow_prior_plan??null});
+      if(compact)return {state:"DIAGNOSTICO_PARCIAL",authorization_operational:false,identity,shadow,analysis,finance,
+        ...(diagnosticFinance?{selective_finance:result.finance,financial_reconciled_at:result.reconciled_at}:{}),
+        fase5:result.fase5,transport:result.transport,metrics:metrics(),cursor_write_performed:false};
       return {state:"DIAGNOSTICO_PARCIAL",authorization_operational:false,identity,selection,analysis,finance,shadow,...(financePin===null&&!diagnosticFinance?{}:{selective_finance:result.finance??na("NA_FINANCE_ANCHOR"),financial_reconciled_at:result.reconciled_at}),external:ext,verified_context:{sections:result.sections,section_limits:result.section_limits,fase5:result.fase5,valid_until:result.valid_until},
         report_draft:draft,memory_draft:{...draft,report_sha256:v.digest(JSON.stringify(draft))},transport:result.transport,metrics:metrics(),cursor_write_performed:false,zip:"NA_BYTES_ZIP_NAO_LIDOS",routine_cursor:"NA_DURABLE_CAS_HOST_NOT_PROVEN"}
     }catch(e){return fail(e)}
@@ -214,8 +237,8 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
   }
   const geometry=(market,quote)=>{
     if(!fixture||!obj(fixtureGeometry)||!Object.hasOwn(fixtureGeometry,market))return {
-      quotation:na("NA_DIREITO_PRECO_ORIGINAL"),
-      structure:na("NA_ORIGEM_MISTA_EXCLUIDA"),
+      quotation:na("NA_PROJECAO_GEOMETRIA"),
+      structure:na("NA_PROJECAO_GEOMETRIA"),
       setup_levels:na("NA_GEOMETRIA_DE_MERCADO"),
       worst_admissible_price:na("NA_MOTOR_ORACULO")};
     const g=fixtureGeometry[market],fields=["market","quote","cut","reference","reference_s","support","resistance","stop","target"];
@@ -237,15 +260,23 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
   const finance=financeOk?{state:"DISPONIVEL",source:"FINANCIAL_PROJECTION",transport:f.state,
     validity:Math.min(f.valid_until,expires),measurement:f.measurement,
     data:f.data,proof:"RECIBO_DECLARADO_SEM_EQUIVALENCIA_CAUSAL"}:na(f?.reason||"NA_PROJECAO_FINANCEIRA");
+  const real=financeOk&&f.projection_version===3?f.geometry:null;
   let previous=na("NA_PLANO_ANTERIOR_PINADO");
   if(priorPlan!==null&&priorAuthority!==null){
     const p=priorPlan,a=priorAuthority;
     if(exact(a,["sha256","origin"])&&a.origin==="OWN_TRADER_PLAN"&&hex(a.sha256,64)&&
-      exact(p,["version","origin","published_at","known_at","valid_until","market_states"])&&p.version===1&&p.origin===a.origin&&
-      [p.published_at,p.known_at,p.valid_until].every(epoch)&&p.published_at<=p.known_at&&p.known_at<cut&&cut<p.valid_until&&
+      exact(p,["version","origin","published_at","known_at","valid_until","market_states",...(p?.version===2?["levels"]:[])])&&
+      [1,2].includes(p.version)&&p.origin===a.origin&&
+      [p.published_at,p.known_at,p.valid_until].every(epoch)&&p.published_at<=p.known_at&&p.known_at<cut&&now<p.valid_until&&
       obj(p.market_states)&&Object.keys(p.market_states).length<=4&&Object.entries(p.market_states).every(([m,s])=>
         selection.markets.some(x=>x.market===m)&&["ESPERA","OBSERVAR","GERENCIAR"].includes(s))&&
+      (p.version===1||obj(p.levels)&&Object.entries(p.levels).every(([market,row])=>
+        Object.hasOwn(p.market_states,market)&&exact(row,["quote","reference","stop","target"])&&
+        selection.markets.some(x=>x.market===market&&x.quote===row.quote)&&
+        [row.reference,row.stop,row.target].every(x=>typeof x==="string"&&x.length<=32&&/^[0-9]+(?:\.[0-9]+)?$/.test(x)&&Number(x)>0)&&
+        Number(row.stop)<Number(row.reference)&&Number(row.reference)<Number(row.target)))&&
       v.digest(v.canon(p))===a.sha256)previous={state:"DISPONIVEL",as_of:p.known_at,market_states:p.market_states,
+        ...(p.version===2?{levels:p.levels}:{}),
         expires:p.valid_until,source:"OWN_TRADER_PLAN",sha256:a.sha256};
   }
   const assets=selection.markets.map(({market,venue,quote,product})=>{
@@ -256,19 +287,35 @@ function buildTraderShadow(v,{identity,selection,result,analysis,now,fixture=fal
     const extra={coinalyze:section("coinalyze/"+asset),kraken:section("kraken/"+asset),
       spot_flow:section("market/"+(asset==="BTC"?"BINANCE:BTCUSDT":market)+"/fluxo_cvd"),
       relative_strength:asset==="BTC"?na("NA_ATIVO_REFERENCIA"):section(label+"forca_relativa")};
-    return {market,venue,quote,product,periods,geometry:geometry(market,quote),extra,
-      position:financeOk?(f.data.positions[market]??null):na("NA_PROJECAO_FINANCEIRA"),
-      order_state:financeOk&&f.projection_version===2?f.data.orders.filter(o=>o.market===market&&o.estado==="PENDENTE"):
+    const current=real?.markets[market], own=real?.positions[market];
+    const exactGeometry=current?{
+      quotation:current.mark?{state:"PRELIMINAR",...current.mark,quote}:na("NA_COTACAO_INTRABAR"),
+      closed:Object.fromEntries(Object.entries(current.periods).map(([p,x])=>[p,x?
+        {state:"CONFIRMADO",value:x.close,at:x.end,quote}:na("NA_FECHAMENTO_ATUAL")])),
+      structure:Object.fromEntries(Object.entries(current.periods).map(([p,x])=>[p,x?
+        {quote,support:x.support??na("NA_PIVO_CONFIRMADO"),resistance:x.resistance??na("NA_PIVO_CONFIRMADO")}:na("NA_ESTRUTURA_ATUAL")])),
+      tick:current.tick??na("NA_TICK_NATIVO"),btc_levels:current.btc_levels,
+      setup_levels:current.setup??na("NA_GEOMETRIA_DE_MERCADO"),
+      hypothetical:current.economics?{...current.economics,state:current.economics.gate===null&&current.economics.budget_usd>0?
+        "CENARIO_HIPOTETICO":"ESPERAR_GATE",authorization_operational:false,
+        quantity:quote==="USD"?current.economics.budget_usd/current.economics.reference:na("NA_FX_DA_NOVA_ENTRADA")}:
+        na(own||f.data.orders.some(o=>o.market===market&&o.estado==="PENDENTE")?
+          "NA_EXPOSICAO_OU_ORDEM_VIGENTE":"NA_ALVO_TECNICO_OU_POLITICA"),
+      source:"RADAR_FULL_MANIFESTADO",market,quote,venue:current.venue,
+    }:real?na("NA_IDENTIDADE_DA_FONTE"):geometry(market,quote);
+    return {market,venue,quote,product,periods,geometry:exactGeometry,extra,
+      position:financeOk?(finance.data.positions[market]??null):na("NA_PROJECAO_FINANCEIRA"),
+      order_state:financeOk&&f.projection_version>=2?finance.data.orders.flatMap((o,i)=>o.market===market&&o.estado==="PENDENTE"?
+        [{...o,...(real?.pending[String(i)]??{})}]:[]):
         na(financeOk?"NA_ORDEM_SEM_MERCADO_V1":"NA_PROJECAO_FINANCEIRA"),
-      position_management:{quantity:na("NA_EXPOSICAO_RECONSTRUIRIA_MARCA"),
-        price_parameters:na("NA_PROVENIENCIA_PARAMETROS_PROPRIOS"),
-        current_cost_model:na("NA_CUSTO_E_FX_DO_SETUP")},
+      position_management:own??na(real?"NA_SEM_POSICAO_VIGENTE":"NA_PROJECAO_PARAMETROS_PROPRIOS"),
+      current_cost_model:real?.costs??na("NA_CONFIGURACAO_CUSTO_NOVA_ENTRADA"),
       plan:previous.state==="DISPONIVEL"?(previous.market_states[market]??na("NA_PLANO_ATIVO")):previous,
       decision_draft:{state:"PENDENTE_ANALISE_TRADER",authorization_operational:false}};
   });
   return {version:1,identity,valid_until:expires,source:{engine:authority.engine,dispatcher:authority.dispatcher,
       manifest_sha256:authority.manifest_sha256,policy_sha256:authority.policy_sha256},
     coverage:analysis.core,quality:section("report/cobertura"),assets,finance,previous_plan:previous,
-    benchmark:na("NA_DIREITO_BENCHMARK"),decision_draft:{state:"PENDENTE_ANALISE_TRADER",
+    benchmark:real?.benchmark??na("NA_BENCHMARK_OFICIAL_NO_CORTE"),decision_draft:{state:"PENDENTE_ANALISE_TRADER",
       authorization_operational:false},authorization_operational:false};
 }

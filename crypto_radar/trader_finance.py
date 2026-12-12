@@ -2,7 +2,7 @@
 from dataclasses import asdict
 from math import isfinite
 
-from . import trader_view as view
+from . import trader_geometry as geometry, trader_view as view
 from .market import utc_text
 from .paper_gate import validate_guard
 from .paper_integrity import strict_load
@@ -48,6 +48,16 @@ V2_POLICY_SHA256 = view.digest(canonical_bytes({
     "base": POLICY_SHA256, "source": "PAPER_V3_OWN_INSTRUCTION",
     "order_fields": sorted(ORDER_METADATA), "positions": "BASE_ONLY", "reuse": False,
 }))
+
+
+def projection_policy(version, authority=None):
+    require(type(version) is int and version in (1, 2, 3), "FINANCE_VERSION")
+    if version == 3:
+        require(type(authority) is tuple and len(authority) == 2 and view.hex_ok(authority[0], 40)
+                and view.clock(authority[1]), "FINANCE_AUTHORITY")
+        return geometry.policy_digest(V2_POLICY_SHA256, *authority)
+    require(authority is None, "FINANCE_AUTHORITY")
+    return POLICY_SHA256 if version == 1 else V2_POLICY_SHA256
 
 
 def require(ok, code="FINANCE_SCHEMA"):
@@ -155,37 +165,50 @@ def valid_measure(row, cap):
             and type(row["bytes"]) is int and 0 < row["bytes"] <= cap)
 
 
-def stage(files, a, now, anchor_member, pre_head, *, version=1):
+def stage(files, a, now, anchor_member, pre_head, *, version=1, authority=None, limit_policy=None):
     """Use manifested, checked original inputs. No reads or market callbacks."""
     view.valid_identity(a)
     require(a.mode == "FULL" and a.cut <= now < a.expires_at and anchor_member is not None, "FINANCE_BINDING")
-    manifest, sources, _, _, _ = view.checked_sources(files, a)
-    require(type(version) is int and version in (1, 2), "FINANCE_VERSION")
+    manifest, sources, _, report, _ = view.checked_sources(files, a)
+    policy = projection_policy(version, authority)
+    base_version = min(version, 2)
     paper = sources["carteira.json"]
     member = view.measure(files["carteira.json"])
     require(member == anchor_member == manifest["arquivos"]["carteira.json"], "FINANCE_MEMBER")
-    data = dict(book_fields(paper, version), risk=fields(paper["risco_operacional"], RISK),
+    data = dict(book_fields(paper, base_version), risk=fields(paper["risco_operacional"], RISK),
                 receipt=receipt_fields(paper["integridade_operacional"]))
-    check_values(data, a, version)
+    check_values(data, a, base_version)
     require(data["receipt"]["snapshot"] == pre_head, "FINANCE_REFS")
+    extension = {}
+    if version == 3:
+        value = geometry.project(report, paper, a, *authority, limit_policy)
+        geometry.validate(value, a, data)
+        extension["geometry"] = value
     raw = canonical_bytes(dict(version=version, authorization_operational=False, identity=asdict(a),
-                              policy_sha256=POLICY_SHA256 if version == 1 else V2_POLICY_SHA256, provenance=PROVENANCE, member=member,
-                              manifest=view.measure(files[view.MANIFEST]), data=data))
+                              policy_sha256=policy, provenance=PROVENANCE, member=member,
+                              manifest=view.measure(files[view.MANIFEST]), data=data, **extension))
     require(len(raw) <= CAP, "FINANCE_LIMIT")
     return raw
 
 
 def validate(raw, a):
     doc = view.read_object(raw, CAP)
+    version = doc.get("version")
+    extra = {"geometry"} if version == 3 else set()
+    extension = doc.get("geometry")
     require(canonical_bytes(doc) == raw and doc.keys() ==
-            {"version","authorization_operational","identity","policy_sha256","provenance","member","manifest","data"}
-            and type(doc["version"]) is int and doc["version"] in (1, 2) and doc["authorization_operational"] is False
+            {"version","authorization_operational","identity","policy_sha256","provenance","member","manifest","data"} | extra
+            and type(version) is int and version in (1, 2, 3) and doc["authorization_operational"] is False
             and doc["identity"] == asdict(a) and a.mode == "FULL"
-            and doc["policy_sha256"] == (POLICY_SHA256 if doc["version"] == 1 else V2_POLICY_SHA256)
+            and (version != 3 or type(extension) is dict)
+            and doc["policy_sha256"] == projection_policy(version, (extension.get("evidence"), extension.get("from_s"))
+                                                           if version == 3 else None)
             and doc["provenance"] == PROVENANCE and valid_measure(doc["member"],view.MAX_RADAR_BYTES)
             and valid_measure(doc["manifest"],view.MAX_MANIFEST_BYTES)
             and doc["manifest"]["sha256"] == a.manifest_sha256, "FINANCE_BINDING")
-    check_values(doc["data"], a, doc["version"])
+    check_values(doc["data"], a, min(version, 2))
+    if version == 3:
+        geometry.validate(extension, a, doc["data"])
     return doc
 
 
@@ -205,8 +228,9 @@ def compare_fixture(raw, a, snapshots, bindings, *, now, policy, limit_policy, m
             expected_anchor_digest=anchor, expected_migration_digest=migration, markets=markets,
             account_raw=files["account"], decisions_raw=files["ledger"], checkpoint_raw=files["checkpoint"])[2]
     data = doc["data"]
-    require(canonical_bytes(book_fields(states["post"], doc["version"])) == canonical_bytes(
+    require(canonical_bytes(book_fields(states["post"], min(doc["version"], 2))) == canonical_bytes(
         {k: data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
+    compare_owned(doc, states["post"], a)
     require(canonical_bytes(risk_summary(states["post"],limit_policy)) == canonical_bytes(data["risk"]),
             "FINANCE_RISK")
     require(canonical_bytes(bindings["receipt"]) == canonical_bytes(data["receipt"]), "FINANCE_RECEIPT")
@@ -217,15 +241,23 @@ def compare_fixture(raw, a, snapshots, bindings, *, now, policy, limit_policy, m
 ANCHOR_PREFIX = "RADAR_FINANCE_ANCHOR_V1 "
 
 
-def anchor_line(identity, manifest, member, pre, *, version=1):
+def anchor_line(identity, manifest, member, pre, *, version=1, authority=None):
     require(valid_measure(manifest, view.MAX_MANIFEST_BYTES) and valid_measure(member, view.MAX_RADAR_BYTES)
             and view.hex_ok(pre, 40) and identity["manifest_sha256"] == manifest["sha256"], "FINANCE_ANCHOR")
-    require(type(version) is int and version in (1, 2), "FINANCE_VERSION")
+    policy = projection_policy(version, authority)
+    require(authority is None or authority[1] <= identity["cut"], "FINANCE_AUTHORITY")
     payload = dict(version=1, identity=identity, pre=pre, manifest=manifest, member=member,
-                   policy_sha256=POLICY_SHA256 if version == 1 else V2_POLICY_SHA256)
+                   policy_sha256=policy)
     line = ANCHOR_PREFIX + canonical_bytes(payload).decode("ascii")
     require(len(line) <= 2048, "FINANCE_ANCHOR")
     return line
+
+
+def compare_owned(doc, state, a):
+    if doc["version"] == 3:
+        expected = geometry.own_book(state, a.cut - a.cut % 60)
+        require(canonical_bytes(expected) == canonical_bytes({k: doc["geometry"][k] for k in expected}),
+                "FINANCE_STATE")
 
 
 def compare_official(doc, a, files, *, policy, limit_policy, markets, anchor, migration, before):
@@ -236,8 +268,9 @@ def compare_official(doc, a, files, *, policy, limit_policy, markets, anchor, mi
         account_raw=files["account"], decisions_raw=files["ledger"], checkpoint_raw=files["checkpoint"])[2]
     data = doc["data"]
     require(data["receipt"]["snapshot"] == before, "FINANCE_REFS")
-    require(canonical_bytes(book_fields(state, doc["version"])) == canonical_bytes(
+    require(canonical_bytes(book_fields(state, min(doc["version"], 2))) == canonical_bytes(
         {k:data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
+    compare_owned(doc, state, a)
     require(canonical_bytes(risk_summary(state,limit_policy)) == canonical_bytes(data["risk"]), "FINANCE_RISK")
 
 

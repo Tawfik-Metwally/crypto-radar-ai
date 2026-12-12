@@ -216,10 +216,92 @@ function createVerifier(){
     need(Array.isArray(labels)&&new Set(labels).size===labels.length&&labels.every(l=>l==="quality"||fLabels.includes(l)),"F5_LABEL");let out=Object.create(null);
     for(let label of labels){let row=label==="quality"?q:d.sections[label];if(rowNA(row)){out[label]=row;continue}if(admit&&!admit([row.path])){out[label]=na("NA_HOST_BUDGET");continue}let value=parse(await read(row.path,row.measurement),cap(row.path));if(label==="quality"){need(eq(value,{escopo:"COBERTURA_TECNICA_F5",tecnico:{estado:"COMPLETO",atualizados:technical.length,esperados:technical.length},known_at_s:Math.max(...technical.map(i=>d.sections[fLabels[i]].known_at_s)),valid_until_s:Math.min(side,...technical.map(i=>fp.get(i).until_s))}),"F5_QUALITY")}else{let i=fLabels.indexOf(label),id=series[i],g=fp.get(i);need(exact(value,"estado identity known_at_s valid_until_s first_s last_s count input_sha256 decision_sha256 l1 l6".split(" "))&&value.estado==="AVALIADO"&&eq(value.identity,id)&&["known_at_s","valid_until_s","first_s","last_s"].every(k=>clock(value[k]))&&value.first_s<value.last_s&&value.last_s===boundary(a.cut,id.period)&&positive(value.count)&&value.count<=250&&boundary(value.first_s,id.period,value.count)===value.last_s&&Math.max(g.from_s,value.last_s)<=value.known_at_s&&value.known_at_s===row.known_at_s&&value.known_at_s<=dec&&value.valid_until_s===Math.min(side,g.until_s)&&now<value.valid_until_s&&hex(value.input_sha256)&&value.decision_sha256===g.decision_sha256&&fNA(value.l6),"F5_SERIES");if(!fNA(value.l1)){need(exact(value.l1,["metodologia","campos"])&&value.l1.metodologia==="v1"&&exact(value.l1.campos,keys(units)),"F5_L1");for(let k of keys(units)){let z=value.l1.campos[k];need(exact(z,["estado","unidade","valor","known_at_s"])&&z.unidade===units[k]&&(z.estado==="CALCULADO"?clock(z.known_at_s)&&z.known_at_s<=value.known_at_s&&Number.isFinite(numeric(z.valor)):reasons.has(z.estado)&&z.valor===null&&z.known_at_s===null),"F5_METRIC")}}}out[label]={state:"DISPONIVEL",data:value,valid_until:row.valid_until}}
     return {state:"DISPONIVEL",sections:out,valid_until:v}}
+  function financeGeometry(g,d,a){
+    const fail="NA_FINANCE_GEOMETRY", mkt=["BITSTAMP:BTCUSD","BINANCE:ETHUSDT","BINANCE:PENDLEUSDT","BINANCE:FETUSDT"];
+    const periods=["4h","1h","15m","30m"], minute=a.cut-a.cut%60;
+    const n=x=>Number.isFinite(numeric(x)), pos=x=>n(x)&&numeric(x)>0;
+    const at=(x,end=a.cut)=>clock(x)&&x<=end;
+    const costs=o=>n(o.fee_pct)&&numeric(o.fee_pct)>=0&&numeric(o.fee_pct)<100&&
+      n(o.slippage_bps)&&numeric(o.slippage_bps)>=0&&numeric(o.slippage_bps)<1000;
+    const quote=m=>m===mkt[0]?"USD":"USDT";
+    const pivot=(p,k,end,withPeriod=false)=>p===null||exact(p,["value","start","confirmed",...(withPeriod?["period"]:[])])&&
+      pos(p.value)&&at(p.confirmed,end)&&at(p.start,p.confirmed-steps[k])&&boundary(p.start,k)===p.start&&boundary(p.confirmed,k)===p.confirmed;
+    const ref=(p,allowed,end)=>p===null||obj(p)&&allowed.includes(p.period)&&pivot(p,p.period,end,true);
+    const orders=d.orders.flatMap((row,i)=>row.estado==="PENDENTE"?[String(i)]:[]);
+    need(exact(g,["evidence","from_s","markets","positions","pending","benchmark","costs","policy"])&&
+      hex(g.evidence,40)&&at(g.from_s)&&exact(g.markets,mkt)&&exact(g.positions,keys(d.positions))&&exact(g.pending,orders),fail);
+    need(g.costs===null||exact(g.costs,["source","fee_pct","slippage_bps"])&&g.costs.source==="RADAR_SWING_SCENARIO"&&costs(g.costs),fail);
+    if(g.policy!==null){
+      const p=g.policy,i=numeric(p.individual_max_pct),r=numeric(p.aggregate_max_pct);
+      need(exact(p,["version","individual_max_pct","aggregate_max_pct","max_validity_minutes"])&&p.version==="LIVE_LIMIT_V1"&&
+        0<i&&i<=r&&r<100&&i===numeric(d.risk.limite_individual_pct)&&r===numeric(d.risk.limite_agregado_pct)&&
+        positive(p.max_validity_minutes)&&p.max_validity_minutes<=1440,fail);
+    }
+    for(const [market,row] of Object.entries(g.markets)){
+      if(row===null)continue;
+      need(exact(row,["quote","venue","tick","mark","periods","setup","btc_levels","economics"])&&row.quote===quote(market)&&
+        row.venue===(market===mkt[0]?"Bitstamp":"Binance Spot")&&exact(row.periods,periods)&&
+        (row.tick===null||typeof row.tick==="string"&&row.tick.length<=40&&/^[0-9]+(?:\.[0-9]+)?(?:[eE]-?[0-9]{1,2})?$/.test(row.tick)&&
+          Number(row.tick)>0&&Number(row.tick)<=1e12),fail);
+      const mark=row.mark;
+      need(mark===null||exact(mark,["period","at","value"])&&["5m","15m","1h"].includes(mark.period)&&
+        pos(mark.value)&&at(mark.at)&&mark.at>=boundary(a.cut,mark.period)&&a.cut-mark.at<=300,fail);
+      for(const [p,bar] of Object.entries(row.periods)){
+        need(bar===null||exact(bar,["end","close","support","resistance"])&&pos(bar.close)&&
+          bar.end===boundary(a.cut,p)&&pivot(bar.support,p,bar.end)&&pivot(bar.resistance,p,bar.end),fail);
+      }
+      const {setup,btc_levels:btc,economics:e}=row,h=row.periods["1h"];
+      if(setup!==null){
+        need(h&&exact(setup,["stop","stop_pivot","invalidation","obstacle"])&&pos(setup.stop)&&
+          setup.stop_pivot!==null&&pivot(setup.stop_pivot,"1h",h.end)&&
+          numeric(setup.stop)<numeric(setup.stop_pivot.value)&&numeric(setup.stop_pivot.value)<numeric(h.close)&&
+          ref(setup.invalidation,["4h","1d"],h.end)&&ref(setup.obstacle,["4h","1d","1w"],h.end)&&
+          (setup.invalidation===null||numeric(setup.invalidation.value)<=numeric(setup.stop))&&
+          (setup.obstacle===null||numeric(setup.obstacle.value)>numeric(h.close)),fail);
+      }
+      if(btc!==null){
+        const k=["invalidacao_usd","suporte_inferior_usd","suporte_superior_usd","resistencia_usd"];
+        need(market===mkt[0]&&h&&exact(btc,[...k,"mode","available","top","bottom"])&&k.every(f=>pos(btc[f]))&&
+          k.slice(1).every((f,i)=>numeric(btc[k[i]])<numeric(btc[f]))&&(btc.mode==="fixo"?
+            btc.available===null&&btc.top===null&&btc.bottom===null:btc.mode==="dinamico"&&btc.available===h.end-3600&&
+            btc.top!==null&&btc.bottom!==null&&pivot(btc.top,"1h",btc.available)&&pivot(btc.bottom,"1h",btc.available)&&
+            numeric(btc.top.value)===numeric(btc[k[3]])&&numeric(btc.bottom.value)===numeric(btc[k[1]])),fail);
+      }
+      if(e!==null){
+        const fs=["reference","stop","target","net_pct","ceiling","budget_usd"];
+        need(h&&setup?.obstacle&&g.costs&&g.policy&&exact(e,[...fs,"gate"])&&fs.every(k=>n(e[k]))&&
+          numeric(e.reference)===numeric(h.close)&&numeric(e.stop)===numeric(setup.stop)&&
+          numeric(e.target)===numeric(setup.obstacle.value)&&pos(e.ceiling)&&numeric(e.budget_usd)>=0&&
+          numeric(e.budget_usd)<=Math.max(0,numeric(d.state.caixa_disponivel_usd))&&
+          [null,"LIMIT_NET","LIMIT_GLOBAL_INDIVIDUAL","LIMIT_GLOBAL_AGGREGATE"].includes(e.gate),fail);
+      }
+    }
+    for(const [m,p] of Object.entries(g.positions)){
+      need(exact(p,["quote","quantity","entry","entry_at","entry_source","stop","target","extended","fee_pct","slippage_bps","mark_usd","mark_at","fx"])&&
+        p.quote===quote(m)&&["quantity","stop","target","extended"].every(k=>pos(p[k]))&&
+        numeric(p.stop)<numeric(p.target)&&numeric(p.target)<=numeric(p.extended)&&costs({...p,slippage_bps:p.slippage_bps??0})&&
+        (p.entry===null?p.entry_at===null&&p.entry_source===null:pos(p.entry)&&at(p.entry_at,minute)&&
+          (p.entry_source==="PAPER_V3_FILL"||m===mkt[0]&&p.entry_source==="PAPER_HISTORICAL_DECLARED"))&&
+        (p.mark_usd===null?p.mark_at===null:pos(p.mark_usd)&&p.mark_at===minute)&&
+        (p.fx===null||p.quote==="USDT"&&p.mark_at===minute&&exact(p.fx,["market","value","at"])&&
+          p.fx.market==="BITSTAMP:USDTUSD"&&pos(p.fx.value)&&p.fx.at===minute),fail);
+    }
+    for(const [i,p] of Object.entries(g.pending)){
+      const fs=["stop","invalidation","limit","reference","target","extended","amount_usd","risk_max_pct"];
+      need(exact(p,[...fs,"quote","entry_at"])&&p.quote===quote(d.orders[i].market)&&at(p.entry_at,minute)&&
+        fs.every(k=>pos(p[k]))&&numeric(p.risk_max_pct)<100&&numeric(p.stop)<=numeric(p.invalidation)&&
+        numeric(p.invalidation)<numeric(p.limit)&&numeric(p.limit)<=numeric(p.reference)&&
+        numeric(p.reference)<numeric(p.target)&&numeric(p.target)<=numeric(p.extended),fail);
+    }
+    const b=g.benchmark, bs=["buy_and_hold_usd","buy_and_hold_pct","excesso_vs_buy_and_hold_usd"];
+    need(b===null||exact(b,[...bs,"market","currency","at","initial_at","initial_price","fee_pct","close"])&&
+      b.market===mkt[0]&&b.currency==="USD"&&b.at===minute&&at(b.initial_at,minute)&&bs.every(k=>n(b[k]))&&
+      pos(b.buy_and_hold_usd)&&pos(b.initial_price)&&pos(b.close)&&n(b.fee_pct)&&numeric(b.fee_pct)>=0&&numeric(b.fee_pct)<100,fail);
+  }
   function financeProjection(raw,pin,a,receipt,anchor,now){
     const fail="NA_FINANCE_SCHEMA", doc=parse(raw,16*K), ttl=doc.valid_until;
     need(exact(doc,["version","authorization_operational","identity","policy_sha256","provenance",
-      "member","manifest","data","artifact","index","valid_until"])&&[1,2].includes(doc.version)&&
+      "member","manifest","data","artifact","index","valid_until",...(doc.version===3?["geometry"]:[])])&&[1,2,3].includes(doc.version)&&
       doc.authorization_operational===false&&a.mode==="FULL"&&eq(doc.identity,a)&&
       hex(doc.policy_sha256)&&doc.policy_sha256===pin.policy_sha256&&
       eq(doc.provenance,{state:"PAPER_V3_USD",prices:"BITSTAMP_BINANCE_SPOT_1M",
@@ -240,11 +322,11 @@ function createVerifier(){
     const position="exposicao_usd resultado_nao_realizado_usd risco_ate_stop_usd".split(" ");
     need(obj(p)&&keys(p).every(k=>markets.includes(k)&&exact(p[k],position)&&
       position.every(f=>num(p[k][f]))),fail);
-    const orderFields=["estado","reserva_usd",...(doc.version===2?["market","expires_utc","fee_pct","slippage_bps"]:[])];
+    const orderFields=["estado","reserva_usd",...(doc.version>=2?["market","expires_utc","fee_pct","slippage_bps"]:[])];
     need(Array.isArray(o)&&o.length<=128&&o.every(x=>exact(x,orderFields)&&
       ["PENDENTE","EXECUTADA","RECUSADA","EXPIRADA","INVALIDADA","CANCELADA"].includes(x.estado)&&
       num(x.reserva_usd)&&numeric(x.reserva_usd)>=0&&(x.estado==="PENDENTE"||numeric(x.reserva_usd)===0)),fail);
-    if(doc.version===2)need(o.every(x=>markets.includes(x.market)&&
+    if(doc.version>=2)need(o.every(x=>markets.includes(x.market)&&
       (x.estado==="PENDENTE"?ts(x.expires_utc)%60===0&&ts(x.expires_utc)>ts(s.referencia_utc)&&
         num(x.fee_pct)&&numeric(x.fee_pct)>=0&&numeric(x.fee_pct)<100&&
         num(x.slippage_bps)&&numeric(x.slippage_bps)>=0&&numeric(x.slippage_bps)<1000:
@@ -257,7 +339,15 @@ function createVerifier(){
       ["OK","DEGRADED","BLOCKED"].includes(c.provas_estado)&&integer(c.comentarios_count)&&
       c.comentarios_count>=0&&c.comentarios_count<=300&&c.alerta_capacidade===(c.comentarios_count>=250)&&
       exact(c.temporal,["state"])&&["VERIFICADO","DEGRADADO","BLOQUEADO"].includes(c.temporal.state),fail);
+    if(doc.version===3){
+      financeGeometry(doc.geometry,d,a);
+      const policy={base:"84dae079926ecba2196f6e40ec86a848e3978faae9a9520c9267fe754fb5c859",
+        version:3,evidence:doc.geometry.evidence,from_s:doc.geometry.from_s,
+        purpose:"TRADER_PESSOAL_NAO_COMERCIAL",retention:"GIT_PRIVADO_HISTORICO",markets,periods:["4h","1h","15m","30m"],reuse:false};
+      need(doc.policy_sha256===digest(canon(policy)),"NA_FINANCE_POLICY");
+    }
     return {state:"PASS_FIXTURE_TRANSPORT",authorization_operational:false,valid_until:Math.min(ttl,pin.until),
+      ...(doc.version===3?{geometry:JSON.parse(canon(doc.geometry))}:{}),
       measurement:pin.measurement,projection_version:doc.version,data:d,A_prime:"NA_INDEPENDENT_STATE_COMPARISON_REQUIRED",
       A1:"NA_ZIP_BYTES",A3:"NA_CONTEMPORANEOUS",B:"NA_MOTOR_INPUTS",C:"NA_ANALYTICAL_EQUIVALENCE",D:"NA_HOST_INDEPENDENTE"};
   }
