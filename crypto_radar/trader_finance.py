@@ -1,0 +1,227 @@
+"""Closed, opt-in financial projection for the existing private Trader View."""
+from dataclasses import asdict
+from math import isfinite
+
+from . import trader_view as view
+from .market import utc_text
+from .paper_gate import validate_guard
+from .paper_integrity import strict_load
+from .paper_limit import TERMINALS, risk_summary
+from .providers.portfolio_spot import PREFERRED_MARKETS
+from .strategic_context import canonical_bytes, epoch
+
+PATH = "financeiro_seletivo.json"
+CAP = 16 * 1024
+EVIDENCE = "a123160319eeac32b3e678b094d7fb245b417cfb"
+EVIDENCE_BLOB = "4eb53cc4b682a93c0d35e4fa9cd16699e0ae5421"
+SCALARS = frozenset("""versao referencia_utc estado_dados capital_inicial_usd caixa_usd
+    caixa_reservado_usd caixa_disponivel_usd patrimonio_usd exposicao_usd resultado_nao_realizado_usd
+    realizado_usd retorno_pct drawdown_max_pct taxas_usd pico_patrimonio_usd""".split())
+RISK = frozenset("""risco_aberto_usd risco_reservado_usd risco_agregado_usd risco_agregado_pct
+    limite_individual_pct limite_agregado_pct""".split())
+POSITION = frozenset("exposicao_usd resultado_nao_realizado_usd risco_ate_stop_usd".split())
+ORDER = frozenset(("estado", "reserva_usd"))
+RECEIPT = frozenset("estado commit snapshot provas_estado comentarios_count alerta_capacidade".split())
+STATES = frozenset(("ATUALIZADO", "COBERTURA INCOMPLETA"))
+TEMPORAL = frozenset(("VERIFICADO", "BLOQUEADO", "DEGRADADO"))
+SNAPSHOT = frozenset(("account", "ledger", "checkpoint", "guard"))
+# Restrict the candidate to preferred markets. A legacy or unknown market
+# anywhere in the state provenance closes the projection, including aggregates.
+PROVENANCE = dict(state="PAPER_V3_USD", prices="BITSTAMP_BINANCE_SPOT_1M",
+                  fx="BITSTAMP_USDTUSD_1M_IF_USED", costs="PAPER_POLICY_PINNED")
+AUTHORITY = dict(source="carteira.json", purpose="TRADER_PESSOAL_NAO_COMERCIAL",
+                 retention="GIT_PRIVADO_HISTORICO", ai_analysis=True, reuse=False,
+                 evidence=EVIDENCE, evidence_blob=EVIDENCE_BLOB)
+GRANTS = tuple(sorted(
+    [(key,) for key in SCALARS] + [("risco_operacional", key) for key in RISK]
+    + [("posicoes", market, key) for market in PREFERRED_MARKETS for key in POSITION]
+    + [("ordens_limite", key) for key in ORDER]
+    + [("integridade_operacional", key) for key in RECEIPT]
+    + [("integridade_operacional", "temporal", "state")]))
+POLICY_SHA256 = view.digest(canonical_bytes(dict(AUTHORITY, paths=[list(path) for path in GRANTS], provenance=PROVENANCE)))
+
+
+def require(ok, code="FINANCE_SCHEMA"):
+    view.require(ok, code)
+
+
+def number(value):
+    return (type(value) is int and abs(value) < 2**53
+            or type(value) is float and isfinite(value))
+
+
+def market_ok(decision):
+    return type(decision) is dict and decision.get("mercado") in PREFERRED_MARKETS
+
+
+def fields(source, names):
+    require(type(source) is dict and names <= source.keys())
+    return {key: source[key] for key in names}
+
+
+def book_fields(book):
+    # Audit provenance without serializing histories, marks, prices, order IDs,
+    # FX or decisions. Cap traversal before projection; omission is fail-closed.
+    for journal in ("decisoes_processadas", "operacoes_encerradas"):
+        rows = book[journal]
+        require(type(rows) is list and len(rows) <= 4096, "FINANCE_LIMIT")
+        require(all(type(row) is dict and market_ok(row.get("decisao")) for row in rows),
+                "FINANCE_PROVENANCE")
+    require(set(book["marcacoes_usd"]) <= set(PREFERRED_MARKETS), "FINANCE_PROVENANCE")
+    positions = book["posicoes"]
+    require(type(positions) is dict and set(positions) <= set(PREFERRED_MARKETS)
+            and all(market_ok(row["decisao"]) and row["decisao"]["mercado"] == market
+                    for market, row in positions.items()), "FINANCE_PROVENANCE")
+    orders = book["ordens_limite"]
+    require(type(orders) is dict and len(orders) <= 128, "FINANCE_LIMIT")
+    require(all(market_ok(row.get("decisao")) for row in orders.values()), "FINANCE_PROVENANCE")
+    # Only a local ordinal in original accepted order order. No user text,
+    # hashes of IDs or arbitrary JSON keys cross the transport.
+    rows = sorted(orders.values(), key=lambda row: row["indice_adicional"])
+    return dict(state=fields(book, SCALARS),
+                positions={key: fields(row, POSITION) for key, row in positions.items()},
+                orders=[fields(row, ORDER) for row in rows])
+
+
+def receipt_fields(receipt):
+    return dict(fields(receipt, RECEIPT), temporal=fields(receipt["temporal"], {"state"}))
+
+
+def check_values(data, a):
+    require(type(data) is dict and data.keys() == {"state","positions","orders","risk","receipt"})
+    s, p, o, r, c = (data[k] for k in ("state","positions","orders","risk","receipt"))
+    require(type(s) is dict and s.keys() == SCALARS and type(s["versao"]) is int and s["versao"] == 3
+            and s["estado_dados"] in STATES and utc_text(epoch(s["referencia_utc"])) == s["referencia_utc"]
+            and epoch(s["referencia_utc"]) <= a.cut
+            and (s["estado_dados"] != "ATUALIZADO" or epoch(s["referencia_utc"]) == a.cut-a.cut%60)
+            and all(number(s[k]) for k in SCALARS-{"versao","estado_dados","referencia_utc"}))
+    require(type(p) is dict and p.keys() <= set(PREFERRED_MARKETS)
+            and all(type(row) is dict and row.keys() == POSITION and all(map(number,row.values()))
+                    for row in p.values()))
+    require(type(o) is list and len(o) <= 128
+            and all(type(row) is dict and row.keys() == ORDER and row["estado"] in TERMINALS|{"PENDENTE"}
+                    and number(row["reserva_usd"]) and row["reserva_usd"] >= 0
+                    and (row["estado"] == "PENDENTE" or row["reserva_usd"] == 0) for row in o))
+    require(type(r) is dict and r.keys() == RISK and all(
+        (k == "risco_agregado_pct" and v is None and s["patrimonio_usd"] <= 0)
+        or (number(v) and v >= 0) for k,v in r.items()))
+    require(type(c) is dict and c.keys() == RECEIPT|{"temporal"} and c["estado"] == "CONFIRMADO"
+            and c["commit"] == a.portfolio_head and view.hex_ok(c["snapshot"],40)
+            and c["provas_estado"] in ("OK","BLOCKED","DEGRADED")
+            and type(c["comentarios_count"]) is int and 0 <= c["comentarios_count"] <= 300
+            and type(c["alerta_capacidade"]) is bool and c["alerta_capacidade"] == (c["comentarios_count"] >= 250)
+            and type(c["temporal"]) is dict and c["temporal"].keys() == {"state"}
+            and c["temporal"]["state"] in TEMPORAL)
+
+
+def valid_measure(row, cap):
+    return (type(row) is dict and row.keys() == {"bytes","sha256"} and view.hex_ok(row["sha256"])
+            and type(row["bytes"]) is int and 0 < row["bytes"] <= cap)
+
+
+def stage(files, a, now, anchor_member, pre_head):
+    """Use manifested, checked original inputs. No reads or market callbacks."""
+    view.valid_identity(a)
+    require(a.mode == "FULL" and a.cut <= now < a.expires_at and anchor_member is not None, "FINANCE_BINDING")
+    manifest, sources, _, _, _ = view.checked_sources(files, a)
+    paper = sources["carteira.json"]
+    member = view.measure(files["carteira.json"])
+    require(member == anchor_member == manifest["arquivos"]["carteira.json"], "FINANCE_MEMBER")
+    data = dict(book_fields(paper), risk=fields(paper["risco_operacional"], RISK),
+                receipt=receipt_fields(paper["integridade_operacional"]))
+    check_values(data, a)
+    require(data["receipt"]["snapshot"] == pre_head, "FINANCE_REFS")
+    raw = canonical_bytes(dict(version=1, authorization_operational=False, identity=asdict(a),
+                              policy_sha256=POLICY_SHA256, provenance=PROVENANCE, member=member,
+                              manifest=view.measure(files[view.MANIFEST]), data=data))
+    require(len(raw) <= CAP, "FINANCE_LIMIT")
+    return raw
+
+
+def validate(raw, a):
+    doc = view.read_object(raw, CAP)
+    require(canonical_bytes(doc) == raw and doc.keys() ==
+            {"version","authorization_operational","identity","policy_sha256","provenance","member","manifest","data"}
+            and type(doc["version"]) is int and doc["version"] == 1 and doc["authorization_operational"] is False
+            and doc["identity"] == asdict(a) and a.mode == "FULL" and doc["policy_sha256"] == POLICY_SHA256
+            and doc["provenance"] == PROVENANCE and valid_measure(doc["member"],view.MAX_RADAR_BYTES)
+            and valid_measure(doc["manifest"],view.MAX_MANIFEST_BYTES)
+            and doc["manifest"]["sha256"] == a.manifest_sha256, "FINANCE_BINDING")
+    check_values(doc["data"], a)
+    return doc
+
+
+def compare_fixture(raw, a, snapshots, bindings, *, now, policy, limit_policy, markets, anchor, migration):
+    """Independent fixture verifier. Caller must obtain real bindings separately in a future gate."""
+    require(a.scope == "SINTETICO_TESTE" and a.cut <= now < min(a.expires_at, bindings["expires"]),
+            "FINANCE_FIXTURE")
+    doc = validate(raw, a)
+    require(bindings["identity"] == asdict(a) and bindings["measurement"] == view.measure(raw)
+            and bindings["manifest"] == doc["manifest"] and bindings["member"] == doc["member"], "FINANCE_BINDING")
+    states = {}
+    for side, head in (("pre", doc["data"]["receipt"]["snapshot"]), ("post", a.portfolio_head)):
+        ref, files = snapshots[side]
+        require(ref == head == bindings[side]["ref"] and files.keys() == SNAPSHOT
+                and {k: view.measure(v) for k,v in files.items()} == bindings[side]["files"], "FINANCE_REFS")
+        states[side] = validate_guard(strict_load(files["guard"]), policy=policy, limit_policy=limit_policy,
+            expected_anchor_digest=anchor, expected_migration_digest=migration, markets=markets,
+            account_raw=files["account"], decisions_raw=files["ledger"], checkpoint_raw=files["checkpoint"])[2]
+    data = doc["data"]
+    require(canonical_bytes(book_fields(states["post"])) == canonical_bytes(
+        {k: data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
+    require(canonical_bytes(risk_summary(states["post"],limit_policy)) == canonical_bytes(data["risk"]),
+            "FINANCE_RISK")
+    require(canonical_bytes(bindings["receipt"]) == canonical_bytes(data["receipt"]), "FINANCE_RECEIPT")
+    return dict(A_prime="PASS_FIXTURE", A1="NA_ZIP_BYTES", A3="NA_CONTEMPORANEOUS",
+                B="NA_MOTOR_INPUTS", C="NA_ANALYTICAL_EQUIVALENCE", D="NA_HOST_INDEPENDENTE",
+                authorization_operational=False)
+
+ANCHOR_PREFIX = "RADAR_FINANCE_ANCHOR_V1 "
+
+
+def anchor_line(identity, manifest, member, pre):
+    require(valid_measure(manifest, view.MAX_MANIFEST_BYTES) and valid_measure(member, view.MAX_RADAR_BYTES)
+            and view.hex_ok(pre, 40) and identity["manifest_sha256"] == manifest["sha256"], "FINANCE_ANCHOR")
+    payload = dict(version=1, identity=identity, pre=pre, manifest=manifest, member=member,
+                   policy_sha256=POLICY_SHA256)
+    line = ANCHOR_PREFIX + canonical_bytes(payload).decode("ascii")
+    require(len(line) <= 2048, "FINANCE_ANCHOR")
+    return line
+
+
+def compare_official(doc, a, files, *, policy, limit_policy, markets, anchor, migration, before):
+    """Called only by a reconciled read-only diagnostic, with exact official bytes."""
+    require(a.scope == "PRIVADO" and files.keys() == SNAPSHOT, "FINANCE_OFFICIAL")
+    state = validate_guard(strict_load(files["guard"]), policy=policy, limit_policy=limit_policy,
+        expected_anchor_digest=anchor, expected_migration_digest=migration, markets=markets,
+        account_raw=files["account"], decisions_raw=files["ledger"], checkpoint_raw=files["checkpoint"])[2]
+    data = doc["data"]
+    require(data["receipt"]["snapshot"] == before, "FINANCE_REFS")
+    require(canonical_bytes(book_fields(state)) == canonical_bytes(
+        {k:data[k] for k in ("state","positions","orders")}), "FINANCE_STATE")
+    require(canonical_bytes(risk_summary(state,limit_policy)) == canonical_bytes(data["risk"]), "FINANCE_RISK")
+
+
+def seal(raw, a, receipt_raw, now):
+    """After upload: bind the staged projection to the existing official receipt."""
+    from .trader_transport import canonical_object, MAX_RECEIPT, RADAR
+    validate(raw, a)
+    receipt = canonical_object(receipt_raw, MAX_RECEIPT)
+    require(receipt["identity"] == asdict(a) and receipt["status"] == "PROVISORIO"
+            and a.cut <= now < receipt["valid_until"], "FINANCE_RECEIPT")
+    bound = dict(view.read_object(raw, CAP), artifact=receipt["artifacts"][RADAR],
+                 index=receipt["index"], valid_until=receipt["valid_until"])
+    out = canonical_bytes(bound)
+    require(len(out) <= CAP, "FINANCE_LIMIT")
+    return out
+
+
+def open_sealed(raw, a, receipt, now):
+    from .trader_transport import RADAR
+    doc = view.read_object(raw, CAP)
+    require(canonical_bytes(doc) == raw and doc.get("artifact") == receipt["artifacts"][RADAR]
+            and doc.get("index") == receipt["index"] and doc.get("valid_until") == receipt["valid_until"]
+            and view.clock(doc.get("valid_until")) and a.cut <= now < doc["valid_until"], "FINANCE_RECEIPT")
+    projection = canonical_bytes({k:v for k,v in doc.items() if k not in ("artifact","index","valid_until")})
+    return validate(projection, a)
+

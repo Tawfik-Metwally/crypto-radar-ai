@@ -62,6 +62,10 @@ def git_oid(raw):
 def allowed_path(name):
     if type(name) is not str:
         return False
+    from .trader_finance import PATH
+
+    if name == PATH:
+        return True
     if name.startswith("f5/"):
         from .trader_f5 import PATHS
 
@@ -70,6 +74,10 @@ def allowed_path(name):
 
 
 def ceiling(name):
+    from .trader_finance import PATH, CAP
+
+    if name == PATH:
+        return CAP
     if name.startswith("f5/"):
         from .trader_f5 import ceiling as f5_ceiling
 
@@ -221,6 +229,12 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
         view.require(partitions is not None, "TRANSPORTE_ARVORE")
     if partitions is not None:
         base_entries, extension_entries = partitions
+        from .trader_finance import PATH
+
+        finance_entries = [entry for entry in base_entries if entry.path == PATH]
+        base_entries = [entry for entry in base_entries if entry.path != PATH]
+        if finance_entries:
+            checked_paths(finance_entries, {PATH: finance_entries[0].size}, set())
         files = doc["files"]
         view.require(type(files) is dict and len(files) <= MAX_FILES
                      and all(PART.fullmatch(name) and type(value) is dict
@@ -230,7 +244,7 @@ def read_committed(selection, read_blob, *, identity, policy_bytes, workflow, ru
         base_sizes = {name:value["bytes"] for name,value in files.items()}
         base_sizes.update({name:size for name,(_,size) in seen.items()})
         base_sizes[view.OVERVIEW] = doc["overview"]["bytes"]
-        base_size = sum(base_sizes.values())
+        base_size = sum(base_sizes.values()) + sum(entry.size for entry in finance_entries)
         view.require(base_size <= MAX_PAYLOAD, "TRANSPORTE_ARVORE")
         oids.update(checked_paths(base_entries,base_sizes,{"parts"} if files else set()))
         view.require(all(oids[name] == oid for name,(oid,_) in seen.items())
