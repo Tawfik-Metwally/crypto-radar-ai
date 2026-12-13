@@ -1,6 +1,6 @@
 """Bounded Community BTC fundamentals for authorized private FULL; no import-time I/O."""
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, localcontext
+from decimal import Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
 from hashlib import sha256
 import json
@@ -62,6 +62,7 @@ def render(value):
         return None
     with localcontext() as ctx:
         ctx.prec=24
+        ctx.rounding=ROUND_HALF_EVEN
         text=format(Decimal(value.numerator)/Decimal(value.denominator),"f")
     if "." in text:
         text=text.rstrip("0").rstrip(".")
@@ -154,6 +155,8 @@ def normalize(rows, metrics, start, latest):
                 values[m]=number(row.get(m))
                 if m=="CapMrktCurUSD" and values[m] is not None:
                     values["_mc_scale"]=len(row[m].partition(".")[2])
+                if values[m] is not None:
+                    values["_written_"+m]=row[m]
             except NA:
                 values[m]=None
                 invalid[m]+=1
@@ -182,7 +185,7 @@ def valuation(rows, invalid, latest, observed):
     native=native if positive(native) else None
     mvrv=strict if strict is not None else native
     source="MC_CURRENT_DIV_RC_EXACT_PARITY" if strict is not None else "NATIVE_CapMVRVCur"
-    rp=rc/supply if positive(rc) and positive(supply) else None
+    rp=rc/supply if parity else None
     # Descriptive independent RC/S; exact MC parity required for strict discount/history.
     discount=100*(price/rp-1) if parity else None
     streak=change=censored=None
@@ -216,7 +219,7 @@ def valuation(rows, invalid, latest, observed):
     return dict(latest_day=latest.isoformat(),rows=len(rows),invalid=invalid,
                 implicit_valid_days=covered,mc_rounding_scale=r.get("_mc_scale"),
                 mc_rounded_parity=point is not None,implicit_below_rp_censored=imp_censored,
-                native_latest={m:render(r.get(m)) for m in VALUATION},
+                native_latest={m:r.get("_written_"+m) for m in VALUATION},
                 exact_mc_price_supply_parity=parity,strict_history_days=len(history),
                 native_mvrv_equals_strict=(native==strict if native is not None and strict is not None else None),
                 fields=dict(realized_price_implied_usd=field(point[0] if point else None,"PRICE_DIV_NATIVE_MVRV_ROUNDED_MC_PARITY",observed),
@@ -290,6 +293,8 @@ def collect(cut, seconds, *, transport=None):
     except (ValueError,TypeError,KeyError,ArithmeticError,OSError):
         out["state"]="NA_SOURCE_OR_SCHEMA"
     out.update(requests=client.requests,bytes_received=client.bytes)
+    for name in ("valuation","issuance"):
+        out["modules"].setdefault(name,dict(state="NA_NOT_ATTEMPTED"))
     return out
 
 def main():
