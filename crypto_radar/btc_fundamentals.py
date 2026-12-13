@@ -17,7 +17,10 @@ LICENSE = "https://creativecommons.org/licenses/by-nc/4.0/"
 VALUATION = ("CapMVRVCur","CapMrktCurUSD","CapRealUSD","SplyCur","PriceUSD")
 ISSUANCE = "IssContUSD"
 PUELL_NATIVE = "PuellMulCont"
-METRICS = VALUATION+(ISSUANCE,PUELL_NATIVE)
+TOTAL_ISSUANCE = "IssTotUSD"
+PUELL_TOTAL_NATIVE = "PuellMulTot"
+ISSUANCE_METRICS = (ISSUANCE, PUELL_NATIVE, TOTAL_ISSUANCE, PUELL_TOTAL_NATIVE)
+METRICS = VALUATION+ISSUANCE_METRICS
 SCOPE = "L5B1_FULL_OBSERVATIONAL_ONLY"
 CAP = 1024*1024
 
@@ -234,16 +237,25 @@ def valuation(rows, invalid, latest, observed):
                             below_rp_days=field(Fraction(streak) if streak is not None else None,"31_CONSECUTIVE_EXACT_PARITY_DAYS",observed)),
                 below_rp_censored=censored)
 
-def issuance(rows,invalid,latest,observed):
-    values=[rows.get(latest-timedelta(days=i),{}).get(ISSUANCE) for i in range(364,-1,-1)]
+def issuance_series(rows,latest,metric):
+    values=[rows.get(latest-timedelta(days=i),{}).get(metric) for i in range(364,-1,-1)]
     complete=all(x is not None for x in values)
     total=sum(values) if complete else None
-    puell=365*values[-1]/total if total is not None and total>0 else None
-    return dict(latest_day=latest.isoformat(),rows=len(rows),valid_days=sum(v is not None for v in values),
-                invalid=invalid,complete_365=complete,issuance_latest_usd=render(values[-1]),
-                issuance_sum_365_usd=render(total),
+    ratio=365*values[-1]/total if total is not None and total>0 else None
+    return dict(valid_days=sum(v is not None for v in values),complete_365=complete,
+                latest_usd=render(values[-1]),sum_365_usd=render(total)),ratio
+
+
+def issuance(rows,invalid,latest,observed):
+    cont,puell=issuance_series(rows,latest,ISSUANCE)
+    gross,puell_total=issuance_series(rows,latest,TOTAL_ISSUANCE)
+    return dict(latest_day=latest.isoformat(),rows=len(rows),valid_days=cont["valid_days"],
+                invalid=invalid,complete_365=cont["complete_365"],issuance_latest_usd=cont["latest_usd"],
+                issuance_sum_365_usd=cont["sum_365_usd"],total_issuance=gross,
                 fields=dict(puell=field(puell,"365_TIMES_ISS_CONT_USD_DIV_SUM_365",observed),
-                            puell_native=field(rows.get(latest,{}).get(PUELL_NATIVE),"NATIVE_PuellMulCont",observed)))
+                            puell_native=field(rows.get(latest,{}).get(PUELL_NATIVE),"NATIVE_PuellMulCont",observed),
+                            puell_total=field(puell_total,"365_TIMES_ISS_TOT_USD_DIV_SUM_365",observed),
+                            puell_total_native=field(rows.get(latest,{}).get(PUELL_TOTAL_NATIVE),"NATIVE_PuellMulTot",observed)))
 
 def collect(cut, seconds, *, transport=None):
     latest=datetime.fromtimestamp(cut,timezone.utc).date()-timedelta(days=1)
@@ -256,19 +268,20 @@ def collect(cut, seconds, *, transport=None):
         rows,proof=client.get("catalog-v2/asset-metrics",dict(assets="btc",metrics=",".join(METRICS),page_size=100,format="json"))
         available=catalog(rows,latest)
         out["catalog"]=dict(proof=proof,metrics=available)
-        for name,ids,count,fn in (("valuation",VALUATION,31,valuation),("issuance",(ISSUANCE,PUELL_NATIVE),365,issuance)):
+        for name,ids,count,fn in (("valuation",VALUATION,31,valuation),("issuance",ISSUANCE_METRICS,365,issuance)):
             selected=[m for m in ids if available[m]["state"]=="CATALOG_DAILY"]
             start=latest-timedelta(days=count-1)
             if not selected:
                 out["modules"][name]=dict(state="NA_CATALOG_LATEST")
                 continue
             if name=="issuance":
-                if ISSUANCE in selected and date.fromisoformat(available[ISSUANCE]["min_day"])>start:
-                    selected.remove(ISSUANCE)
+                for metric in (ISSUANCE,TOTAL_ISSUANCE):
+                    if metric in selected and date.fromisoformat(available[metric]["min_day"])>start:
+                        selected.remove(metric)
                 if not selected:
                     out["modules"][name]=dict(state="NA_CATALOG_365")
                     continue
-                if ISSUANCE not in selected:
+                if not any(metric in selected for metric in (ISSUANCE,TOTAL_ISSUANCE)):
                     start=latest
                     count=1
             try:

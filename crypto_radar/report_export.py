@@ -309,7 +309,8 @@ def btc_fundamentals_lines(block):
                           ("realized_price_usd","RP direto USD"),("realized_price_implied_usd","RP implícito USD"),
                           ("discount_implied_pct","Desconto implícito %"),("rp_implied_change_30d_pct","RP implícito variação 30d %"),
                           ("below_rp_implied_days","Dias abaixo RP implícito (máx.31)"))),
-                         ("issuance", (("puell","Puell calculado 365d"),("puell_native","Puell nativo")))):
+                         ("issuance", (("puell","Puell emissão contínua 365d"),("puell_native","Puell contínuo nativo"),
+                                       ("puell_total","Puell emissão bruta total 365d"),("puell_total_native","Puell total nativo")))):
         row = modules.get(name, {})
         fields = row.get("fields", {})
         for key,label in labels:
@@ -317,6 +318,7 @@ def btc_fundamentals_lines(block):
             lines.append(f"- {label}: {value if value is not None else 'NA'}.")
         if name=="valuation" and row.get("implicit_below_rp_censored") is True:
             lines.append("- Duração censurada: pelo menos 31 dias.")
+    lines.append("Puell total e contínuo são variantes da mesma família; emissão bruta não inclui taxas de mineração nem usa variação líquida da oferta.")
     lines.append("O módulo lento original não incorpora estas consultas; métodos e cobertura em btc_fundamentals_v1.")
     return lines
 

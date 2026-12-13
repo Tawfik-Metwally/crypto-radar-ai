@@ -63,6 +63,43 @@ class BtcFundamentals(TestCase):
         self.assertIsNotNone(b.implicit_point(dict(CapMVRVCur=Fraction("0.8"),CapMrktCurUSD=Fraction("1.24"),SplyCur=Fraction("1"),PriceUSD=Fraction("1.245"),_mc_scale=2)))
         self.assertIsNone(b.implicit_point(dict(CapMVRVCur=Fraction("0.8"),CapMrktCurUSD=Fraction("1.25"),SplyCur=Fraction("1"),PriceUSD=Fraction("1.245"),_mc_scale=2)))
 
+    def test_total_issuance_gross_365_days(self):
+        latest=datetime.fromtimestamp(CUT,timezone.utc).date()-timedelta(days=1)
+        for gap,short_catalog in ((False,False),(True,False),(False,True)):
+            transport,calls=fixture(CUT,native_puell=False)
+            def gross_transport(endpoint,params):
+                if endpoint.startswith("catalog"):
+                    raw=json.loads(transport(endpoint,params))
+                    lo=latest-timedelta(days=100 if short_catalog else 364)
+                    raw["data"][0]["metrics"].append(dict(metric="IssTotUSD",frequencies=[
+                        dict(frequency="1d",min_time=lo.isoformat()+"T00:00:00Z",
+                             max_time=latest.isoformat()+"T00:00:00Z")]))
+                    return json.dumps(raw).encode()
+                if params["metrics"]=="IssTotUSD":
+                    calls.append((endpoint,params))
+                    start=date.fromisoformat(params["start_time"][:10])
+                    self.assertEqual((latest-start).days,364)
+                    rows=[dict(asset="btc",time=(start+timedelta(days=n)).isoformat()+"T00:00:00Z",
+                               IssTotUSD="2" if n==364 else "1")
+                          for n in range(365) if not(gap and n==10)]
+                    return json.dumps(dict(data=rows)).encode()
+                return transport(endpoint,params)
+            result=b.collect(CUT,10,transport=gross_transport)
+            self.assertEqual(result["requests"],2 if short_catalog else 3)
+            self.assertEqual(len(calls),result["requests"])
+            self.assertEqual(result["modules"]["valuation"]["fields"]["mvrv"]["value"],"0.8")
+            module=result["modules"]["issuance"]
+            if short_catalog:
+                self.assertEqual(module["state"],"NA_CATALOG_365")
+                continue
+            self.assertIsNone(module["fields"]["puell"]["value"])
+            self.assertIsNone(module["fields"]["puell_native"]["value"])
+            self.assertEqual(module["total_issuance"]["valid_days"],364 if gap else 365)
+            self.assertEqual(module["total_issuance"]["complete_365"],not gap)
+            self.assertEqual(module["fields"]["puell_total"]["value"],None if gap else b.render(Fraction(730,366)))
+            self.assertEqual(module["total_issuance"]["sum_365_usd"],None if gap else "366")
+            self.assertIsNone(module["fields"]["puell_total_native"]["value"])
+
     def test_full_seal_and_no_pulse(self):
         self.assertEqual(signature(collect_f5_local),signature(delivery.collect_incremental_report))
         transport,_=fixture(CUT)
