@@ -22,7 +22,7 @@ from .parity import ObservedSpot, check_archive
 from .providers import coinalyze_spot, coinmarketcap
 from .providers.context import collect_context
 from .report import build_private_report, build_report, consolidate, normalize_p04_scopes, p04_metadata
-from .report_export import order_book_lines, save_report
+from .report_export import order_book_lines, save_report, slow_context_lines
 from .report_quality import has_derivative_value, module_quality
 from .storage import write_json
 from .strategic_context import canonical_bytes
@@ -87,7 +87,7 @@ def dominance_gate(shares, cmc, now):
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                    permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False,
-                   book_capture=None):
+                   book_capture=None, slow_context=False):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -171,6 +171,22 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
             book = dict(scope="L3_FULL_OBSERVATIONAL_ONLY", state="NA_L3_RESULTADO",
                         report_cut_s=as_of, authorization_operational=False, markets={})
         report["order_book_v1"] = book
+    if slow_context is True and informational:
+        try:
+            from .slow_observed import project
+
+            block = project(context, report_cut_utc=utc_text(as_of),
+                            observed_by_utc=utc_text(int(time())))
+            if len(canonical_bytes(block)) > 16 * 1024:
+                raise ValueError("NA_L5_LIMITE")
+            slow_context_lines(block)
+        except Exception as error:
+            LOG.warning("Contexto lento suplementar indisponível (%s)", type(error).__name__)
+            block = dict(versao=1, escopo="L5_FULL_OBSERVACIONAL_REVISAO_ATUAL",
+                         autorizacao_operacional=False, report_cut_utc=utc_text(as_of),
+                         observado_ate_utc=None, pit_historico=False, known_at_individual=None,
+                         modulos={}, estado="NA_L5_RESULTADO")
+        report["slow_context_v1"] = block
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)

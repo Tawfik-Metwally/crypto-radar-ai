@@ -290,7 +290,40 @@ def markdown(report):
         lines.extend(informational_lines(report["mercados"]))
     if "order_book_v1" in report:
         lines.extend(order_book_lines(report["order_book_v1"]))
+    if "slow_context_v1" in report:
+        lines.extend(slow_context_lines(report["slow_context_v1"]))
     return "\n".join(lines)
+
+
+def slow_context_lines(block):
+    lines = ["", "## Contexto lento — revisão observada", "",
+             "Dados já coletados; não representam vintage histórico nem autorização operacional.",
+             f"Observado até: {block.get('observado_ate_utc') or 'NA'}.",
+             "NA significa indisponível, não zero."]
+    mods = block["modulos"]
+    def shown(value):
+        return str(value) if value is not None else "NA"
+    etf = mods.get("etfs_btc", {})
+    data = etf.get("dados") or {}
+    lines.append(f"- ETF BTC ({etf.get('estado', 'NA')}): último fluxo USD {shown(data.get('ultimo_fluxo_usd'))}; "
+                 f"soma de cinco sessões recebidas USD {shown(data.get('soma_5_sessoes_recebidas_usd'))}; "
+                 "calendário/membros/AUM não confirmados.")
+    macro = mods.get("macro_us", {})
+    data = macro.get("dados") or {}
+    lines.append(f"- Tesouro EUA ({macro.get('estado', 'NA')}, {shown(data.get('dia'))}): "
+                 f"2a {shown(data.get('tesouro_2a_pct'))}%, 10a {shown(data.get('tesouro_10a_pct'))}%; "
+                 f"inclinação {shown(data.get('inclinacao_pp'))} pp; variação 10a {shown(data.get('variacao_10a_bps'))} bps.")
+    chain = mods.get("onchain", {})
+    for asset in ("BTC", "ETH"):
+        fields = (chain.get("dados") or {}).get(asset, {})
+        tx = fields.get("transacoes") or {}
+        supply = fields.get("oferta_circulante_base") or {}
+        lines.append(f"- {asset} on-chain: transações {shown(tx.get('valor'))} ({shown(tx.get('dia_utc'))}); "
+                     f"oferta {shown(supply.get('valor'))} {asset} ({shown(supply.get('dia_utc'))}).")
+    for key in ("valoracao_onchain", "surpresa_macro", "stablecoins"):
+        lines.append(f"- {key}: {mods.get(key, {}).get('estado', 'NA')}.")
+    lines.append("Fontes, datas recebidas e limites de cobertura: slow_context_v1 em radar.json.")
+    return lines
 
 
 def order_book_lines(block):
