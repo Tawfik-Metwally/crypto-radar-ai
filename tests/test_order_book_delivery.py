@@ -3,7 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from crypto_radar import incremental_delivery as delivery
 from test_incremental_core import CUT, SETTINGS, SyntheticSpot
@@ -11,6 +11,16 @@ from test_incremental_delivery import NEW_CUT, NEW_REVISIONS, REVISIONS, read, r
 
 
 class BookDelivery(unittest.TestCase):
+    def test_legacy_f5_wrapper_keeps_signature_and_forwards_explicit_callback(self):
+        from inspect import signature
+        from crypto_radar.f5_integration import collect_f5_local
+        self.assertEqual(signature(collect_f5_local), signature(delivery.collect_incremental_report))
+        callback = Mock()
+        with patch.object(delivery, "collect_incremental_report") as spy:
+            collect_f5_local(object(), CUT, SETTINGS, SyntheticSpot(), portfolio=Mock(), book_capture=callback)
+        self.assertIs(spy.call_args.kwargs["book_capture"], callback)
+        callback.assert_not_called()
+
     def test_book_is_sealed_in_full_and_does_not_enter_pulse_or_sqlite(self):
         book = dict(scope="L3_FULL_OBSERVATIONAL_ONLY", state="OBSERVATIONAL_ONLY", report_cut_s=CUT,
                     authorization_operational=False, markets={
