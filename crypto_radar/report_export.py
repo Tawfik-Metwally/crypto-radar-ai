@@ -310,7 +310,7 @@ def order_book_lines(block):
         band = next((b for b in metrics.get("bandas", ()) if b.get("bps") == 10), {})
         walks = {w["lado"]: w.get("slippage_bps") for w in metrics.get("walks", ())
                  if w.get("referencia_quote") == "2000" and w.get("estado") == "COMPLETO"}
-        imbalance = shown(band.get("imbalance")) if band.get("imbalance") is not None else "NA (cobertura)"
+        imbalance = shown(band.get("imbalance")) if band.get("imbalance") is not None else ("NA (cobertura)" if band else "NA")
         lines.append(f"| {market} | {row.get('state', 'NA')} | {shown(metrics.get('spread_bps'))} | "
                      f"{imbalance} | {shown(walks.get('BUY'))} / {shown(walks.get('SELL'))} |")
     return lines

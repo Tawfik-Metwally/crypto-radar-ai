@@ -18,7 +18,7 @@ class BookDelivery(unittest.TestCase):
                         "BINANCE:PENDLEUSDT": {"state": "CALCULADO", "calculation": {"metricas": {
                             "spread_bps": "10", "bandas": [{"bps": 10, "imbalance": "-0.5"}],
                             "walks": [{"lado": "BUY", "referencia_quote": "2000", "estado": "COMPLETO", "slippage_bps": "2"},
-                                      {"lado": "SELL", "referencia_quote": "2000", "estado": "COMPLETO", "slippage_bps": "3"}]}}}}})
+                                      {"lado": "SELL", "referencia_quote": "2000", "estado": "COMPLETO", "slippage_bps": "3"}]}}}})
         callback = Mock(return_value=book)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
