@@ -294,7 +294,31 @@ def markdown(report):
         lines.extend(slow_context_lines(report["slow_context_v1"]))
     if "microestrutura_trades_v1" in report:
         lines.extend(trades_lines(report["microestrutura_trades_v1"]))
+    if "btc_fundamentals_v1" in report:
+        lines.extend(btc_fundamentals_lines(report["btc_fundamentals_v1"]))
     return "\n".join(lines)
+
+
+def btc_fundamentals_lines(block):
+    lines = ["", "## Fundamentos BTC — revisão observada", "",
+             "Coin Metrics Community; dados diários de revisão atual, não vintage histórico.",
+             "RP implícito = preço/MVRV; não é capitalização realizada observada. Indicadores relacionados não são votos independentes.",
+             f"Dia: {block.get('latest_day', 'NA')}. Estado: {block.get('state', 'NA')}."]
+    modules = block["modules"]
+    for name, labels in (("valuation", (("mvrv","MVRV"),("nupl","NUPL (razão)"),
+                          ("realized_price_usd","RP direto USD"),("realized_price_implied_usd","RP implícito USD"),
+                          ("discount_implied_pct","Desconto implícito %"),("rp_implied_change_30d_pct","RP implícito variação 30d %"),
+                          ("below_rp_implied_days","Dias abaixo RP implícito (máx.31)"))),
+                         ("issuance", (("puell","Puell calculado 365d"),("puell_native","Puell nativo")))):
+        row = modules.get(name, {})
+        fields = row.get("fields", {})
+        for key,label in labels:
+            value = fields.get(key, {}).get("value")
+            lines.append(f"- {label}: {value if value is not None else 'NA'}.")
+        if name=="valuation" and row.get("implicit_below_rp_censored") is True:
+            lines.append("- Duração censurada: pelo menos 31 dias.")
+    lines.append("O módulo lento original não incorpora estas consultas; métodos e cobertura em btc_fundamentals_v1.")
+    return lines
 
 
 def trades_lines(block):

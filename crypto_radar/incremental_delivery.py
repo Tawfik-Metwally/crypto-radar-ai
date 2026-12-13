@@ -575,7 +575,7 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
 
 def collect_incremental_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                                permissions=(), revisions=None, mode="FULL", enabled=False, run_id=None,
-                               verified_full=None, p04_scopes=(), book_capture=None, slow_context=False, trades_capture=None):
+                               verified_full=None, p04_scopes=(), book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     require(type(mode) is str and mode in MODES and type(enabled) is bool and type(slow_context) is bool, "PARAMETROS_INVALIDOS")
     legacy_options = {"portfolio": portfolio, "coinalyze_key": coinalyze_key, "cmc_key": cmc_key,
@@ -606,5 +606,7 @@ def collect_incremental_report(directory, as_of, settings, source, *, portfolio,
         options["slow_context"] = True
     if trades_capture is not None:
         options["trades_capture"] = trades_capture
+    if btc_fundamentals_capture is not None:
+        options["btc_fundamentals_capture"] = btc_fundamentals_capture
     return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, informational=True,
                                  **legacy_options, **options)
