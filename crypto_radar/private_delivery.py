@@ -22,7 +22,7 @@ from .parity import ObservedSpot, check_archive
 from .providers import coinalyze_spot, coinmarketcap
 from .providers.context import collect_context
 from .report import build_private_report, build_report, consolidate, normalize_p04_scopes, p04_metadata
-from .report_export import order_book_lines, save_report, slow_context_lines, trades_lines, btc_fundamentals_lines
+from .report_export import order_book_lines, save_report, slow_context_lines, trades_lines, btc_fundamentals_lines, community_liquidity_lines
 from .report_quality import has_derivative_value, module_quality
 from .storage import write_json
 from .strategic_context import canonical_bytes
@@ -87,7 +87,7 @@ def dominance_gate(shares, cmc, now):
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                    permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False,
-                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None):
+                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -213,6 +213,24 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
             block = dict(scope="L5B1_FULL_OBSERVATIONAL_ONLY", authorization_operational=False,
                          report_cut_s=as_of, state="NA_L5B_RESULTADO", modules={})
         report["btc_fundamentals_v1"] = block
+    if community_liquidity_capture is not None and informational:
+        try:
+            from .community_liquidity import after_btc_ok
+            if not after_btc_ok(report.get("btc_fundamentals_v1")):
+                block = dict(scope="L5C_COMMUNITY_PARTIAL_OBSERVATIONAL_ONLY",authorization_operational=False,
+                             report_cut_s=as_of,state="NA_PREVIOUS_COMMUNITY",modules={})
+            else:
+                block = community_liquidity_capture(as_of, probe_deadline)
+            if (type(block) is not dict or block.get("scope")!="L5C_COMMUNITY_PARTIAL_OBSERVATIONAL_ONLY"
+                    or block.get("authorization_operational") is not False or block.get("report_cut_s")!=as_of
+                    or len(canonical_bytes(block))>32*1024):
+                raise ValueError("NA_L5C_RESULTADO")
+            community_liquidity_lines(block)
+        except Exception as error:
+            LOG.warning("Liquidez Community suplementar indisponível (%s)",type(error).__name__)
+            block = dict(scope="L5C_COMMUNITY_PARTIAL_OBSERVATIONAL_ONLY",authorization_operational=False,
+                         report_cut_s=as_of,state="NA_L5C_RESULTADO",modules={})
+        report["community_liquidity_v1"] = block
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)

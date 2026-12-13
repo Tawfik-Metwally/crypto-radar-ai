@@ -296,7 +296,39 @@ def markdown(report):
         lines.extend(trades_lines(report["microestrutura_trades_v1"]))
     if "btc_fundamentals_v1" in report:
         lines.extend(btc_fundamentals_lines(report["btc_fundamentals_v1"]))
+    if "community_liquidity_v1" in report:
+        lines.extend(community_liquidity_lines(report["community_liquidity_v1"]))
     return "\n".join(lines)
+
+
+def community_liquidity_lines(block):
+    lines=["","## Liquidez de stablecoins e ETH — revisão observada","",
+           "Coin Metrics Community: populações por ID do fornecedor, não oferta global reconciliada nem fluxo de USD.",
+           f"Dia: {block.get('latest_day','NA')}. Estado: {block.get('state','NA')}."]
+    modules=block["modules"]
+    for asset in ("usdt","usdc","eth","eth_cl"):
+        row=modules.get(asset,{})
+        fields=row.get("fields",{})
+        lines.append(f"### {asset.upper()} — {row.get('state','NA')}")
+        labels=[("SplyCur","Oferta registrada"),("PriceUSD","Preço diário USD"),
+                ("covered_value_usd","Valor da oferta coberta USD"),("daily_price_deviation_pct","Desvio da paridade diária %")]
+        if asset=="eth":
+            labels=[("SplyCur","Oferta registrada ETH"),("IssTotNtv","Emissão bruta ETH"),
+                    ("SplyBurntNtv","Queima de taxas-base ETH"),("issuance_minus_base_fee_burn_eth","Emissão menos queima observada (parcial)"),
+                    ("stock_minus_partial_flow_eth","Residual diagnóstico"),("net_issuance_reconciled_eth","Emissão líquida reconciliada")]
+        if asset=="eth_cl":
+            labels=[("SplyStkedNtv","Oferta staked registrada ETH")]
+        else:
+            for n in (1,7,30):
+                labels.extend([(f"supply_delta_{n}d",f"Variação oferta {n}d"),(f"supply_change_{n}d_pct",f"Variação oferta {n}d %")])
+                if asset!="eth":
+                    labels.extend([(f"covered_value_delta_{n}d_usd",f"Variação valor coberto {n}d USD"),
+                                   (f"covered_value_change_{n}d_pct",f"Variação valor coberto {n}d %")])
+        for key,label in labels:
+            value=fields.get(key,{}).get("value")
+            lines.append(f"- {label}: {value if value is not None else 'NA'}.")
+    lines.append("Oferta global reconciliada e proporção ativa em staking: NA. Variações exigem janelas contíguas; dados de revisão atual, não PIT.")
+    return lines
 
 
 def btc_fundamentals_lines(block):

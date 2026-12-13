@@ -31,7 +31,7 @@ _SOURCE_NAMES = ("fonte_nativa", "coinalyze")
 
 def collect_f5_local(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                      permissions=(), revisions=None, mode="FULL", enabled=False, run_id=None,
-                     verified_full=None, p04_scopes=(), book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None):
+                     verified_full=None, p04_scopes=(), book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None):
     """Delegate the existing runtime without activating any Phase 5 analysis."""
     from .incremental_delivery import collect_incremental_report
 
@@ -42,6 +42,8 @@ def collect_f5_local(directory, as_of, settings, source, *, portfolio, coinalyze
         options["trades_capture"] = trades_capture
     if btc_fundamentals_capture is not None:
         options["btc_fundamentals_capture"] = btc_fundamentals_capture
+    if community_liquidity_capture is not None:
+        options["community_liquidity_capture"] = community_liquidity_capture
     return collect_incremental_report(
         directory, as_of, settings, source, portfolio=portfolio, coinalyze_key=coinalyze_key, cmc_key=cmc_key,
         permissions=permissions, revisions=revisions, mode=mode, enabled=enabled, run_id=run_id,

@@ -1,11 +1,9 @@
-"""L5-C candidate, not enabled. Community provider-scoped observations.
-No executable entry point, live acquisition requires separate authorization.
-"""
+"""L5-C1 bounded Community observations for authorized private FULL."""
 from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,localcontext,ROUND_HALF_EVEN
 from fractions import Fraction
 from hashlib import sha256
-import json,re,time
+import json,re,time,sys
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler,Request,build_opener
@@ -14,6 +12,9 @@ HOST="https://community-api.coinmetrics.io/v4/"
 LICENSE="https://creativecommons.org/licenses/by-nc/4.0/"
 CAP=1024*1024
 SCOPE="L5C_COMMUNITY_PARTIAL_OBSERVATIONAL_ONLY"
+AUTHORITY="e09c358d8fad7659a9a63bdca0f12b2cb524cd88"
+AUTHORITY_S=1797188979
+COOLDOWN_S=6.1
 SPECS={
     "usdt":("SplyCur","PriceUSD"),
     "usdc":("SplyCur","PriceUSD"),
@@ -211,16 +212,19 @@ def calculate(asset,rows,latest,known):
             add("stock_minus_partial_flow_eth",d-partial if d is not None and partial is not None else None,"DIAGNOSTIC_RESIDUAL_NOT_EXHAUSTIVE_RECONCILIATION","ETH")
             # Even exact equality is insufficient to certify all burn/penalty components.
             add("net_issuance_reconciled_eth",None,"REQUIRES_EXHAUSTIVE_POPULATION","ETH","NA_POPULATION_NOT_RECONCILED")
-    return dict(fields=fields,valid_days=coverage,rows=len(rows))
+    basis={}
+    for offset in ((0,) if asset=="eth_cl" else (0,1,7,30)):
+        current=rows.get(latest-timedelta(days=offset),{})
+        basis[str(offset)]={m:str(current[m]) if current.get(m) is not None else None for m in SPECS[asset]}
+    return dict(fields=fields,valid_days=coverage,rows=len(rows),calculation_endpoints_rational=basis)
 
 
-def collect(cut,seconds,*,transport):
-    # Candidate cannot perform real I/O before an authorized runtime wrapper exists.
-    need(callable(transport) and 0<seconds<=12,"NA_AUTHORITY")
+def _collect(cut,seconds,*,transport):
+    need((transport is None or callable(transport)) and 0<seconds<=12,"NA_AUTHORITY")
     latest=datetime.fromtimestamp(cut,timezone.utc).date()-timedelta(days=1)
     client=Client(seconds,transport)
     out=dict(scope=SCOPE,authorization_operational=False,pit_historical=False,
-             report_cut_s=cut,latest_day=latest.isoformat(),source="Coin Metrics Community API",
+             report_cut_s=cut,authority=AUTHORITY,latest_day=latest.isoformat(),source="Coin Metrics Community API",
              license=LICENSE,population="PROVIDER_ASSET_ID_ONLY_NOT_RECONCILED_GLOBAL",
              max_requests=5,max_bytes=CAP,max_seconds=12,retry=False,modules={},
              global_stablecoin_supply=None,global_stablecoin_state="NA_POPULACAO_RECONCILIADA",
@@ -259,3 +263,39 @@ def collect(cut,seconds,*,transport):
         out["modules"].setdefault(asset,dict(state="NA_NOT_ATTEMPTED"))
     out.update(requests=client.requests,bytes_received=client.bytes)
     return out
+
+def collect(cut,seconds,*,transport):
+    need(callable(transport),"NA_AUTHORITY")
+    return _collect(cut,seconds,transport=transport)
+
+
+def after_btc_ok(block):
+    # Unknown/blocked previous access must not trigger another provider request.
+    if (type(block) is not dict or block.get("scope")!="L5B1_FULL_OBSERVATIONAL_ONLY"
+            or block.get("state")!="OBSERVATIONAL_RESULT" or block.get("authorization_operational") is not False
+            or type(block.get("requests")) is not int or not 1<=block["requests"]<=3
+            or type(block.get("modules")) is not dict or not block["modules"]):
+        return False
+    allowed={"OBSERVED_REVISION","NA_DEPENDENCIA","NA_CATALOG_LATEST","NA_CATALOG_365"}
+    return all(type(m) is dict and m.get("state") in allowed for m in block["modules"].values())
+
+
+def main():
+    need(len(sys.argv)==4 and sys.argv[1]=="--authorized-full-observational","NA_AUTHORITY")
+    cut,seconds=int(sys.argv[2]),float(sys.argv[3])
+    need(AUTHORITY_S<=cut<=int(time.time())<=cut+360 and 8.5<=seconds<=12,"NA_AUTHORITY")
+    # All legacy futures and BTC child are joined before the parent launches us.
+    # Wait a complete provider rate window within the new module's own budget.
+    start=time.monotonic()
+    time.sleep(COOLDOWN_S)
+    left=seconds-(time.monotonic()-start)
+    need(left>=2,"NA_BUDGET")
+    block=_collect(cut,left,transport=None)
+    block.update(rate_cooldown_s=COOLDOWN_S)
+    raw=json.dumps(block,sort_keys=True,separators=(",",":"),allow_nan=False)
+    need(len(raw.encode())<=32*1024,"NA_OUTPUT_CAP")
+    print(raw,flush=True)
+
+
+if __name__=="__main__":
+    main()
