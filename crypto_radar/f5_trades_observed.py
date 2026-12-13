@@ -55,6 +55,7 @@ class Budget:
         self.blocked = False
         self.requests = self.weight = self.bytes = self.rows = 0
         self.transport = transport or self.http
+        self.injected = transport is not None
 
     def http(self, symbol, endpoint, params):
         raw = bytearray()
@@ -94,6 +95,9 @@ class Budget:
                 raise NA("NA_VENUE_BLOCK") from None
             raise NA("NA_HTTP") from None
         need(type(raw) is bytes and len(raw)<CAP,"NA_RESPONSE_CAP")
+        if self.injected:
+            with self.lock:
+                self.bytes += len(raw)
         data=json.loads(raw,object_pairs_hook=unique)
         stamp=clock()
         need(type(data) is list and len(data)<=params["limit"],"NA_SCHEMA")
@@ -209,6 +213,53 @@ def collect(engine, cut, seconds, emit, *, transport=None):
             # Only bounded, complete per-market results are emitted. No trades or secret values.
             emit(dict(market="BINANCE:"+symbol,row=row))
     emit(dict(final=True,requests=budget.requests,weight=budget.weight,bytes_received=budget.bytes,agg_rows_received=budget.rows))
+
+
+def decode_frames(raw, cut, *, timed_out=False):
+    """Only accept complete, bound frames. No invented counters on a killed child."""
+    need(type(raw) is bytes and len(raw)<=50*1024,"NA_OUTPUT_CAP")
+    keys={"BINANCE:"+s for s in MARKETS}
+    out={m:dict(state="NA_PRAZO" if timed_out else "NA_L4_RESULTADO") for m in sorted(keys)}
+    seen=set()
+    final=None
+    lines=raw.splitlines()
+    if timed_out and raw and not raw.endswith(b"\n"):
+        lines=lines[:-1]
+    for line in lines:
+        item=json.loads(line,object_pairs_hook=unique)
+        need(type(item) is dict and final is None,"NA_L4_RESULTADO")
+        if item.get("final") is True:
+            need(set(item)=={"final","requests","weight","bytes_received","agg_rows_received"},"NA_L4_RESULTADO")
+            for key,cap in (("requests",40),("weight",160),("bytes_received",16*1024**2),("agg_rows_received",40000)):
+                need(type(item[key]) is int and 0<=item[key]<=cap,"NA_L4_RESULTADO")
+            final={k:v for k,v in item.items() if k!="final"}
+            continue
+        need(set(item)=={"market","row"} and item["market"] in keys-seen,"NA_L4_RESULTADO")
+        market,row=item["market"],item["row"]
+        need(type(row) is dict and type(row.get("state")) is str,"NA_L4_RESULTADO")
+        state=row["state"]
+        if state in ("CALCULADO_OBSERVACIONAL","SEM_VOLUME_CONFIRMADO"):
+            need(row["total_parity"] is True and type(row["side_parity"]) is bool
+                 and row["strict_state"]=="NA_GRADE"
+                 and row["start_s"]==cut//900*900-900 and row["end_s"]==cut//900*900
+                 and cut*1000000<=row["known_at_us"]<=row["decision_cut_us"]<=clock()
+                 and row["grid"]["method"]=="PREVIOUS_CLOSE_10BPS_DECIMAL_OBSERVED_AFTER_CUT"
+                 and row["grid"]["reference_end_s"]==row["start_s"]
+                 and row["grid"]["tick_validity"] is None and row["grid"]["pit"] is False
+                 and type(row["profile"]) is dict
+                 and ((row["side_parity"] and type(row["footprint"]) is dict and row["footprint_state"]==state)
+                      or (not row["side_parity"] and row["footprint"] is None and row["footprint_state"]=="NA_PARIDADE_LADO")),
+                 "NA_L4_RESULTADO")
+        else:
+            need(set(row)=={"state"} and state.startswith("NA_") and len(state)<=64,"NA_L4_RESULTADO")
+        out[market]=row
+        seen.add(market)
+    if not timed_out:
+        need(seen==keys and final is not None,"NA_L4_RESULTADO")
+    count=sum(row["state"] in ("CALCULADO_OBSERVACIONAL","SEM_VOLUME_CONFIRMADO") for row in out.values())
+    return dict(scope=SCOPE,authorization_operational=False,report_cut_s=cut,
+                state="OBSERVATIONAL_ONLY" if count else "NA_PRAZO" if timed_out else "NA_NO_VALID_WINDOW",
+                calculated=count,markets=out,counters=final,timed_out=timed_out,retry=False)
 
 
 def main():
