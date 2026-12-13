@@ -292,7 +292,28 @@ def markdown(report):
         lines.extend(order_book_lines(report["order_book_v1"]))
     if "slow_context_v1" in report:
         lines.extend(slow_context_lines(report["slow_context_v1"]))
+    if "microestrutura_trades_v1" in report:
+        lines.extend(trades_lines(report["microestrutura_trades_v1"]))
     return "\n".join(lines)
+
+
+def trades_lines(block):
+    lines = ["", "## Volume Profile e Footprint — observacional", "",
+             "Última janela 15m fechada no corte FULL. Grade decimal de 10 bps do fechamento anterior, observado posteriormente.",
+             "Não é grade histórica certificada nem sinal/execução; preços em USDT, VAH exclusivo, NA não é zero.",
+             f"Estado: {block.get('state', 'NA')}", "",
+             "| Mercado | VP | Footprint | POC central | VAL | VAH | Delta base (%) |",
+             "|---|---|---|---:|---:|---:|---:|"]
+    def shown(value):
+        return str(value) if value is not None else "NA"
+    for market, row in block["markets"].items():
+        profile = row.get("profile") or {}
+        footprint = row.get("footprint") or {}
+        lines.append(f"| {market} | {row.get('state', 'NA')} | {row.get('footprint_state', 'NA')} | "
+                     f"{shown(profile.get('poc_center'))} | {shown(profile.get('val'))} | "
+                     f"{shown(profile.get('vah'))} | {shown(footprint.get('delta_pct'))} |")
+    lines.append("Relógios, cobertura, grade e faixas principais: microestrutura_trades_v1 em radar.json.")
+    return lines
 
 
 def slow_context_lines(block):
