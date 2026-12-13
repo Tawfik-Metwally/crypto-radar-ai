@@ -575,7 +575,7 @@ def collect_pulse(directory, as_of, settings, source, *, portfolio, coinalyze_ke
 
 def collect_incremental_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                                permissions=(), revisions=None, mode="FULL", enabled=False, run_id=None,
-                               verified_full=None, p04_scopes=()):
+                               verified_full=None, p04_scopes=(), book_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     require(type(mode) is str and mode in MODES and type(enabled) is bool, "PARAMETROS_INVALIDOS")
     legacy_options = {"portfolio": portfolio, "coinalyze_key": coinalyze_key, "cmc_key": cmc_key,
@@ -600,5 +600,7 @@ def collect_incremental_report(directory, as_of, settings, source, *, portfolio,
         full_completion(**result, as_of=as_of, settings=settings, revisions=revisions, requested=mode, reason=reason,
                         run_id=run_id)
 
+    if book_capture is not None:
+        options["book_capture"] = book_capture
     return legacy.collect_report(directory, as_of, settings, source, on_full_complete=completed, informational=True,
                                  **legacy_options, **options)

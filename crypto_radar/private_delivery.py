@@ -22,9 +22,10 @@ from .parity import ObservedSpot, check_archive
 from .providers import coinalyze_spot, coinmarketcap
 from .providers.context import collect_context
 from .report import build_private_report, build_report, consolidate, normalize_p04_scopes, p04_metadata
-from .report_export import save_report
+from .report_export import order_book_lines, save_report
 from .report_quality import has_derivative_value, module_quality
 from .storage import write_json
+from .strategic_context import canonical_bytes
 
 
 LOG = logging.getLogger(__name__)
@@ -85,7 +86,8 @@ def dominance_gate(shares, cmc, now):
 
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
-                   permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False):
+                   permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False,
+                   book_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -152,6 +154,23 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
     report["sintese"] = consolidate(report)
     if informational:
         attach_full_evidence(report, spot.observed, as_of, settings)
+    # Only the authenticated private FULL launcher may supply this optional callback.
+    # After history/synthesis, before save_report and the existing manifest seal.
+    if book_capture is not None:
+        try:
+            book = book_capture(as_of, probe_deadline)
+            if (type(book) is not dict or book.get("scope") != "L3_FULL_OBSERVATIONAL_ONLY"
+                    or book.get("authorization_operational") is not False
+                    or book.get("report_cut_s") != as_of
+                    or len(canonical_bytes(book)) > 25 * 1024):
+                raise ValueError("NA_L3_RESULTADO")
+            # A malformed optional block must not break legacy markdown/export.
+            order_book_lines(book)
+        except Exception as error:
+            LOG.warning("Order Book suplementar indisponível (%s)", type(error).__name__)
+            book = dict(scope="L3_FULL_OBSERVATIONAL_ONLY", state="NA_L3_RESULTADO",
+                        report_cut_s=as_of, authorization_operational=False, markets={})
+        report["order_book_v1"] = book
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)

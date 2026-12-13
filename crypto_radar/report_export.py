@@ -288,7 +288,32 @@ def markdown(report):
         from .informational_evidence import informational_lines
 
         lines.extend(informational_lines(report["mercados"]))
+    if "order_book_v1" in report:
+        lines.extend(order_book_lines(report["order_book_v1"]))
     return "\n".join(lines)
+
+
+def order_book_lines(block):
+    lines = ["", "## Order Book Spot — observacional", "",
+             "Snapshots com relógio próprio, não sinal direcional, cotação atual ou garantia de execução.",
+             "Spread e slippage em bps; slippage vs melhor preço, sem taxas. Consulte radar.json para tempos e profundidade.",
+             f"Estado: {block.get('state', 'NA')}", "",
+             "| Mercado | Estado | Spread (bps) | Imbalance ±10 bps | Compra/Venda 2000 (bps) |",
+             "|---|---|---:|---:|---:|"]
+    def shown(value):
+        try:
+            return format(float(value), ".5g") if value is not None else "NA"
+        except (ValueError, TypeError, OverflowError):
+            return "NA"
+    for market, row in block.get("markets", {}).items():
+        metrics = (row.get("calculation") or {}).get("metricas") or {}
+        band = next((b for b in metrics.get("bandas", ()) if b.get("bps") == 10), {})
+        walks = {w["lado"]: w.get("slippage_bps") for w in metrics.get("walks", ())
+                 if w.get("referencia_quote") == "2000" and w.get("estado") == "COMPLETO"}
+        imbalance = shown(band.get("imbalance")) if band.get("imbalance") is not None else "NA (cobertura)"
+        lines.append(f"| {market} | {row.get('state', 'NA')} | {shown(metrics.get('spread_bps'))} | "
+                     f"{imbalance} | {shown(walks.get('BUY'))} / {shown(walks.get('SELL'))} |")
+    return lines
 
 
 def save_report(report, directory):
