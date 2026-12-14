@@ -298,6 +298,9 @@ def markdown(report):
         lines.extend(btc_fundamentals_lines(report["btc_fundamentals_v1"]))
     if "community_liquidity_v1" in report:
         lines.extend(community_liquidity_lines(report["community_liquidity_v1"]))
+    if "fet_fundamentals_v1" in report:
+        from .fet_full import lines as fet_lines
+        lines.extend(fet_lines(report["fet_fundamentals_v1"]))
     return "\n".join(lines)
 
 

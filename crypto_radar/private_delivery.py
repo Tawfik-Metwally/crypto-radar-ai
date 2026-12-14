@@ -87,7 +87,7 @@ def dominance_gate(shares, cmc, now):
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                    permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False,
-                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None):
+                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None, fet_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -231,6 +231,19 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
             block = dict(scope="L5C_COMMUNITY_PARTIAL_OBSERVATIONAL_ONLY",authorization_operational=False,
                          report_cut_s=as_of,state="NA_L5C_RESULTADO",modules={})
         report["community_liquidity_v1"] = block
+    if fet_capture is not None and informational:
+        from .fet_full import project, na, lines
+        try:
+            raw = fet_capture(as_of, probe_deadline)
+            if raw is None:
+                block = na(as_of, "NA_DIREITO_OU_ORCAMENTO")
+            else:
+                block = project(raw, as_of, int(time()))
+            lines(block)
+        except Exception as error:
+            LOG.warning("Fundamentos FET suplementares indisponíveis (%s)", type(error).__name__)
+            block = na(as_of)
+        report["fet_fundamentals_v1"] = block
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)
