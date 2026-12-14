@@ -1,0 +1,101 @@
+# Inactive template. For one private Data dispatch only after approval of the runner.
+name: FET PublicNode one-shot observational proof
+on:
+  workflow_dispatch:
+    inputs:
+      authorized:
+        description: One authorized read-only observation, included quota sufficient
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: radar-privado
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'Tawfik-Metwally/crypto-radar-data' && github.event.repository.private && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == '1' && inputs.authorized
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Tawfik-Metwally/crypto-radar-ai
+          ref: 768feb86ca00eea509343627203f6f5968059ea5
+          path: fixture
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /crypto_radar/__init__.py
+            /crypto_radar/fet_fundamentals.py
+            /crypto_radar/fet_probe.py
+      - name: Verify exact code and isolate
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -S -B - <<'PY'
+          import hashlib,os,shutil,stat
+          from pathlib import Path
+          pins={'crypto_radar/__init__.py':'a2e931b44169751d071f47851b886b15065d65aa',
+                'crypto_radar/fet_fundamentals.py':'50b08472e2fddc9600ea9469960354e88578dcb0',
+                'crypto_radar/fet_probe.py':'17f908fa5492be01fb2823fccde5881fc61e913e'}
+          root=Path('fixture').resolve(strict=True)
+          observed=set()
+          for p in root.rglob('*'):
+              rel=p.relative_to(root)
+              if rel.parts[0]=='.git': continue
+              st=p.lstat()
+              if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)): raise ValueError('nonregular')
+              if stat.S_ISREG(st.st_mode): observed.add(rel.as_posix())
+          if observed!=set(pins): raise ValueError('inventory')
+          dst=Path(os.environ['RUNNER_TEMP'])/'fet_isolated'
+          dst.mkdir(mode=0o700)
+          for name,oid in pins.items():
+              raw=(root/name).read_bytes()
+              if hashlib.sha1(f'blob {len(raw)}\0'.encode()+raw).hexdigest()!=oid: raise ValueError('pin')
+              out=dst/name
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(raw)
+          shutil.rmtree(root)
+          print('FET_INPUT_PIN_OK',len(pins))
+          PY
+      - name: One bounded read-only observation
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/fet_isolated"
+          set +e
+          timeout --kill-after=1s 20s env -i PATH="$PATH" LANG=C.UTF-8 python3 -I -S -B - <<'PY'
+          import json,sys,time,re
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()))
+          from crypto_radar.fet_probe import observe,https_get,CALL_CAP,BYTE_CAP,DEADLINE,HOST
+          started=time.monotonic()
+          count=0
+          received=0
+          def get(path,headers,timeout,cap):
+              global count,received
+              if count>=CALL_CAP or cap<=0: raise ValueError('budget exhausted')
+              count+=1
+              raw,pairs=https_get(path,headers,timeout,cap)
+              received+=len(raw)
+              return raw,pairs
+          try:
+              result=observe(get)
+              if count!=result['requests'] or count!=4 or received!=result['body_bytes'] or received>BYTE_CAP or result['elapsed_s']>DEADLINE:
+                  raise ValueError('proof bounds')
+              print('FET_RESULT',json.dumps(dict(result,scope='OBSERVATIONAL_PROOF_ONLY',authorization_operational=False,attempted_requests=count),sort_keys=True,allow_nan=False),flush=True)
+          except Exception as exc:
+              reason=type(exc).__name__
+              if type(exc) is ValueError and (re.fullmatch(r'HTTP_[1-5][0-9]{2}',str(exc)) or str(exc) in ('unproven response height','budget exhausted','response budget','body cap','missing block','block identity','future block','denomination','inconsistent pool and supply','duplicate JSON key','nonfinite JSON','unexpected content encoding','proof bounds')):
+                  reason=str(exc)
+              print('FET_RESULT',json.dumps(dict(status='NA_PROVA_FET',scope='OBSERVATIONAL_PROOF_ONLY',authorization_operational=False,reason=reason,source=HOST,attempted_requests=count,accepted_body_bytes=received,elapsed_s=time.monotonic()-started),sort_keys=True,allow_nan=False),flush=True)
+              sys.exit(1)
+          PY
+          rc=$?
+          set -e
+          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            echo 'FET_RESULT {"status":"NA_TIMEOUT","scope":"OBSERVATIONAL_PROOF_ONLY","authorization_operational":false,"attempted_requests":null}'
+          fi
+          exit "$rc"
