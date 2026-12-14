@@ -87,7 +87,7 @@ def dominance_gate(shares, cmc, now):
 
 def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_key=None, cmc_key=None,
                    permissions=(), revisions=None, on_full_complete=None, p04_scopes=(), informational=False,
-                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None, fet_capture=None):
+                   book_capture=None, slow_context=False, trades_capture=None, btc_fundamentals_capture=None, community_liquidity_capture=None, fet_capture=None, pendle_capture=None):
     scopes = normalize_p04_scopes(p04_scopes)
     spot = ObservedSpot(source)
     shared = Client(coinalyze_key) if coinalyze_key else None
@@ -244,6 +244,16 @@ def collect_report(directory, as_of, settings, source, *, portfolio, coinalyze_k
             LOG.warning("Fundamentos FET suplementares indisponíveis (%s)", type(error).__name__)
             block = na(as_of)
         report["fet_fundamentals_v1"] = block
+    if pendle_capture is not None and informational:
+        from .pendle_full import project, na, lines
+        try:
+            raw = pendle_capture(as_of, probe_deadline)
+            block = na(as_of, "NA_DIREITO_OU_ORCAMENTO") if raw is None else project(raw, as_of, int(time()))
+            lines(block)
+        except Exception as error:
+            LOG.warning("Fundamentos PENDLE suplementares indisponíveis (%s)", type(error).__name__)
+            block = na(as_of)
+        report["pendle_fundamentals_v1"] = block
     save_report(report, directory)
     write_json(directory / "kraken.json", kraken, indent=None)
     write_json(directory / "coinalyze.json", coinalyze, indent=None)

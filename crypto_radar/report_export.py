@@ -301,6 +301,9 @@ def markdown(report):
     if "fet_fundamentals_v1" in report:
         from .fet_full import lines as fet_lines
         lines.extend(fet_lines(report["fet_fundamentals_v1"]))
+    if "pendle_fundamentals_v1" in report:
+        from .pendle_full import lines as pendle_lines
+        lines.extend(pendle_lines(report["pendle_fundamentals_v1"]))
     return "\n".join(lines)
 
 
