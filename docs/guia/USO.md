@@ -62,6 +62,6 @@ O workflow público **Coleta do radar** permite execução manual e gera artefat
 | Fontes e direitos | [Fontes](../DATA_SOURCES.md), [permissões](../PERMISSOES_DADOS.md) |
 | Formatos e entrega | [Coleta para IA](../COLETA_PARA_IA.md), [entrega privada](../ENTREGA_PRIVADA.md) |
 | Validação | [Validação](../VALIDATION.md), [validação operacional](../VALIDACAO_OPERACIONAL.md) |
-| Referências anteriores | [README técnico histórico](../../README-HISTORICO.md), [status histórico](../PROJECT_STATUS.md), [roadmap técnico](../ROADMAP.md) |
+| Referências anteriores | [README técnico histórico](../historico/README-ANTERIOR.md), [status histórico](../PROJECT_STATUS.md), [roadmap técnico](../ROADMAP.md) |
 
 O README histórico preserva os comandos, parâmetros e exemplos anteriores. Níveis de preço de exemplos antigos não são sinais atuais; os documentos descrevem versões e escopos específicos.

@@ -2,13 +2,13 @@
 
 Radar técnico em Python para acompanhar o BTC de referência e medir a força relativa de ETH, PENDLE e FET. Os cálculos são determinísticos. O radar consulta APIs públicas de mercado e gera relatórios em português para leitura humana ou análise posterior no ChatGPT. A execução usa apenas a biblioteca padrão do Python.
 
-A camada de [swing spot](docs/SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão da 2.2](docs/REVISAO_2_2.md) documenta caminho até alvos, risco por entrada, dominância local e estudo de repiques. A [auditoria de refatoração](docs/REFATORACAO.md) reúne a arquitetura, as escolhas de reuso e as medições antes e depois.
+A camada de [swing spot](../SWING_SPOT.md) acrescenta regimes por horizonte, setups dos quatro ativos, ranking explicável e cenários condicionais. A [revisão da 2.2](../REVISAO_2_2.md) documenta caminho até alvos, risco por entrada, dominância local e estudo de repiques. A [auditoria de refatoração](../REFATORACAO.md) reúne a arquitetura, as escolhas de reuso e as medições antes e depois.
 
-A [validação operacional](docs/VALIDACAO_OPERACIONAL.md) reúne a matriz de cobertura analítica, o backtest dos sinais reais e a avaliação de fontes e bibliotecas.
+A [validação operacional](../VALIDACAO_OPERACIONAL.md) reúne a matriz de cobertura analítica, o backtest dos sinais reais e a avaliação de fontes e bibliotecas.
 
-O [guia de coleta para IA](docs/COLETA_PARA_IA.md) documenta o arquivo histórico compactado, a leitura de candles em formação, os retestes de 15min, 1h e 4h, os ciclos mensais e o acesso a cada fonte.
+O [guia de coleta para IA](../COLETA_PARA_IA.md) documenta o arquivo histórico compactado, a leitura de candles em formação, os retestes de 15min, 1h e 4h, os ciclos mensais e o acesso a cada fonte.
 
-A [entrega privada](docs/ENTREGA_PRIVADA.md) documenta a coleta sincronizada de Spot e Kraken Futures, a dominância da cesta, as séries licenciadas e as provas pelo conector. Consulte a [matriz de permissões](docs/PERMISSOES_DADOS.md) ao avaliar novas fontes.
+A [entrega privada](../ENTREGA_PRIVADA.md) documenta a coleta sincronizada de Spot e Kraken Futures, a dominância da cesta, as séries licenciadas e as provas pelo conector. Consulte a [matriz de permissões](../PERMISSOES_DADOS.md) ao avaliar novas fontes.
 
 ## Executar
 
@@ -33,7 +33,7 @@ python -m crypto_radar relatorio --estudo-repiques relatorios/estudo-repiques.js
 - Para ajustar os parâmetros, copie `config.exemplo.json` para `config.local.json` e passe `--config config.local.json` antes de `relatorio`.
 - `--derivativos` acrescenta funding, OI e CVD dos perpétuos Binance USDⓈ-M. `--derivativos kraken` usa o feed público da Kraken para os perpétuos de BTC, ETH, PENDLE e FET e acrescenta funding previsto e volume de liquidações. O CVD Binance Spot já está na coleta padrão.
 - `relatorios/historico.sqlite3` viabiliza a comparação com a coleta local anterior. Use `--historico` para manter a mesma base ao variar a pasta de saída.
-- `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](docs/ARCHITECTURE.md), [indicadores](docs/INDICATOR_METHODOLOGY.md), [regras dos sinais](docs/SIGNAL_RULES.md), [fontes](docs/DATA_SOURCES.md), [validação e replay](docs/VALIDATION.md) e [status por fase](docs/PROJECT_STATUS.md).
+- `sintese` consolida as evidências do cenário e aponta quais dados ainda faltam. Veja [arquitetura](../ARCHITECTURE.md), [indicadores](../INDICATOR_METHODOLOGY.md), [regras dos sinais](../SIGNAL_RULES.md), [fontes](../DATA_SOURCES.md), [validação e replay](../VALIDATION.md) e [status por fase](../PROJECT_STATUS.md).
 - `swing_trade`, `rotacao_mercado` e `cenarios_btc` trazem a leitura adicional de swing. `schemas/radar.schema.json` valida o novo contrato, incluindo relatórios anteriores da versão de arquivo 1.
 - `--dominancia` habilita o snapshot CoinGecko e o histórico SQLite de uso local. O relatório público segue separado. A chave Demo opcional vai em `COINGECKO_DEMO_API_KEY`.
 - `--exportar-series` grava o histórico local `relatorios/market_data.json.gz` e seu manifesto com cobertura, qualidade e SHA-256. O JSON descompactado segue `schemas/market_data.schema.json`. O workflow distribui o manifesto e o relatório resumido.
@@ -57,7 +57,7 @@ Fontes oficiais [Bitstamp OHLC](https://www.bitstamp.net/api/#tag/Market-info/op
 
 As regras são avaliadas em ordem de prioridade com o último fechamento Bitstamp de 1h. A confirmação também usa o último fechamento Bitstamp de 4h. As faixas em USD pertencem à configuração inicial da tese, com resistência em 61.000, suporte em 58.500–58.800 e invalidação em 55.000. Os estados classificam a leitura atual a cada execução.
 
-O exemplo usa `modo_niveis: "fixo"` para preservar essa tese. O modo `dinamico` usa pivôs e ATR anteriores ao candle avaliado. [Regras de níveis e invalidação](docs/SIGNAL_RULES.md#níveis).
+O exemplo usa `modo_niveis: "fixo"` para preservar essa tese. O modo `dinamico` usa pivôs e ATR anteriores ao candle avaliado. [Regras de níveis e invalidação](../SIGNAL_RULES.md#níveis).
 
 | Estado | Critério padrão |
 | --- | --- |
@@ -109,7 +109,7 @@ Em PowerShell, defina `$env:RUN_LIVE_TESTS = '1'` e `$env:RUN_LIVE_FUTURES = '1'
 - O workflow **CI** executa os testes offline no Python 3.11 e 3.13. O workflow **Coleta do radar** admite execução manual e anexa os dois relatórios ao resultado, com retenção de sete dias. A coleta informa falha em caso de cobertura parcial e preserva os arquivos para diagnóstico.
 - Para testar Futures no executor do GitHub, marque **Incluir funding, open interest e CVD Futures** ao clicar em **Run workflow** e selecione a fonte. A Kraken é a opção padrão. A Binance Futures retornou HTTP 451 no runner hospedado testado. Com a Kraken, o artefato do repositório público informa a cobertura da fonte. Para obter os valores completos para uso pessoal, execute `python -m crypto_radar relatorio --derivativos kraken` ou use um executor com saída de acesso restrito. [Avisos de uso da API Kraken](https://docs-legacy.kraken.com/api/docs/guides/global-intro/#notices).
 - O GitHub restaura o SQLite compacto de uma execução recente e publica o histórico de comparação com retenção de sete dias. A coleta local mantém sua própria base.
-- A coleta recorrente está suspensa. Para obter a entrega completa, acione **Coleta privada do radar → Run workflow** no repositório privado. Confira `referencia_utc` e o fechamento do candle no relatório antes de iniciar a análise. [Entrega privada](docs/ENTREGA_PRIVADA.md).
+- A coleta recorrente está suspensa. Para obter a entrega completa, acione **Coleta privada do radar → Run workflow** no repositório privado. Confira `referencia_utc` e o fechamento do candle no relatório antes de iniciar a análise. [Entrega privada](../ENTREGA_PRIVADA.md).
 - A leitura sob demanda pelo GitHub foi verificada no Codex. O conector localizou e baixou o artefato da execução manual. Em outro chat, a recuperação depende das operações e permissões do conector disponível. Também é possível anexar o JSON baixado da execução. Um fluxo via Gmail acrescentaria um canal de entrega e permissões de leitura em uma caixa de e-mail.
 
-Licença [MIT](LICENSE).
+Licença [MIT](../../LICENSE).
