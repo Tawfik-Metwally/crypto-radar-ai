@@ -1,119 +1,101 @@
 # Crypto Radar AI
 
+[Português](README.md) · [English](README.en.md)
+
 [![CI](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB)](docs/guia/USO.md)
+[![MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-Radar de mercado cripto em Python. Coleta candles de APIs públicas, calcula indicadores de forma determinística e gera um relatório em Markdown e JSON com evidências, horários e lacunas explícitas. É um projeto de pesquisa e simulação, sem dinheiro real e sem execução de ordens.
+**Motor de análise de mercado em Python, desenvolvido com engenharia assistida por IA e memória de projeto versionada.**
 
-**Python 3.11+ · biblioteca padrão no núcleo · SQLite · JSON Schema · GitHub Actions · licença MIT**
+Integra APIs, normaliza séries temporais, calcula indicadores e gera relatórios com evidências, horários e lacunas explícitas. Apoia a pesquisa de estratégias e a simulação de operações, sem dinheiro real.
 
----
+**Python · SQLite · JSON Schema · unittest · GitHub Actions**
 
-## Em um minuto
+| Ativos | Mercados spot | Períodos | CI de referência |
+| :---: | :---: | :---: | :---: |
+| 4 | 5 | 9 | 437 casos |
+| BTC, ETH, PENDLE, FET | Bitstamp e Binance | 5 min a 1 mês | 434 aprovados, 3 opt-in ignorados |
 
-- **O que faz.** Acompanha o BTC (Bitstamp e Binance) como referência e mede ETH, PENDLE e FET contra ele, do intradiário ao semanal.
-- **Como calcula.** RSI e ATR de Wilder, EMA, MACD, volume relativo, força relativa contra o BTC, pivôs, estrutura de mercado (BOS/CHoCH) e divergências. A mesma entrada gera sempre o mesmo resultado.
-- **O que entrega.** `radar.md` para leitura humana e `radar.json` validado por JSON Schema, com fonte, horário UTC e motivo de cada dado ausente.
-- **Como foi testado.** Mais de 400 testes com `unittest`, todos offline, e CI em Python 3.11 e 3.13.
-- **Como foi construído.** Com assistência de IA em papéis separados e uma memória de projeto independente de modelo ([detalhes abaixo](#como-este-projeto-é-construído)).
+45 combinações de mercado e período esperadas; a disponibilidade depende da fonte. [Evidências e escopo](docs/guia/EVOLUCAO.md).
 
-## Executar
+## Demonstração
 
-Na raiz do repositório, com Python 3.11 ou superior. O núcleo não tem dependências externas.
+Markdown para leitura humana e JSON estruturado para análise por programas. O score é descritivo, não uma probabilidade de lucro.
+
+**Candidato editorial:** o exemplo sintético gerado pelo motor será incorporado após validação técnica. [Demonstração offline](docs/demonstracao/README.md).
+
+## Executar e testar
+
+Na raiz do repositório clonado, com Python 3.11+. O núcleo da CLI usa a biblioteca padrão.
 
 ```sh
-python -m crypto_radar relatorio            # consulta APIs públicas e grava em relatorios/
-python -m crypto_radar relatorio --derivativos kraken   # acrescenta funding, open interest e CVD
-python -m crypto_radar --help               # outros comandos (pulso, replay, repiques, validar-rsi)
+python -m crypto_radar --config config.demo.json relatorio
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
 ```
 
-Os testes rodam sem acesso à rede. Os que consultam APIs reais só rodam se você ativar `RUN_LIVE_TESTS=1`.
+A primeira linha consulta APIs públicas e grava em `relatorios/`. Os testes padrão não precisam dessas APIs. A configuração demo ainda será adicionada nesta branch candidata. [Guia técnico](docs/guia/USO.md).
 
-```sh
-pip install -r requirements-dev.txt         # só jsonschema, para validar o schema nos testes
-python -m unittest discover -s tests
-```
-
-## Exemplo de saída
-
-Trecho real do `radar.md` gerado em 16/12/2026 (ilustração do formato, não é recomendação).
-
-```text
-Referência UTC 2026-12-16T02:27:41Z
-Cobertura de candles fechados 45/45
-
-| Ativo | Regime macro                 | Leitura do setup           | Referência 1h | Stop técnico | Espaço técnico | Score |
-| BTC   | POSSÍVEL TRANSIÇÃO DE REGIME | ESPERA — SEM SETUP         | 44.553,12     | 43.096,32    | 3,52%          | 49,43 |
-| ETH   | POSSÍVEL TRANSIÇÃO DE REGIME | ESPERA — SETUP EM FORMAÇÃO | 1.390,60      | 1.355,13     | 5,51%          | 49,40 |
-
-- Divergência altista ativa · VERIFICADO E NÃO ATINGIDO
-- CVD Spot positivo · VERIFICADO E ATINGIDO
-- Stop e invalidação disponíveis · NÃO VERIFICADO
-```
-
-Cada critério aparece como atingido, não atingido ou não verificado. Um dado ausente nunca vira zero.
-
-## Arquitetura do motor
+## Arquitetura do software
 
 ```mermaid
 flowchart LR
-    A["APIs públicas<br/>Bitstamp, Binance, Kraken"] --> B["market<br/>candles normalizados em UTC"]
-    B --> C["analysis · indicators<br/>structure · divergence"]
-    C --> D["swing<br/>regime, setup, cenários"]
-    D --> E["report<br/>radar.md e radar.json"]
-    E --> F["history<br/>SQLite e comparação entre coletas"]
+    S["APIs spot"] --> M["market<br/>Normalização UTC"]
+    M --> C["analysis · indicators<br/>structure · divergence"]
+    C --> W["swing<br/>Cenários e risco"]
+    F["Derivativos opcionais"] --> R["report"]
+    W --> R
+    R --> H[("history<br/>SQLite")]
+    H --> E["report_export<br/>JSON e Markdown"]
+    R --> E
 ```
 
-| Módulo | Responsabilidade |
+| Camada | Módulos |
 | --- | --- |
-| `market` | Clientes HTTP, normalização de candles e fronteiras de período em UTC |
-| `analysis`, `indicators` | RSI e ATR de Wilder, EMA, MACD, volume relativo, força relativa, pivôs |
-| `structure`, `divergence` | Tendência por pivôs, rompimentos e divergências com horário de confirmação |
-| `swing` | Regime por horizonte, níveis técnicos, cenários e ranking explicável |
-| `report` | Coleta paralela dos mercados, consolidação e gravação dos relatórios |
-| `history`, `replay` | Comparação com coletas anteriores em SQLite e replay dos estados de 1h |
-| `storage` | Escrita atômica, o arquivo completo é gravado antes de substituir o destino |
-| `paper*` | Carteira simulada que só avança com candles já fechados |
+| Coleta e qualidade | [market](crypto_radar/market.py), [report_quality](crypto_radar/report_quality.py) |
+| Indicadores e causalidade | [analysis](crypto_radar/analysis.py), [indicators](crypto_radar/indicators.py), [structure](crypto_radar/structure.py), [divergence](crypto_radar/divergence.py) |
+| Cenários e ranking | [swing](crypto_radar/swing.py), [rotation](crypto_radar/rotation.py) |
+| Relatórios e persistência | [report](crypto_radar/report.py), [report_export](crypto_radar/report_export.py), [history](crypto_radar/history.py), [storage](crypto_radar/storage.py) |
+| Simulação e replay | [paper_runner](crypto_radar/paper_runner.py), [paper_integrity](crypto_radar/paper_integrity.py), [replay](crypto_radar/replay.py) |
 
-Algumas decisões que valem citar.
+Cálculos determinísticos sob entradas, configuração e corte equivalentes; eventos confirmados separados de informações preliminares; proveniência por mercado/período; escrita atômica por arquivo. O [JSON Schema](schemas/radar.schema.json) é exercitado por testes, não validado automaticamente em toda execução.
 
-- **Determinismo e causalidade.** Indicadores usam só candles fechados, e eventos como divergências carregam o horário em que foram confirmados, para evitar lookahead.
-- **Proveniência.** Cada número traz mercado, endpoint e horário. Cobertura e qualidade de cada módulo aparecem separadas.
-- **Contratos versionados.** `schemas/radar.schema.json` valida o relatório e continua aceitando a versão anterior do arquivo.
-- **Validação externa.** Um estudo walk-forward com Freqtrade em [`experiments/open_source`](experiments/open_source/README.md) checa a auditoria temporal com uma ferramenta de mercado.
+## Engenharia assistida por IA
 
-## Como este projeto é construído
-
-O motor é Python puro e determinístico, sem chamadas a modelos de IA em tempo de execução. A IA entra no processo de desenvolvimento.
+O motor não chama modelos de linguagem para calcular indicadores. A IA apoia o desenvolvimento e a interpretação de evidências em sessões especializadas, não em um orquestrador multiagente no software.
 
 ```mermaid
 flowchart TD
-    U["Eu<br/>objetivos, aprovação e decisões"] --> C["Coordenador<br/>pesquisa e especificação"]
-    C --> I["Implementador<br/>código e testes"]
-    I --> A["Auditor<br/>revisão independente"]
+    U["Autor e responsável<br/>Objetivos, revisão e decisões"] --> C["Coordenação<br/>Pesquisa e contrato"]
+    C --> I["Implementação<br/>Código e testes"]
+    I --> A["Revisão e auditoria<br/>Evidências e limites"]
     A --> U
-    K[("Repositório de conhecimento<br/>contexto, decisões, estado, prompts")] -.-> C
-    K -.-> I
-    K -.-> A
+    C --> K[("Knowledge privado<br/>Decisões, prompts, checkpoints")]
+    I --> K
+    A --> K
+    K --> N["Nova sessão autorizada<br/>Retoma papel e contexto"]
 ```
 
-**Papéis separados.** Uso o ChatGPT em conversas separadas, cada uma com um papel fixo. Uma conversa planeja e especifica, outra implementa e testa, e outra audita a entrega sem ter participado dela. Quem implementa não aprova o próprio trabalho.
+Como autor, defino objetivos, questiono propostas, comparo alternativas, reviso entregas e decido sobre mudanças materiais. Organizei uma memória externa no GitHub para permitir a continuidade entre sessões e modelos compatíveis, sem depender exclusivamente do histórico de um chat.
 
-**Custo controlado.** Quase tudo roda em modo chat, sem custo de API. O modo agente só entra quando o chat não consegue fazer a tarefa.
+[Conheça o método, a divisão de tarefas e exemplos de continuidade](docs/guia/METODO.md).
 
-**Memória fora do modelo.** As conversas de IA chegam a um limite e perdem o contexto. Para não depender disso, cada papel registra o andamento num repositório privado de conhecimento, com o contexto do projeto, o registro de decisões, o estado atual, o backlog e um prompt padrão por papel. Quando uma conversa acaba, eu abro outra, envio esse prompt e o agente assume o papel e continua de onde o anterior parou. Como o papel está nos arquivos e não no modelo, qualquer IA consegue fazer essa função.
+## Estado e maturidade
 
-Eu defino os objetivos, reviso cada entrega e decido o que entra no código. [Mais sobre os papéis e os limites de acesso.](docs/guia/EQUIPE.md)
+| Nível | Situação |
+| --- | --- |
+| Implementado | Coleta, indicadores, histórico, simulação e extensões analíticas |
+| Validado tecnicamente | Cálculos, integração, integridade e recuperação em escopos definidos |
+| Implantado | Motor público e rotinas privadas selecionadas; cobertura variável |
+| Validado cientificamente | Vantagem econômica da estratégia ainda não demonstrada |
 
-## Estado do projeto
+O [benchmark walk-forward com Freqtrade](experiments/open_source/README.md) exemplifica pesquisa temporal; não comprova a estratégia completa. [Oito fases e evidências](docs/guia/EVOLUCAO.md).
 
-- **Pronto e testado.** Coleta, indicadores, estrutura de mercado, relatórios, histórico SQLite, derivativos opcionais e carteira simulada.
-- **Em pesquisa.** Fontes adicionais de contexto, coleta incremental para um ambiente privado e um protocolo de replay cego para testar decisões sem informação futura.
-- **Ainda não demonstrado.** Que a estratégia gere vantagem econômica. Testes de cálculo e simulações não provam rentabilidade.
+## Documentação
 
-O código público fica separado dos dados licenciados, das decisões da carteira simulada e das evidências experimentais, que ficam em repositórios privados.
+[Para iniciantes](docs/guia/COMO_FUNCIONA.md) · [Método](docs/guia/METODO.md) · [Fases e validação](docs/guia/EVOLUCAO.md) · [Guia técnico](docs/guia/USO.md) · [Changelog](CHANGELOG.md)
 
-## Mais documentação
+[Licença MIT](LICENSE) · [Fontes](docs/DATA_SOURCES.md) · [Permissões de dados](docs/PERMISSOES_DADOS.md)
 
-[Como funciona, para quem não é da área](docs/guia/COMO_FUNCIONA.md) · [Fases e validação](docs/guia/EVOLUCAO.md) · [Guia técnico](docs/guia/USO.md) · [Metodologia dos indicadores](docs/INDICATOR_METHODOLOGY.md) · [Fontes](docs/DATA_SOURCES.md) · [Permissões de dados](docs/PERMISSOES_DADOS.md)
-
-*Projeto de pesquisa e simulação educacional. Não é serviço de investimento nem promessa de retorno.*
+Código aberto não concede direitos de redistribuição de dados de terceiros. Projeto de pesquisa e simulação, sem ordens reais nem promessa de retorno.
