@@ -13,14 +13,14 @@ python -m crypto_radar --help
 python -m crypto_radar --config config.demo.json relatorio
 ```
 
-A configuração `config.demo.json` é parte da entrega técnica prevista nesta branch candidata. Ela usará níveis dinâmicos causais e cenários percentuais; poderá resultar em ausência de níveis ou invalidação legítima. Sem `--config`, a CLI usa os padrões fixos históricos de `Settings`. O `config.exemplo.json` também contém níveis e cenários absolutos de uma tese histórica, não parâmetros atuais de negociação. A configuração operacional permanece inalterada.
+A configuração `config.demo.json` usa níveis dinâmicos causais e apenas cenários percentuais (`swing_cenarios_preco_btc` vazio). Pode resultar em ausência de níveis ou invalidação legítima. Sem `--config`, a CLI usa os padrões fixos históricos de `Settings`. O `config.exemplo.json` também contém níveis e cenários absolutos de uma tese histórica, não parâmetros atuais de negociação. A configuração operacional permanece inalterada.
 
 A geração do relatório consulta APIs públicas e depende de conectividade e disponibilidade da fonte. Não executa ordens reais.
 
 ## Comandos úteis
 
 ```sh
-# Relatório com a configuração demo (entrega técnica prevista)
+# Relatório com a configuração demo
 python -m crypto_radar --config config.demo.json relatorio
 
 # Cobertura de dados e derivativos complementares
@@ -36,7 +36,7 @@ python -m unittest discover -s tests -v
 
 Os três testes de integração real são opt-in independentes: `RUN_LIVE_TESTS=1` (spot), `RUN_LIVE_FUTURES=1` (Binance Futures), `RUN_LIVE_KRAKEN=1` (Kraken Futures). Deixe-os desativados na avaliação offline. O JSON Schema é validado por testes; a CLI não faz essa validação formal a cada relatório.
 
-Para reproduzir a demonstração sintética sem APIs, consulte [a demonstração](../demonstracao/README.md).
+Para reproduzir a demonstração sintética sem APIs, execute `python docs/demonstracao/gerar_demonstracao.py`. Detalhes em [demonstração](../demonstracao/README.md).
 
 ## Saídas
 

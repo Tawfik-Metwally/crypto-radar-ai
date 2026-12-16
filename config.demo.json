@@ -1,0 +1,33 @@
+{
+  "historico": 250,
+  "minimo_rsi": 100,
+  "janela_volume": 20,
+  "janela_forca": 12,
+  "janela_pivos": 60,
+  "lados_pivo": 2,
+  "resistencia_usd": 61000,
+  "suporte_inferior_usd": 58500,
+  "suporte_superior_usd": 58800,
+  "invalidacao_usd": 55000,
+  "rsi_alerta": 50,
+  "rsi_confirmacao": 55,
+  "volume_confirmacao": 1.2,
+  "modo_niveis": "dinamico",
+  "swing_objetivo_pct": 10,
+  "swing_atr_stop": 1,
+  "swing_atr_extensao": 2,
+  "swing_taxa_lado_pct": 0.1,
+  "swing_slippage_lado_pct": 0.05,
+  "swing_rr_minimo": 1.5,
+  "swing_cenarios_relativos_pct": [-5, 0, 5],
+  "swing_cenarios_preco_btc": [],
+  "swing_pesos": {
+    "estrutura": 25,
+    "relativa_longa": 20,
+    "relativa_curta": 10,
+    "cvd_spot": 15,
+    "espaco_tecnico": 15,
+    "risco_retorno": 10,
+    "liquidez": 5
+  }
+}

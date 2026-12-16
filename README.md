@@ -23,7 +23,17 @@ Integra APIs, normaliza séries temporais, calcula indicadores e gera relatório
 
 Markdown para leitura humana e JSON estruturado para análise por programas. O score é descritivo, não uma probabilidade de lucro.
 
-**Candidato editorial:** o exemplo sintético gerado pelo motor será incorporado após validação técnica. [Demonstração offline](docs/demonstracao/README.md).
+**Dados sintéticos.** Trecho fiel de [`radar-exemplo.md`](docs/demonstracao/radar-exemplo.md), gerado pelo motor com séries fictícias e corte fixo em 2026-12-01T12:00:00Z. Não descreve nenhum mercado real.
+
+| Ativo | Regime macro | Leitura do setup | Referência 1h | Stop técnico | Invalidação | Espaço técnico | Score |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PENDLE | LATERALIZAÇÃO | ESPERA — SETUP EM FORMAÇÃO | 4,236 | 4,132 | 4,051 | 1,98% | 78,17 |
+| FET | TENDÊNCIA PRIMÁRIA BAIXISTA | ALERTA ALTISTA INICIAL | 1,0848 | 1,0619 | 1,0602 | 0,40% | 55,20 |
+| ETH | TENDÊNCIA PRIMÁRIA ALTISTA | ESPERA — SETUP EM FORMAÇÃO | 2.881,14 | 2.860,54 | 2.834,63 | 0,08% | 47,83 |
+| BTC | LATERALIZAÇÃO | ESPERA — SEM SETUP | 72.774,02 | 71.499,74 | 70.955,87 | 0,77% | 45,97 |
+
+
+Cada leitura vem acompanhada de entradas condicionais, alvos, caminho até o objetivo e critérios marcados como atingidos, não atingidos ou não verificados. Para reproduzir sem rede, execute `python docs/demonstracao/gerar_demonstracao.py`. [Detalhes da demonstração e recorte JSON](docs/demonstracao/README.md).
 
 ## Executar e testar
 
@@ -35,7 +45,7 @@ python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
-A primeira linha consulta APIs públicas e grava em `relatorios/`. Os testes padrão não precisam dessas APIs. A configuração demo ainda será adicionada nesta branch candidata. [Guia técnico](docs/guia/USO.md).
+A primeira linha consulta APIs públicas e grava em `relatorios/`. O `config.demo.json` usa níveis dinâmicos e não tem cenários de preço absolutos; sem `--config`, valem os padrões históricos de `Settings`. Os testes padrão não precisam de rede, e os três testes externos são opt-in. [Guia técnico](docs/guia/USO.md).
 
 ## Arquitetura do software
 

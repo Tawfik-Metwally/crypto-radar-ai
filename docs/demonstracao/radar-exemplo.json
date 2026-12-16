@@ -1,0 +1,338 @@
+{
+  "versao": 1,
+  "versao_algoritmo": "2.2",
+  "referencia_utc": "2026-12-01T12:00:00Z",
+  "versoes_metodologia": {
+    "tecnico": "2.0",
+    "ohlcv": "1.0",
+    "rsi14": "1.0",
+    "macd": "1.0",
+    "atr14": "1.0",
+    "estrutura": "1.0",
+    "cvd_spot": "1.0",
+    "swing_trade": "2.0",
+    "rotacao_mercado": "2.0",
+    "cenarios_btc": "2.0",
+    "dominancia": "1.0"
+  },
+  "cobertura": {
+    "atualizados": 45,
+    "esperados": 45
+  },
+  "cobertura_modulos": {
+    "tecnico_principal": {
+      "atualizados": 25,
+      "esperados": 25
+    },
+    "tecnico_intradiario": {
+      "atualizados": 15,
+      "esperados": 15
+    },
+    "tecnico_mensal": {
+      "atualizados": 5,
+      "esperados": 5
+    }
+  },
+  "radar_btc": {
+    "mercado": "BITSTAMP:BTCUSD",
+    "periodo_base": "1h",
+    "periodo_confirmacao": "4h",
+    "estado": "ALERTA ALTISTA INICIAL",
+    "motivo": "RSI14 cruzou o gatilho ou houve rompimento da linha superior com RSI forte.",
+    "niveis": {
+      "modo": "dinamico",
+      "estado": "CONFIRMADO",
+      "resistencia_usd": 72862.20046976513,
+      "suporte_inferior_usd": 72064.96403429218,
+      "suporte_superior_usd": 72207.1544218336,
+      "invalidacao_usd": 71496.20248412648,
+      "atr_anterior": 568.7615501657003,
+      "topo": {
+        "inicio_utc": "2026-12-01T08:00:00Z",
+        "preco": 72862.20046976513,
+        "tipo": "topo",
+        "confirmado_em_utc": "2026-12-01T11:00:00Z"
+      },
+      "fundo": {
+        "inicio_utc": "2026-12-01T07:00:00Z",
+        "preco": 72064.96403429218,
+        "tipo": "fundo",
+        "confirmado_em_utc": "2026-12-01T10:00:00Z"
+      },
+      "disponiveis_em_utc": "2026-12-01T11:00:00Z"
+    }
+  },
+  "swing_trade": {
+    "versao_metodologia": "2.0",
+    "estado": "ATUALIZADO",
+    "referencia_utc": "2026-12-01T12:00:00Z",
+    "objetivo_pct": 10,
+    "escopo": "Swing spot de dias a semanas",
+    "ranking": {
+      "pesos": {
+        "estrutura": 25,
+        "relativa_longa": 20,
+        "relativa_curta": 10,
+        "cvd_spot": 15,
+        "espaco_tecnico": 15,
+        "risco_retorno": 10,
+        "liquidez": 5
+      },
+      "qualidade_setup": [
+        {
+          "ativo": "PENDLE",
+          "score": 78.17298238413814,
+          "cobertura_pesos": 1.0,
+          "contribuicoes": {
+            "estrutura": 25.0,
+            "relativa_longa": 15.108361811778911,
+            "relativa_curta": 5.019859012511801,
+            "cvd_spot": 7.516831924776162,
+            "espaco_tecnico": 11.506784124979319,
+            "risco_retorno": 10.0,
+            "liquidez": 4.021145510091946
+          },
+          "penalidade_lacunas": 0.0,
+          "componentes_ausentes": []
+        },
+        {
+          "ativo": "FET",
+          "score": 55.19898325264145,
+          "cobertura_pesos": 1.0,
+          "contribuicoes": {
+            "estrutura": 12.5,
+            "relativa_longa": 6.23748755161281,
+            "relativa_curta": 4.503783866833293,
+            "cvd_spot": 7.51463195609131,
+            "espaco_tecnico": 10.660661252501896,
+            "risco_retorno": 9.845161362197267,
+            "liquidez": 3.93725726340487
+          },
+          "penalidade_lacunas": 0.0,
+          "componentes_ausentes": []
+        },
+        {
+          "ativo": "ETH",
+          "score": 47.82942935680615,
+          "cobertura_pesos": 1.0,
+          "contribuicoes": {
+            "estrutura": 6.25,
+            "relativa_longa": 7.750031907526681,
+            "relativa_curta": 2.653819986039691,
+            "cvd_spot": 7.51216308385423,
+            "espaco_tecnico": 9.665340534663553,
+            "risco_retorno": 10.0,
+            "liquidez": 3.9980738447219943
+          },
+          "penalidade_lacunas": 0.0,
+          "componentes_ausentes": []
+        },
+        {
+          "ativo": "BTC",
+          "score": 45.97335432523045,
+          "cobertura_pesos": 1.0,
+          "contribuicoes": {
+            "estrutura": 0.0,
+            "relativa_longa": 10.0,
+            "relativa_curta": 5.0,
+            "cvd_spot": 7.567583300663516,
+            "espaco_tecnico": 9.443152431316348,
+            "risco_retorno": 10.0,
+            "liquidez": 3.962618593250586
+          },
+          "penalidade_lacunas": 0.0,
+          "componentes_ausentes": []
+        }
+      ],
+      "potencial_tecnico": [
+        {
+          "ativo": "PENDLE",
+          "valor": 15.342378833305759
+        },
+        {
+          "ativo": "FET",
+          "valor": 14.214215003335863
+        },
+        {
+          "ativo": "ETH",
+          "valor": 12.887120712884737
+        },
+        {
+          "ativo": "BTC",
+          "valor": 12.590869908421798
+        }
+      ],
+      "entrada_ajustada_ao_risco": [
+        {
+          "ativo": "PENDLE",
+          "valor": 8.172766814549153
+        },
+        {
+          "ativo": "ETH",
+          "valor": 8.122707130765626
+        },
+        {
+          "ativo": "BTC",
+          "valor": 5.982633283533397
+        },
+        {
+          "ativo": "FET",
+          "valor": 3.9380645448789067
+        }
+      ],
+      "forca_relativa": [
+        {
+          "ativo": "PENDLE",
+          "valor": 10.216723623557822
+        },
+        {
+          "ativo": "BTC",
+          "valor": 0.0
+        },
+        {
+          "ativo": "ETH",
+          "valor": -4.499936184946635
+        },
+        {
+          "ativo": "FET",
+          "valor": -7.525024896774379
+        }
+      ],
+      "estrutura_swing": [
+        {
+          "ativo": "PENDLE",
+          "valor": 1.0
+        },
+        {
+          "ativo": "FET",
+          "valor": 0.5
+        },
+        {
+          "ativo": "ETH",
+          "valor": 0.25
+        },
+        {
+          "ativo": "BTC",
+          "valor": 0.0
+        }
+      ],
+      "qualidade_evidencias": [
+        {
+          "ativo": "BTC",
+          "valor": 1.0
+        },
+        {
+          "ativo": "ETH",
+          "valor": 1.0
+        },
+        {
+          "ativo": "FET",
+          "valor": 1.0
+        },
+        {
+          "ativo": "PENDLE",
+          "valor": 1.0
+        }
+      ],
+      "entrada_atual": [
+        {
+          "ativo": "ETH",
+          "distancia_atr_1h": 0.0
+        },
+        {
+          "ativo": "FET",
+          "distancia_atr_1h": 0.47033662113712704
+        },
+        {
+          "ativo": "BTC",
+          "distancia_atr_1h": 0.754473030522382
+        },
+        {
+          "ativo": "PENDLE",
+          "distancia_atr_1h": 1.6286791647639618
+        }
+      ],
+      "primeiro_no_score": "PENDLE",
+      "lideres_na_sensibilidade": [
+        "PENDLE"
+      ],
+      "lideranca_instavel": false,
+      "liderancas_por_perturbacao": {
+        "PENDLE": 135
+      },
+      "configuracoes_sensibilidade": 135,
+      "candidatos_criterios": [],
+      "melhor_candidato": null,
+      "metodologia": "Heurística 0–100 com cobertura e penalidade separadas. Grade simultânea de pesos em ±20% e exclusão de um componente."
+    },
+    "limitacoes": [
+      "Score heurístico sem calibração fora da amostra.",
+      "A classificação central usa candles fechados.",
+      "Dominância, derivativos e dados institucionais ficam fora do score nesta versão."
+    ]
+  },
+  "qualidade": {
+    "referencia_utc": "2026-12-01T12:00:00Z",
+    "ohlcv": {
+      "atualizados": 45,
+      "esperados": 45
+    },
+    "rsi14": {
+      "disponiveis": 45,
+      "esperados": 45
+    },
+    "estrutura": {
+      "disponiveis": 45,
+      "esperados": 45
+    },
+    "divergencia_rsi14": {
+      "pares_avaliados": 545,
+      "periodos_avaliados": 45,
+      "esperados": 45
+    },
+    "cvd_spot_4h": {
+      "disponiveis": 4,
+      "esperados": 4
+    },
+    "forca_relativa": {
+      "pares": 6,
+      "fonte": "Binance Spot"
+    },
+    "derivativos": {
+      "estado_coleta": "INCONCLUSIVO",
+      "modo": null,
+      "acesso_api": "NÃO VERIFICADO",
+      "indicadores_validados": null,
+      "valores_recuperados": false,
+      "armazenamento_operacional": "CONFORME CONFIGURAÇÃO E TERMOS DA FONTE",
+      "escopo_publicacao": "PROVENIÊNCIA DO PROVEDOR",
+      "analise_numerica": "INDISPONÍVEL",
+      "mercados_com_metricas_publicadas": 0,
+      "entrega": {
+        "coletado": false,
+        "validado": null,
+        "valores_no_relatorio": false,
+        "armazenado_remotamente": false,
+        "acessivel_ia": false,
+        "evidencia_acesso": "A descoberta e a leitura pelo consumidor ocorrem depois da coleta."
+      },
+      "capacidades_fonte": null
+    },
+    "comparacao": "DADOS INSUFICIENTES",
+    "dominancia": "NÃO VERIFICADO",
+    "etfs_macro_noticias": "NÃO IMPLEMENTADO",
+    "noticias_macro": "NÃO VERIFICADO",
+    "noticias_cripto": "NÃO VERIFICADO",
+    "derivativos_agregados": "NÃO VERIFICADO",
+    "historico_operacional_exportado": null,
+    "backtest_de_swing": "NÃO VERIFICADO FORA DA AMOSTRA"
+  },
+  "comparacao": {
+    "estado": "DADOS INSUFICIENTES",
+    "explicacao": "Sem execução técnica anterior compatível.",
+    "swing_trade": {
+      "estado": "DADOS INSUFICIENTES",
+      "explicacao": "Primeira execução compatível de swing na metodologia atual."
+    }
+  }
+}

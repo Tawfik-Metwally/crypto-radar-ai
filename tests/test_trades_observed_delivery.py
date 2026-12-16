@@ -115,7 +115,7 @@ class TradesObserved(TestCase):
             for name in ("radar.json","radar.md"):
                 raw=(root/"trades"/name).read_bytes()
                 self.assertEqual(manifest["arquivos"][name],dict(bytes=len(raw),sha256=sha256(raw).hexdigest()))
-            self.assertIn("Volume Profile e Footprint",(root/"trades"/"radar.md").read_text())
+            self.assertIn("Volume Profile e Footprint",(root/"trades"/"radar.md").read_text(encoding="utf-8"))
             with world(NEW_CUT) as calls:
                 delivery.collect_incremental_report(root/"pulse",NEW_CUT,SETTINGS,SyntheticSpot(),portfolio=calls["portfolio"],
                     revisions=NEW_REVISIONS,enabled=True,mode="PULSE",run_id=43,verified_full=receipt(root/"trades"),trades_capture=hook)

@@ -69,7 +69,7 @@ class PendleDelivery(unittest.TestCase):
             for name in ('radar.json','radar.md'):
                 data=(root/'enriched'/name).read_bytes()
                 self.assertEqual(m['arquivos'][name],dict(bytes=len(data),sha256=sha256(data).hexdigest()))
-            self.assertIn('Fundamentos PENDLE',(root/'enriched'/'radar.md').read_text())
+            self.assertIn('Fundamentos PENDLE',(root/'enriched'/'radar.md').read_text(encoding="utf-8"))
             with world(NEW_CUT) as calls:
                 delivery.collect_incremental_report(root/'pulse',NEW_CUT,SETTINGS,SyntheticSpot(),
                     portfolio=calls['portfolio'],revisions=NEW_REVISIONS,enabled=True,mode='PULSE',
