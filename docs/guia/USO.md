@@ -10,26 +10,33 @@ Python 3.11 ou superior. O núcleo da CLI utiliza a biblioteca padrão; integra�
 git clone https://github.com/Tawfik-Metwally/crypto-radar-ai.git
 cd crypto-radar-ai
 python -m crypto_radar --help
-python -m crypto_radar relatorio
+python -m crypto_radar --config config.demo.json relatorio
 ```
+
+A configuração `config.demo.json` é parte da entrega técnica prevista nesta branch candidata. Ela usará níveis dinâmicos causais e cenários percentuais; poderá resultar em ausência de níveis ou invalidação legítima. Sem `--config`, a CLI usa os padrões fixos históricos de `Settings`. O `config.exemplo.json` também contém níveis e cenários absolutos de uma tese histórica, não parâmetros atuais de negociação. A configuração operacional permanece inalterada.
 
 A geração do relatório consulta APIs públicas e depende de conectividade e disponibilidade da fonte. Não executa ordens reais.
 
 ## Comandos úteis
 
 ```sh
-# Relatório com a configuração de exemplo
-python -m crypto_radar --config config.exemplo.json relatorio
+# Relatório com a configuração demo (entrega técnica prevista)
+python -m crypto_radar --config config.demo.json relatorio
 
 # Cobertura de dados e derivativos complementares
-python -m crypto_radar relatorio --exigir-dados --derivativos kraken
+python -m crypto_radar --config config.demo.json relatorio --exigir-dados --derivativos kraken
 
 # Consultar opções da CLI
 python -m crypto_radar relatorio --help
 
-# Testes offline
+# Testes padrão e validação do schema
+python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
+
+Os três testes de integração real são opt-in independentes: `RUN_LIVE_TESTS=1` (spot), `RUN_LIVE_FUTURES=1` (Binance Futures), `RUN_LIVE_KRAKEN=1` (Kraken Futures). Deixe-os desativados na avaliação offline. O JSON Schema é validado por testes; a CLI não faz essa validação formal a cada relatório.
+
+Para reproduzir a demonstração sintética sem APIs, consulte [a demonstração](../demonstracao/README.md).
 
 ## Saídas
 

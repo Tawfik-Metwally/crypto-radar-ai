@@ -1,6 +1,6 @@
 # Como funciona o Crypto Radar
 
-[← Início](../../README.md) · [Equipe](EQUIPE.md) · [Evolução](EVOLUCAO.md) · [Uso técnico](USO.md)
+[← Início](../../README.md) · [Método](METODO.md) · [Evolução](EVOLUCAO.md) · [Uso técnico](USO.md)
 
 ## 1. A ideia em linguagem simples
 

@@ -1,6 +1,6 @@
 # Fases, entregas e validação
 
-[← Início](../../README.md) · [Como funciona](COMO_FUNCIONA.md) · [Equipe](EQUIPE.md)
+[← Início](../../README.md) · [Como funciona](COMO_FUNCIONA.md) · [Método](METODO.md)
 
 **Panorama público — 15/12/2026.** Este mapa descreve o projeto completo, incluindo atividades de pesquisa separadas do código público. Não implica que todas as funções estejam disponíveis em uma instalação local.
 
@@ -28,7 +28,16 @@ flowchart LR
 
 As fases podem avançar em paralelo quando independentes. Não são percentuais de conclusão.
 
-## 2. Capacidades e limites
+## 2. Quatro níveis de maturidade
+
+| Nível | Significado |
+| --- | --- |
+| Implementado | Código existente para a capacidade |
+| Validado tecnicamente | Evidência de funcionamento no escopo testado |
+| Implantado | Integrado ao ambiente correspondente, sem presumir cobertura contínua |
+| Validado cientificamente | Evidência suficiente para a hipótese avaliada; vantagem econômica ainda não estabelecida |
+
+## 3. Capacidades e limites
 
 | Área | Entregas | Limites relevantes |
 | --- | --- | --- |
@@ -39,7 +48,7 @@ As fases podem avançar em paralelo quando independentes. Não são percentuais 
 | Simulação | Gestão de posição, registros e verificações de integridade | Não há ordens reais |
 | Pesquisa científica | Motor experimental, testes sintéticos, persistência e recuperação | Teste de infraestrutura não substitui estudo com dados históricos |
 
-## 3. O que significa validar?
+## 4. O que significa validar?
 
 ```mermaid
 flowchart TD
@@ -54,15 +63,19 @@ Cada tipo de teste responde a uma pergunta diferente. Aprovar um cálculo não p
 
 ### Evidência pública verificável
 
-- [CI do motor em 14/12/2026](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/49305659534): jobs Python 3.11 e 3.13 concluídos com sucesso na revisão de código testada.
+- [CI do motor em 14/12/2026](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/runs/49305659534): commit `90515027f5252082e200ac495141604d95efed1d`, 437 casos contabilizados por versão Python (3.11 e 3.13), 434 aprovados e três testes externos opt-in ignorados, zero falhas. Evidência histórica datada, não afirmação sobre todos os commits futuros.
+- [CI atual](https://github.com/Tawfik-Metwally/crypto-radar-ai/actions/workflows/ci.yml): consulte o resultado mais recente e seu commit.
+- [Benchmark Freqtrade](../../experiments/open_source/README.md): 405 candles diários, três janelas de treino de 180 dias e três blocos de teste de 60 dias; 11 operações nos blocos de teste e auditoria temporal sem lookahead detectado na amostra examinada, conforme documentação do benchmark. Não é validação da estratégia completa.
 - [Validação e replay do motor](../VALIDATION.md): metodologia e escopos de validação documentados.
 - [Validação operacional histórica](../VALIDACAO_OPERACIONAL.md): comparação de cálculos, fontes e sinais com os limites de cada teste.
 
 Os estudos e registros restritos não são publicados aqui. A documentação pública descreve seus estágios de maturidade, não seus dados protegidos ou resultados experimentais.
 
-## 4. Próximos objetivos
+## 5. Próximos objetivos
 
 Concluir as lacunas materiais de inteligência de mercado, fechar os controles necessários ao fluxo experimental, realizar comparações causais de estratégias e avaliar os resultados antes de alterar regras operacionais.
+
+A coleta incremental e a entrega privada já possuem implementações e aceites técnicos; não são somente intenções futuras. A eficácia estratégica permanece em investigação.
 
 Automação avançada fica condicionada à utilidade, segurança e autorização. O projeto busca custo adicional zero, mas a disponibilidade de fontes e franquias precisa ser conferida.
 

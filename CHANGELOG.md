@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — evolução após os marcos 2.2
+
+- Integrações de coleta incremental, qualidade, seleção e verificação de entregas privadas.
+- Extensões de microestrutura (Order Book, Volume Profile e Footprint), contexto e fundamentos selecionados, com cobertura e limites próprios.
+- Evolução da simulação: integridade de checkpoints e execução simulada de decisões e ordens limitadas.
+- Consumidores e verificadores auxiliares em JavaScript, com contratos e testes em escopos definidos.
+- [Mapa de fases e evidências](docs/guia/EVOLUCAO.md) e [método de desenvolvimento](docs/guia/METODO.md). A apresentação não altera versões do algoritmo ou autorizações operacionais.
+
+O agrupamento Unreleased documenta entregas posteriores ao registro anterior sem atribuir uma nova versão formal; implantação e validação dependem do componente.
+
 ## 2.2 · Coleta para análise por IA
 
 - Histórico compactado local com indicadores, fluxo e eventos, mais manifesto de cobertura no GitHub.
