@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from crypto_radar.market import utc_text
+from crypto_radar.market import timestamp, utc_text
 from crypto_radar.paper_integrity import canonical, validate_checkpoint, validate_transition
 from crypto_radar.paper_portfolio import advance
 from crypto_radar.paper_runner import update_portfolio, update_protected
@@ -222,6 +222,81 @@ class WindowCoverageTests(unittest.TestCase):
         self.assertEqual(partial["mercados_com_lacuna"], [BITSTAMP])
         self.assertEqual(partial["erros_por_mercado"], {BITSTAMP: "FONTE_INDISPONIVEL"})
         self.assertNotIn("cobertura", temporal)
+
+
+    def test_deterministic_gap_and_window_matrix(self):
+        """160 permutations prove no artificial gaps beyond the requested cap.
+
+        The deterministic matrix also covers true gaps just before/at/after
+        batch boundaries and read-only resumptions over as many as 3 passes.
+        It cannot claim market availability; Source is an offline fixture.
+        """
+        lengths = (1, 2, 37, 2999, 3000, 3001, 3002, 5461, 5999, 6000, 6001, 8987)
+        gaps = caps = transitions = verified_minutes = 0
+        max_passes = 0
+        for case in range(160):
+            count = lengths[case % len(lengths)]
+            candidates = (-1, 0, 1, count // 2, 2998, 2999, 3000, 3001, count - 1)
+            missing = candidates[(case * 13 + case // 7 + 5) % len(candidates)]
+            missing = missing if 0 <= missing < count else -1
+            initial, decisions, opts = self.setup_v3()
+            rows = [bar(ENTRY + i * MINUTE) for i in range(count) if i != missing]
+            source = Source({BITSTAMP: rows})
+            cutoff = ENTRY + count * MINUTE
+            previous = initial
+            processed = passes = 0
+            with self.subTest(case=case, count=count, missing=missing):
+                while processed < count:
+                    book, result = update_protected(previous, ACCOUNT, decisions, cutoff, source,
+                                                    MARKETS, plan_for(previous, decisions), **opts)
+                    passes += 1
+                    self.assertLessEqual(passes, 4)
+                    validate_checkpoint(book, ACCOUNT, decisions, MARKETS, **opts)
+                    validate_transition(previous, book, ACCOUNT, decisions, decisions, MARKETS, **opts)
+                    transitions += 1
+                    current = (timestamp(book["referencia_utc"]) - ENTRY) // MINUTE
+                    expected = min(count, processed + CAP)
+                    if processed <= missing < expected:
+                        expected = missing
+                    self.assertEqual(current, expected)
+                    self.assertEqual(book["candles_verificados"] - initial["candles_verificados"], expected)
+                    self.assertEqual(book["caixa_usd"], initial["caixa_usd"])
+                    self.assertEqual(len(book["operacoes_encerradas"]), len(initial["operacoes_encerradas"]))
+                    self.assertEqual(len(book["eventos_ordens"]), len(initial["eventos_ordens"]))
+                    self.assertEqual(book["erros_por_mercado"], {})
+                    self.assertEqual(source.calls[-1],
+                                     (BITSTAMP, ENTRY + processed * MINUTE,
+                                      ENTRY + min(count, processed + CAP) * MINUTE, cutoff))
+                    if current < count:
+                        self.assertEqual(book["estado_dados"], "COBERTURA INCOMPLETA")
+                        if missing == current and missing < processed + CAP:
+                            self.assertEqual(book["candle_faltante_utc"], utc_text(ENTRY + current * MINUTE))
+                            self.assertEqual(book["mercados_com_lacuna"], [BITSTAMP])
+                            self.assertNotIn("cobertura", result)
+                            gaps += 1
+                            break
+                        self.assertEqual(current, processed + CAP)
+                        self.assertIsNone(book["candle_faltante_utc"])
+                        self.assertEqual(book["mercados_com_lacuna"], [])
+                        self.assertEqual(result["cobertura"]["estado"], "JANELA_LIMITADA")
+                        self.assertEqual(result["cobertura"]["proximo_nao_solicitado_utc"],
+                                         utc_text(ENTRY + current * MINUTE))
+                        if passes == 1:
+                            caps += 1
+                    else:
+                        self.assertEqual(book["estado_dados"], "ATUALIZADO")
+                        self.assertIsNone(book["candle_faltante_utc"])
+                        self.assertEqual(book["mercados_com_lacuna"], [])
+                        self.assertNotIn("cobertura", result)
+                    verified_minutes += current - processed
+                    processed = current
+                    previous = book
+                max_passes = max(max_passes, passes)
+        self.assertEqual(transitions, 212)
+        self.assertEqual(verified_minutes, 194321)
+        self.assertEqual(gaps, 111)
+        self.assertEqual(caps, 50)
+        self.assertEqual(max_passes, 3)
 
 
 if __name__ == "__main__":
