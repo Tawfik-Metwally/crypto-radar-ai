@@ -166,5 +166,63 @@ class WindowCoverageTests(unittest.TestCase):
             self.assertEqual(src.calls, [(BITSTAMP, ENTRY, ENTRY + CAP * MINUTE, cutoff)])
 
 
+    def test_prior_false_gap_checkpoint_resumes_without_resetting_history(self):
+        initial, decisions, opts = self.setup_v3()
+        cutoff = ENTRY + (CAP + 11) * MINUTE
+        rows = btc(CAP + 11)
+        # Exact legacy failure: the old loop looked beyond 3,000 requested bars.
+        old = advance(initial, {BITSTAMP: rows[:CAP]}, cutoff, decisions, MARKETS,
+                      execution_v2=True, temporal=plan_for(initial, decisions),
+                      temporal_result={}, **opts)
+        self.assertEqual(old["candle_faltante_utc"], utc_text(ENTRY + CAP * MINUTE))
+        self.assertEqual(old["mercados_com_lacuna"], [BITSTAMP])
+        self.assertEqual(old["candles_verificados"] - initial["candles_verificados"], CAP)
+        validate_checkpoint(old, ACCOUNT, decisions, MARKETS, **opts)
+        source = Source({BITSTAMP: rows})
+        resumed, verdict = update_protected(old, ACCOUNT, decisions, cutoff, source, MARKETS,
+                                            plan_for(old, decisions), **opts)
+        self.assertEqual(source.calls, [(BITSTAMP, ENTRY + CAP * MINUTE, cutoff, cutoff)])
+        self.assertEqual(resumed["estado_dados"], "ATUALIZADO")
+        self.assertEqual(resumed["candles_verificados"] - old["candles_verificados"], 11)
+        self.assertEqual(resumed["mercados_com_lacuna"], [])
+        self.assertIsNone(resumed["candle_faltante_utc"])
+        self.assertEqual(verdict["state"], "VERIFICADO")
+        validate_transition(old, resumed, ACCOUNT, decisions, decisions, MARKETS, **opts)
+        expected = advance(initial, {BITSTAMP: rows}, cutoff, decisions, MARKETS,
+                           execution_v2=True, temporal=plan_for(initial, decisions),
+                           temporal_result={}, **opts)
+        expected["erros_por_mercado"] = {}
+        self.assertEqual(canonical(resumed), canonical(expected))
+
+    def test_last_requested_minute_absent_is_a_true_market_gap(self):
+        initial, decisions, opts = self.setup_v3()
+        cutoff = ENTRY + (CAP + 15) * MINUTE
+        missing = ENTRY + (CAP - 1) * MINUTE
+        rows = [c for c in btc(CAP + 15) if c.start != missing]
+        partial, temporal = update_protected(initial, ACCOUNT, decisions, cutoff,
+                                             Source({BITSTAMP: rows}), MARKETS,
+                                             plan_for(initial, decisions), **opts)
+        self.assertEqual(partial["referencia_utc"], utc_text(missing))
+        self.assertEqual(partial["candle_faltante_utc"], utc_text(missing))
+        self.assertEqual(partial["mercados_com_lacuna"], [BITSTAMP])
+        self.assertNotIn("cobertura", temporal)
+        validate_transition(initial, partial, ACCOUNT, decisions, decisions, MARKETS, **opts)
+
+    def test_provider_exception_is_source_failure_not_window_capacity(self):
+        initial, decisions, opts = self.setup_v3()
+        class FailingSource:
+            def candles(self, market, start, end, as_of):
+                raise OSError("offline fixture: unavailable")
+        partial, temporal = update_protected(initial, ACCOUNT, decisions,
+                                             ENTRY + (CAP + 7) * MINUTE,
+                                             FailingSource(), MARKETS,
+                                             plan_for(initial, decisions), **opts)
+        self.assertEqual(partial["referencia_utc"], utc_text(ENTRY))
+        self.assertEqual(partial["candle_faltante_utc"], utc_text(ENTRY))
+        self.assertEqual(partial["mercados_com_lacuna"], [BITSTAMP])
+        self.assertEqual(partial["erros_por_mercado"], {BITSTAMP: "FONTE_INDISPONIVEL"})
+        self.assertNotIn("cobertura", temporal)
+
+
 if __name__ == "__main__":
     unittest.main()
