@@ -47,7 +47,8 @@ def update_portfolio(state_path, account, decisions, as_of, source, markets):
 
     with ThreadPoolExecutor(max_workers=len(required)) as pool:
         replies = dict(zip(required, pool.map(fetch, required)))
-    book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets)
+    book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets,
+                   requested_end=end)
     book["mercados_habilitados"] = list(markets)
     book["mercados_preferenciais"] = [market for market in PREFERRED_MARKETS if market in markets]
     book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
@@ -94,7 +95,8 @@ def update_protected(state, account, decisions, as_of, source, markets, plan, *,
         with ThreadPoolExecutor(max_workers=len(required)) as pool:
             replies = dict(zip(required, pool.map(fetch, required)))
     book = advance(state, {market: bars for market, (bars, _) in replies.items()}, as_of, decisions, markets,
-                   execution_v2=True, temporal=plan, temporal_result=temporal_result,**options)
+                   execution_v2=True, temporal=plan, temporal_result=temporal_result,
+                   requested_end=end, **options)
     if replies:
         book["erros_por_mercado"] = {market: error for market, (_, error) in replies.items() if error}
     return book, temporal_result

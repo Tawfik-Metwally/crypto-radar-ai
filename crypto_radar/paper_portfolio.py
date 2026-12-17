@@ -354,7 +354,7 @@ def index_candles(series, v2_minutes, *, strict=False):
 
 
 def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, temporal=None, temporal_result=None,
-            limit_policy=None, migration_count=None):
+            limit_policy=None, migration_count=None, requested_end=None):
     v3 = limit_policy is not None
     if v3:
         from .paper_integrity import validate_checkpoint
@@ -370,9 +370,13 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, tem
         raise ValueError("TEMPORAL_MODE_INVALID")
     book = deepcopy(saved) if v3 else migrate_book(saved)
     cursor = timestamp(book["referencia_utc"])
-    end = floor_period(as_of, MINUTE)
-    if cursor > end:
+    cutoff = floor_period(as_of, MINUTE)
+    if cursor > cutoff:
         raise ValueError("A referência da coleta antecede o checkpoint da carteira.")
+    if requested_end is not None and (type(requested_end) is not int or requested_end % MINUTE
+                                      or not cursor <= requested_end <= cutoff):
+        raise ValueError("REQUESTED_WINDOW_INVALID")
+    end = cutoff if requested_end is None else requested_end
     pending = deque(pending_decisions(book, decisions, markets, limit_policy=limit_policy, migration_count=migration_count))
     if temporal is not None:
         from .paper_gate import validate_plan
@@ -465,7 +469,17 @@ def advance(saved, series, as_of, decisions, markets, *, execution_v2=False, tem
         if v3:
             limits.expire_orders(book, cursor)
             limits.update_reservations(book)
-    result = valuation(book, cursor, end, missing)
+    result = valuation(book, cursor, cutoff, missing)
+    # The provider was only asked for [start, requested_end).  A completed
+    # request window is not evidence that the first unrequested candle is
+    # missing from the market.  Keep global coverage incomplete until cutoff.
+    if requested_end is not None and cursor == end and end < cutoff and not blocked_ids:
+        result["candle_faltante_utc"] = None
+        result["mercados_com_lacuna"] = []
+        if temporal_result is not None:
+            temporal_result["cobertura"] = {"estado": "JANELA_LIMITADA",
+                                           "proximo_nao_solicitado_utc": utc_text(end),
+                                           "corte_utc": utc_text(cutoff)}
     if temporal is not None:
         if blocked_ids:
             result["candle_faltante_utc"] = None
