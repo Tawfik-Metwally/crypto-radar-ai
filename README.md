@@ -21,7 +21,7 @@ Integra APIs, normaliza séries temporais, calcula indicadores e gera relatório
 
 ## Painel do BTC
 
-Página única, sem servidor e sem chave. Mostra a faixa em que o preço costuma terminar, qual nível costuma vir primeiro e o que mudaria o cenário. Depois confere as próprias previsões.
+Página única, sem servidor e sem chave. Resume a situação numa olhada, com os caminhos possíveis e suas chances, a faixa normal em 7 dias e o que mudaria o cenário. A análise completa, do primeiro ciclo do BTC até as velas de 4 horas, fica a um clique. Depois o painel confere as próprias previsões.
 
 [![Painel do BTC com dados inventados](docs/imagens/painel-demo.png)](painel/README.md)
 

@@ -2,6 +2,7 @@
 
 ## Unreleased — evolução após os marcos 2.2
 
+- **Painel resumido, 25/12/2026.** A tela mostra só o essencial, e a análise completa fica fechada. Entraram os caminhos em ordem de chance, a comparação com todos os ciclos desde 2010, dominância, USDT.D e on-chain. A IA agora lê a mesma análise que o motor da tela calcula.
 - **Painel do BTC, 24/12/2026.** Faixa de preço de 1 a 7 dias, chance por nível, leitura de Wyckoff, SMC e Elliott, dados de mercado e conferência das próprias previsões. Abre no navegador, sem servidor nem chave, e tem [demonstração com dados inventados](painel/README.md).
 - Coletor local em Node para dados sem histórico, com ETFs, juros e dólar, e diário que confere os palpites da IA por prazo.
 - [Resumo dos estudos de estratégia](docs/pesquisa/ESTUDOS.md), com o que falhou, as pistas em observação e os erros corrigidos. Nenhuma estratégia aprovada.

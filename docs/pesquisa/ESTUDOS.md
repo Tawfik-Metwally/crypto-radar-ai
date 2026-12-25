@@ -62,6 +62,18 @@ As IAs receberam casos sem nome da moeda nem data. Alguns analistas ainda disser
 | 36 | Fluxo dos ETFs, juros e dólar antecipam a direção? | Não. O fluxo segue o preço. Comprar só com 5 pregões de entrada positiva ficou como pista |
 | 37 | A regra do estudo 17 resiste a moedas novas? | Quase. É a pista mais forte, detalhada abaixo |
 
+## Depois do painel, 25/12/2026
+
+Perguntas sobre como ler o cenário, não sobre operar. Não têm número porque não testam estratégia.
+
+| Pergunta | Resultado |
+| --- | --- |
+| O desenho da faixa diz por que lado o preço sai? | Não mais que a posição do preço. Em 111 casos de 14 moedas guardadas para a prova, a melhor regra com desenho e cenário acertou 77, e só a posição acertou 79 |
+| Sair da faixa por cima quer dizer que o fundo foi feito? | Não. Em 35 moedas, sair, falhar e perder o fundo depois é um caminho comum. O caminho mais provável acertou 57% das vezes em 1 ano |
+| O que os ciclos desde 2010 dizem de um fundo? | Em quedas de 60% ou mais com repique, o fundo foi renovado em 14 de 19 vezes. Os 3 que vieram depois da semana 50 seguraram, mas são só 3 |
+| Dominância e on-chain antecipam o preço? | Nenhum avisou do mesmo jeito até 2022 e de 2023 para cá. Entraram como contexto |
+| O USDT.D desempata quando o BTC está indefinido? | Não. É quase o inverso do BTC. Quando saiu da própria faixa antes de BTC e ETH, desde 2023, acertou 13 de 21, 62%, e só a posição do preço dava 71% |
+
 ## A pista mais forte, ainda não aprovada
 
 Compra as 3 moedas mais fortes quando o BTC sobe mais de 5% em 3 dias e está acima da média de 50 dias. Sai quando ele perde força. Regra sem nenhuma mudança em relação ao estudo 17.

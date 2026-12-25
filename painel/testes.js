@@ -4,6 +4,10 @@ const H4 = 144e5, T0 = Date.UTC(2025, 0, 1), perto = (a, b) => assert.ok(Math.ab
 const velas = P => P.map((p, i) => ({ t: T0 + i * H4, f: T0 + (i + 1) * H4 - 1, o: i ? P[i - 1] : p, c: p }));
 
 test('index.html e demo.html estão montados com o código atual', () => { for (const [f, s] of Object.entries(require('./montar.js').monta())) assert.strictEqual(fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n'), s, f); });
+test('demonstração monta a análise completa sem rede e sem número quebrado', async () => {
+  const r = await require('./analise.js').analise({ arquivo: 'demo.html', espera: 8000, rede: () => Promise.reject(Error('sem rede')) }), t = JSON.stringify(r);
+  assert.strictEqual(Object.keys(r).length, 9); assert.ok(!r.erros); assert.ok(!/NaN|undefined|Infinity|null/.test(t)); assert.match(r['Resumo da tela'], /Já fez fundo\?/); assert.match(r['USDT.D do mensal ao diário'], /Semanal/);
+});
 test('chance soma 1, é espelhada e avisa nível longe', () => {
   const s = .03, a = c.chance(T, 100, 100 * Math.exp(.06), 100 * Math.exp(-.06), s); perto(a.sobe + a.cai + a.nenhum, 1); perto(a.sobe, a.cai); assert.strictEqual(a.longe, false);
   assert.strictEqual(c.chance(T, 100, 100 * Math.exp(.15), 95, s).longe, true);
