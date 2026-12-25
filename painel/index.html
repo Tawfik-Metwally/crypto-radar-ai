@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painel do BTC</title>
+<style>
+:root{--f:#f5f6f8;--c:#fff;--t:#16181d;--s:#5b6270;--l:#dfe2e8;--az:#2166c9;--al:#0f8a63;--ba:#c9502a;--am:#8a6100}
+@media(prefers-color-scheme:dark){:root{--f:#111317;--c:#1a1d23;--t:#eceef2;--s:#9aa2b1;--l:#2d323b;--az:#6aa5f5;--al:#3fbf92;--ba:#ee8259;--am:#d9a93a}}
+*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:15px/1.5 "Segoe UI",system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:20px 16px 48px}
+h1{font-size:19px;margin:0;font-weight:600}h2{font-size:15px;margin:0 0 10px;font-weight:600}.s{color:var(--s);font-size:13px}.topo{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:14px}.preco{font-size:34px;font-weight:600;font-variant-numeric:tabular-nums}
+.b{background:var(--c);border:1px solid var(--l);border-radius:10px;padding:16px;margin-bottom:14px}.g{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.g .b{margin:0}.g{margin-bottom:14px}
+.fase{font-size:21px;font-weight:600;margin:0 0 4px}.rol{overflow-x:auto}svg{display:block;width:100%;min-width:680px}svg text{font:12px "Segoe UI",system-ui,sans-serif;fill:var(--s)}svg .f{fill:var(--t);font-weight:600}
+button{font:inherit;font-size:13px;color:var(--t);background:transparent;border:1px solid var(--l);border-radius:7px;padding:6px 12px;cursor:pointer}button[aria-pressed=true]{border-color:var(--az);color:var(--az);font-weight:600}button:focus-visible,input:focus-visible{outline:2px solid var(--az);outline-offset:2px}.bt{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:6px 4px;border-top:1px solid var(--l);text-align:left;font-weight:400;vertical-align:top}th{color:var(--s);font-size:13px;border:0}td:last-child:not(:first-child){text-align:right}
+.barra{display:flex;height:16px;gap:2px;margin:6px 0 4px}.barra i{display:block}.barra i:first-child{background:var(--al);border-radius:4px 0 0 4px}.barra i:nth-child(2){background:var(--l)}.barra i:last-child{background:var(--ba);border-radius:0 4px 4px 0}
+input{font:inherit;width:96px;padding:4px 8px;color:var(--t);background:var(--f);border:1px solid var(--l);border-radius:7px}.av{color:var(--am)}pre{white-space:pre-wrap;font:inherit;margin:0}
+</style></head><body><main>
+<div class="topo"><h1>BTC</h1><span class="preco" id="preco">…</span><span id="var" class="s"></span><span id="hora" class="s" aria-live="polite">Buscando dados…</span></div>
+<section class="b"><p class="fase" id="fase">…</p><div id="resumo"></div>
+<div class="bt" id="bot"><button data-m="s" aria-pressed="true">Sombra de 7 dias</button><button data-m="a" aria-pressed="false"></button><button data-m="r" aria-pressed="false"></button></div>
+<div class="rol"><svg id="g" viewBox="0 0 1060 430" role="img"></svg></div><div class="s" id="leg"></div></section>
+<div class="g"><section class="b"><h2>Qual nível vem primeiro, em até 60 dias</h2><div id="niveis"></div>
+<div style="margin-top:14px"><label>Subir até <input id="nu" type="number" step="100" min="1"></label> <label>ou cair até <input id="nd" type="number" step="100" min="1"></label></div><div id="meu" aria-live="polite"></div><p class="s">É estatística. Usa a distância, a oscilação de agora e o mercado de 2024 para cá. A fase não muda este número, porque nos testes ela não melhorou o acerto.</p></section>
+<section class="b"><h2>O que muda o cenário</h2><div id="muda"></div></section></div>
+<div class="g"><section class="b"><h2>Fase pelas três escolas</h2><div id="escolas"></div></section>
+<section class="b"><h2>Dados do mercado agora</h2><div id="dados"></div><p class="s">Contexto, não muda as porcentagens. Nos testes, estes dados não anteciparam a direção. ETFs por The Commoner Bitcoin ETF Tracker by TFTC, dados da SoSoValue. Juros do Tesouro dos EUA. Câmbio do Banco Central Europeu.</p></section></div>
+<section class="b"><h2>Trader IA</h2><div id="ia"></div></section>
+<section class="b"><h2>Regras em observação, sem dinheiro</h2><div id="obs"></div><p class="s">Nenhuma foi aprovada. Não mudam as porcentagens e não enviam ordens. É só a conta de quanto dariam, com 0,15% de custo por compra ou venda.</p></section>
+<section class="b"><h2>O painel está acertando?</h2><div id="placar"></div></section>
+<p class="s">Estudo com dinheiro fictício. Não é recomendação de investimento e não envia ordens.</p>
+</main><script src="dados/ultima.js"></script><script src="leituras.js"></script>
+<script>const T={"grade": [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0], "sobe": [[0.5, 0.6588, 0.796, 0.8521, 0.8812, 0.9024, 0.9172, 0.9266, 0.9369, 0.9434, 0.9493, 0.9537, 0.9575, 0.9606, 0.9653, 0.9678, 0.9693, 0.9701, 0.9701], [0.3412, 0.5, 0.6637, 0.7419, 0.7867, 0.8213, 0.8461, 0.863, 0.8825, 0.8949, 0.9043, 0.9122, 0.9184, 0.9248, 0.9312, 0.9364, 0.9389, 0.9399, 0.9399], [0.204, 0.3363, 0.5, 0.589, 0.6487, 0.6988, 0.7345, 0.7668, 0.7983, 0.8209, 0.8355, 0.8466, 0.8546, 0.864, 0.8723, 0.8813, 0.884, 0.8851, 0.8853], [0.1479, 0.2581, 0.411, 0.5, 0.5683, 0.6226, 0.6629, 0.7023, 0.7371, 0.7639, 0.7807, 0.794, 0.8026, 0.8138, 0.8231, 0.8323, 0.8346, 0.8357, 0.8358], [0.1188, 0.2133, 0.3513, 0.4317, 0.5, 0.5543, 0.5999, 0.6413, 0.6809, 0.7091, 0.7264, 0.7411, 0.7513, 0.7647, 0.7759, 0.7861, 0.7884, 0.7895, 0.7896], [0.0976, 0.1787, 0.3012, 0.3774, 0.4457, 0.5, 0.5464, 0.5871, 0.624, 0.6506, 0.6694, 0.686, 0.698, 0.713, 0.7251, 0.7345, 0.7366, 0.7376, 0.7376], [0.0828, 0.1539, 0.2655, 0.3371, 0.4001, 0.4536, 0.4986, 0.5389, 0.5746, 0.6024, 0.6222, 0.6373, 0.6486, 0.6631, 0.6759, 0.6851, 0.6872, 0.6881, 0.6881], [0.0734, 0.137, 0.2332, 0.2977, 0.3587, 0.4113, 0.4531, 0.4912, 0.5256, 0.5542, 0.5736, 0.587, 0.5971, 0.612, 0.6235, 0.6322, 0.6341, 0.635, 0.635], [0.0631, 0.1175, 0.2017, 0.2629, 0.3183, 0.3688, 0.4086, 0.4445, 0.4767, 0.5021, 0.5206, 0.5336, 0.5436, 0.5577, 0.5684, 0.5761, 0.5777, 0.5786, 0.5786], [0.0566, 0.1051, 0.1791, 0.2357, 0.2883, 0.3369, 0.3731, 0.406, 0.4363, 0.4606, 0.478, 0.4898, 0.4995, 0.5139, 0.5244, 0.5315, 0.5328, 0.5336, 0.5336], [0.0507, 0.0957, 0.1644, 0.2176, 0.2669, 0.3125, 0.3442, 0.3735, 0.4018, 0.4228, 0.4384, 0.4488, 0.4574, 0.4729, 0.4822, 0.4888, 0.4901, 0.4909, 0.4909], [0.0463, 0.0875, 0.1519, 0.2008, 0.2474, 0.2889, 0.3177, 0.3449, 0.3698, 0.3887, 0.4039, 0.4133, 0.4223, 0.437, 0.4451, 0.4514, 0.4525, 0.4532, 0.4532], [0.0422, 0.0806, 0.1413, 0.1889, 0.233, 0.27, 0.2951, 0.3179, 0.341, 0.3581, 0.3722, 0.3808, 0.389, 0.403, 0.4095, 0.4152, 0.4163, 0.4171, 0.4171], [0.0384, 0.0722, 0.1253, 0.1663, 0.2043, 0.2348, 0.2536, 0.2718, 0.2919, 0.3072, 0.3191, 0.326, 0.3333, 0.3453, 0.3502, 0.3546, 0.3556, 0.3564, 0.3564], [0.0313, 0.0607, 0.1058, 0.1402, 0.1732, 0.1987, 0.2143, 0.2296, 0.2467, 0.26, 0.2715, 0.278, 0.2845, 0.2944, 0.2982, 0.302, 0.3031, 0.3038, 0.3038], [0.026, 0.0496, 0.0875, 0.1179, 0.1481, 0.1714, 0.1852, 0.1978, 0.2118, 0.2237, 0.2337, 0.2392, 0.2443, 0.2526, 0.2554, 0.2592, 0.2603, 0.261, 0.261], [0.0233, 0.045, 0.0787, 0.1051, 0.1333, 0.1556, 0.1682, 0.1796, 0.1924, 0.2023, 0.2102, 0.2157, 0.2199, 0.2258, 0.2283, 0.2319, 0.233, 0.2337, 0.2337], [0.0208, 0.04, 0.0717, 0.0974, 0.1248, 0.146, 0.1573, 0.1673, 0.1776, 0.1859, 0.1936, 0.198, 0.2004, 0.204, 0.2065, 0.21, 0.2111, 0.2118, 0.2118], [0.0178, 0.0354, 0.0637, 0.088, 0.1128, 0.1315, 0.1401, 0.1475, 0.1554, 0.1633, 0.1702, 0.1735, 0.1756, 0.1792, 0.1817, 0.1852, 0.1862, 0.1869, 0.1869]], "cai": [[0.5, 0.3412, 0.204, 0.1479, 0.1188, 0.0976, 0.0828, 0.0734, 0.0631, 0.0566, 0.0507, 0.0463, 0.0422, 0.0384, 0.0313, 0.026, 0.0233, 0.0208, 0.0178], [0.6588, 0.5, 0.3363, 0.2581, 0.2133, 0.1787, 0.1539, 0.137, 0.1175, 0.1051, 0.0957, 0.0875, 0.0806, 0.0722, 0.0607, 0.0496, 0.045, 0.04, 0.0354], [0.796, 0.6637, 0.5, 0.411, 0.3513, 0.3012, 0.2655, 0.2332, 0.2017, 0.1791, 0.1644, 0.1519, 0.1413, 0.1253, 0.1058, 0.0875, 0.0787, 0.0717, 0.0637], [0.8521, 0.7419, 0.589, 0.5, 0.4317, 0.3774, 0.3371, 0.2977, 0.2629, 0.2357, 0.2176, 0.2008, 0.1889, 0.1663, 0.1402, 0.1179, 0.1051, 0.0974, 0.088], [0.8812, 0.7867, 0.6487, 0.5683, 0.5, 0.4457, 0.4001, 0.3587, 0.3183, 0.2883, 0.2669, 0.2474, 0.233, 0.2043, 0.1732, 0.1481, 0.1333, 0.1248, 0.1128], [0.9024, 0.8213, 0.6988, 0.6226, 0.5543, 0.5, 0.4536, 0.4113, 0.3688, 0.3369, 0.3125, 0.2889, 0.27, 0.2348, 0.1987, 0.1714, 0.1556, 0.146, 0.1315], [0.9172, 0.8461, 0.7345, 0.6629, 0.5999, 0.5464, 0.4986, 0.4531, 0.4086, 0.3731, 0.3442, 0.3177, 0.2951, 0.2536, 0.2143, 0.1852, 0.1682, 0.1573, 0.1401], [0.9266, 0.863, 0.7668, 0.7023, 0.6413, 0.5871, 0.5389, 0.4912, 0.4445, 0.406, 0.3735, 0.3449, 0.3179, 0.2718, 0.2296, 0.1978, 0.1796, 0.1673, 0.1475], [0.9369, 0.8825, 0.7983, 0.7371, 0.6809, 0.624, 0.5746, 0.5256, 0.4767, 0.4363, 0.4018, 0.3698, 0.341, 0.2919, 0.2467, 0.2118, 0.1924, 0.1776, 0.1554], [0.9434, 0.8949, 0.8209, 0.7639, 0.7091, 0.6506, 0.6024, 0.5542, 0.5021, 0.4606, 0.4228, 0.3887, 0.3581, 0.3072, 0.26, 0.2237, 0.2023, 0.1859, 0.1633], [0.9493, 0.9043, 0.8355, 0.7807, 0.7264, 0.6694, 0.6222, 0.5736, 0.5206, 0.478, 0.4384, 0.4039, 0.3722, 0.3191, 0.2715, 0.2337, 0.2102, 0.1936, 0.1702], [0.9537, 0.9122, 0.8466, 0.794, 0.7411, 0.686, 0.6373, 0.587, 0.5336, 0.4898, 0.4488, 0.4133, 0.3808, 0.326, 0.278, 0.2392, 0.2157, 0.198, 0.1735], [0.9575, 0.9184, 0.8546, 0.8026, 0.7513, 0.698, 0.6486, 0.5971, 0.5436, 0.4995, 0.4574, 0.4223, 0.389, 0.3333, 0.2845, 0.2443, 0.2199, 0.2004, 0.1756], [0.9606, 0.9248, 0.864, 0.8138, 0.7647, 0.713, 0.6631, 0.612, 0.5577, 0.5139, 0.4729, 0.437, 0.403, 0.3453, 0.2944, 0.2526, 0.2258, 0.204, 0.1792], [0.9653, 0.9312, 0.8723, 0.8231, 0.7759, 0.7251, 0.6759, 0.6235, 0.5684, 0.5244, 0.4822, 0.4451, 0.4095, 0.3502, 0.2982, 0.2554, 0.2283, 0.2065, 0.1817], [0.9678, 0.9364, 0.8813, 0.8323, 0.7861, 0.7345, 0.6851, 0.6322, 0.5761, 0.5315, 0.4888, 0.4514, 0.4152, 0.3546, 0.302, 0.2592, 0.2319, 0.21, 0.1852], [0.9693, 0.9389, 0.884, 0.8346, 0.7884, 0.7366, 0.6872, 0.6341, 0.5777, 0.5328, 0.4901, 0.4525, 0.4163, 0.3556, 0.3031, 0.2603, 0.233, 0.2111, 0.1862], [0.9701, 0.9399, 0.8851, 0.8357, 0.7895, 0.7376, 0.6881, 0.635, 0.5786, 0.5336, 0.4909, 0.4532, 0.4171, 0.3564, 0.3038, 0.261, 0.2337, 0.2118, 0.1869], [0.9701, 0.9399, 0.8853, 0.8358, 0.7896, 0.7376, 0.6881, 0.635, 0.5786, 0.5336, 0.4909, 0.4532, 0.4171, 0.3564, 0.3038, 0.261, 0.2337, 0.2118, 0.1869]], "quantis": [[-0.4343, -0.1819, 0.0059, 0.1966, 0.421], [-0.6547, -0.2581, 0.015, 0.2846, 0.6111], [-0.8141, -0.3435, 0.015, 0.362, 0.7859], [-0.9538, -0.4008, 0.0136, 0.4258, 0.9174], [-1.0765, -0.4651, 0.0186, 0.4746, 1.0581], [-1.1838, -0.5274, 0.0281, 0.5289, 1.1533], [-1.2885, -0.5802, 0.0303, 0.5712, 1.25], [-1.3546, -0.6161, 0.0392, 0.6218, 1.3244], [-1.4489, -0.6543, 0.0244, 0.6773, 1.4264], [-1.5462, -0.6809, 0.0344, 0.7093, 1.5214], [-1.618, -0.7367, 0.0339, 0.7636, 1.5809], [-1.7118, -0.7805, 0.0332, 0.8106, 1.6617], [-1.7826, -0.8112, 0.026, 0.863, 1.7517], [-1.8379, -0.8483, 0.0237, 0.8934, 1.7883], [-1.9036, -0.8654, 0.014, 0.9312, 1.8488], [-1.9756, -0.9176, 0.0252, 0.9506, 1.8916], [-2.0454, -0.9503, 0.042, 0.9772, 1.9461], [-2.1177, -0.9865, 0.0292, 1.0205, 2.0101], [-2.1867, -0.9918, 0.0123, 1.0502, 2.0851], [-2.2609, -1.0247, 0.0101, 1.0946, 2.1468], [-2.3031, -1.056, 0.0093, 1.1085, 2.2119], [-2.3588, -1.0666, 0.0003, 1.1461, 2.2946], [-2.4117, -1.0922, -0.0056, 1.1557, 2.3542], [-2.4673, -1.1236, 0.0049, 1.193, 2.4098], [-2.4985, -1.1557, 0.0065, 1.2138, 2.4537], [-2.5109, -1.1723, 0.0085, 1.217, 2.52], [-2.5622, -1.2053, -0.0075, 1.2408, 2.5739], [-2.623, -1.2425, 0.0219, 1.2708, 2.6053], [-2.6518, -1.2921, 0.0253, 1.3024, 2.6629], [-2.7007, -1.3104, 0.0184, 1.3248, 2.7192], [-2.7262, -1.3319, 0.0148, 1.342, 2.78], [-2.7881, -1.3465, 0.0052, 1.3374, 2.8356], [-2.8546, -1.3634, -0.0084, 1.3653, 2.8536], [-2.8696, -1.3887, -0.0056, 1.4006, 2.9118], [-2.9228, -1.4383, -0.0178, 1.4345, 2.9336], [-2.9982, -1.4476, -0.0144, 1.4475, 2.9776], [-3.0383, -1.4529, -0.0059, 1.4943, 2.9779], [-3.0957, -1.4603, -0.0208, 1.5057, 3.0157], [-3.1373, -1.4689, -0.007, 1.5245, 3.0856], [-3.1523, -1.5058, -0.0021, 1.5461, 3.0962], [-3.1617, -1.515, 0.0047, 1.5545, 3.1466], [-3.2086, -1.5404, 0.0289, 1.5961, 3.1818]], "cobertura": {"1": 0.783, "3": 0.802, "7": 0.757}, "de": "2024-01-01", "ate": "2026-12-23", "fora": {"1": [0.14, 0.077], "3": [0.141, 0.057], "7": [0.19, 0.053]}};
+// Cálculos do painel. As mesmas regras da pesquisa (fases 20, 21, 30 e 32), só com o passado de cada dia.
+const mean = (x, a, b) => { let s = 0; for (let i = a; i < b; i++) s += x[i]; return s / (b - a); };
+const maxOf = (x, a, b) => { let m = -Infinity; for (let i = a; i < b; i++) if (x[i] > m) m = x[i]; return m; };
+const minOf = (x, a, b) => { let m = Infinity; for (let i = a; i < b; i++) if (x[i] < m) m = x[i]; return m; };
+
+// Sequência de Wyckoff em log do preço. Estados 0 sem faixa, 1 clímax, 2 reação, 3 faixa pronta.
+function leitor(H, L, C, V) {
+  const n = C.length, ev = [], M = [], atr = new Array(n).fill(0);
+  let e = 0, t0 = 0, sc = 0, hi = 0, st = 0, a = 0, lo = 0, bl = -1, bh = -1, nl = 0, nh = 0, ul = -99, uh = -99, ist = 0, iar = 0, r1 = 0, r2 = 0, r3 = 0;
+  for (let i = 1; i < n; i++) {
+    let s = 0; const p = Math.max(1, i - 19);
+    for (let j = p; j <= i; j++) s += Math.max(H[j], C[j - 1]) - Math.min(L[j], C[j - 1]);
+    atr[i] = s / (i - p + 1);
+    if (i < 45) { M[i] = { e: 0 }; continue; }
+    if (e === 0) {
+      if (L[i] <= minOf(L, i - 39, i + 1) && maxOf(H, i - 39, i + 1) - L[i] >= 6 * atr[i] && maxOf(V, i - 2, i + 1) >= 1.5 * mean(V, i - 32, i - 2)) { e = 1; t0 = i; r1 = i; sc = L[i]; a = atr[i]; hi = -1e9; }
+    } else if (e === 1) {
+      if (L[i] < sc) { sc = L[i]; t0 = i; r1 = i; a = atr[i]; hi = -1e9; }
+      else {
+        if (H[i] > hi) { hi = H[i]; iar = i; }
+        if (hi - sc >= 3 * a && C[i] <= hi - 1.5 * a) { e = 2; st = L[i]; ist = i; r2 = i; } else if (i - t0 > 20) e = 0;
+      }
+    } else if (e === 2) {
+      if (C[i] < sc - .5 * a || i - t0 > 50) e = 0;
+      else if (H[i] > hi) { hi = H[i]; iar = i; e = 1; }
+      else {
+        if (L[i] < st) { st = L[i]; ist = i; }
+        if (st <= (sc + hi) / 2 && C[i] >= st + a) { e = 3; r3 = i; lo = Math.min(sc, st); bl = bh = -1; nl = nh = 0; ul = uh = -99; }
+      }
+    } else {
+      let x = -1;
+      if (i - t0 > 120) e = 0;
+      else {
+        nl = C[i] < lo ? nl + 1 : 0; nh = C[i] > hi ? nh + 1 : 0;
+        if (L[i] < lo && bl < 0) bl = i;
+        if (H[i] > hi && bh < 0) bh = i;
+        if (C[i] < lo - a || nl >= 4) { x = 3; e = 0; }
+        else if (C[i] > hi + a || nh >= 4) { x = 2; e = 0; }
+        else if (bl >= 0 && C[i] > lo) { if (i - bl <= 3 && i - ul > 5) { x = 0; ul = i; } bl = -1; }
+        else if (bh >= 0 && C[i] < hi) { if (i - bh <= 3 && i - uh > 5) { x = 1; uh = i; } bh = -1; }
+        if (x >= 0) ev.push({ i, x, t0 });
+      }
+    }
+    M[i] = { e, t0, iar, ist, lo: e === 3 ? lo : sc, hi, a, r1, r2, r3 };
+  }
+  return { ev, M };
+}
+
+const FASES = ['Alta', 'Reacumulação', 'Distribuição', 'Queda', 'Acumulação', 'Redistribuição'];
+function fase(O, H, L, C, V, k) {
+  const n = C.length, F = new Array(n).fill(5); let tr = 0, top = NaN, fun = NaN, ult = 0, ev = 0;
+  for (let i = 30; i < n; i++) {
+    const j = i - k;
+    if (H[j] === maxOf(H, Math.max(0, j - k), i + 1)) top = H[j];
+    if (L[j] === minOf(L, Math.max(0, j - k), i + 1)) fun = L[j];
+    const nt = C[i] > top ? 1 : C[i] < fun ? -1 : tr;
+    if (nt !== tr) { tr = nt; ult = i; ev = 0; }
+    if ((tr === 1 && C[i] >= maxOf(C, i - 20, i)) || (tr === -1 && C[i] <= minOf(C, i - 20, i))) { ult = i; ev = 0; }
+    const fx = i - ult >= 15; let up = 0, dn = 0;
+    for (let q = Math.max(i - 29, ult); q <= i; q++) if (C[q] > O[q]) up += V[q]; else dn += V[q];
+    const hi = maxOf(H, i - 30, i), lo = minOf(L, i - 30, i);
+    if (H[i] > hi && C[i] < hi) ev = -1;
+    if (L[i] < lo && C[i] > lo) ev = 1;
+    if (tr === 1) F[i] = !fx ? 0 : dn > up || ev === -1 ? 2 : 1; else if (tr === -1) F[i] = !fx ? 3 : up > dn || ev === 1 ? 4 : 5;
+  }
+  return { F, tr, top, fun };
+}
+
+const ONDAS = ['Onda 1', 'Onda 2', 'Onda 3', 'Onda 4', 'Onda 5', 'Onda A', 'Onda B', 'Onda C', 'Correção, sem onda clara'];
+function ondas(H, L, C, m) {
+  const n = C.length, W = new Array(n).fill(8), atr = new Array(n).fill(0), p = [0, 0, 0, 0, 0, 0]; let d = 0, ex = C[0], w = 8;
+  for (let i = 1; i < n; i++) {
+    const tr = Math.max(H[i], C[i - 1]) - Math.min(L[i], C[i - 1]); atr[i] = atr[i - 1] + (tr - atr[i - 1]) / Math.min(i, 20); const th = m * atr[i];
+    if (i < 21) { ex = C[i]; continue; }
+    if (d === 0) { d = C[i] >= ex ? 1 : -1; ex = C[i]; }
+    if (d === 1) {
+      if (C[i] > ex) ex = C[i];
+      else if (C[i] < ex - th) {
+        const t = ex; d = -1; ex = C[i];
+        if (w === 0) { p[1] = t; w = 1; } else if (w === 2) { if (t > p[1]) { p[3] = t; w = 3; } else w = 8; }
+        else if (w === 4) { const a = p[1] - p[0], b = p[3] - p[2], e = t - p[4]; w = !(b < a && b < e) ? 5 : 8; } else if (w === 6) w = 7; else w = 8;
+      }
+    } else if (C[i] < ex) ex = C[i];
+    else if (C[i] > ex + th) {
+      const f = ex; d = 1; ex = C[i];
+      if (w === 1) { p[2] = f; w = 2; } else if (w === 3) { p[4] = f; w = 4; } else if (w === 5) w = 6; else { p[0] = f; w = 0; }
+    }
+    if ((w === 1 && C[i] < p[0]) || (w === 3 && C[i] < p[1]) || (w === 0 && C[i] < p[0]) || (w === 2 && C[i] < p[2]) || (w === 4 && C[i] < p[4])) w = 8;
+    W[i] = w;
+  }
+  return W;
+}
+
+// Oscilação diária, média de 10 e de 90 dias, até a vela de 4 horas i.
+function oscilacao(C4, i) { let a = 0, b = 0; for (let j = i - 539; j <= i; j++) { const r = Math.log(C4[j] / C4[j - 1]) ** 2; b += r; if (j > i - 60) a += r; } return Math.sqrt((a / 60 + b / 540) / 2 * 6); }
+
+// Filtro de tendência do BTC. Liga acima da média de 100 dias, desliga 3% abaixo dela.
+function filtroBTC(C) { let on = false; for (let i = 99; i < C.length; i++) on = C[i] > mean(C, i - 99, i + 1) * (on ? .97 : 1); return { on, media: mean(C, C.length - 100, C.length) }; }
+
+// Qual vem primeiro em 60 dias. up e dn em preço, s a oscilação diária. Sem número quando o nível já foi alcançado ou sai da tabela.
+// longe, acima de 4 oscilações, onde a conferência fora da amostra errou até 16 pontos.
+function chance(T, P, up, dn, s) {
+  const g = T.grade, a = Math.log(up / P) / s, b = Math.log(P / dn) / s, G = g[g.length - 1];
+  if (!(a > 0) || !(b > 0)) return { motivo: !(a > 0) ? 'cima' : 'baixo' };
+  if (a > G || b > G) return { motivo: 'longe' }; if (a < g[0] || b < g[0]) return { motivo: 'perto' };
+  const loc = z => { let k = 0; while (k < g.length - 2 && z > g[k + 1]) k++; return [k, (z - g[k]) / (g[k + 1] - g[k])]; }, [i, p] = loc(a), [j, q] = loc(b), f = M => (1 - p) * ((1 - q) * M[i][j] + q * M[i][j + 1]) + p * ((1 - q) * M[i + 1][j] + q * M[i + 1][j + 1]);
+  const u = f(T.sobe), d = f(T.cai); return { sobe: u, cai: d, nenhum: Math.max(0, 1 - u - d), longe: a > 4 || b > 4 };
+}
+const sombra = (T, P, s, k) => T.quantis[k - 1].map(z => P * Math.exp(z * s));
+
+// Regras em observação, sem dinheiro. Decisão só com vela fechada, troca na abertura seguinte de 4 horas, custo de 0,15% por lado, a primeira compra também paga.
+// ETFs: comprada quando a soma de 5 pregões é positiva. O pregão D vale a partir das 12h UTC de D+1, como na fase 36, ou de quando a coleta viu o número, se foi depois.
+// etf [[data, dólares, visto ou nada]], Q velas de 4h, D velas diárias, desde em ms. agora é o último sinal, vale a posição que a conta tem.
+function observa(etf, Q, D, desde, custo = .0015) {
+  const E = [...etf].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([d, v, visto]) => ({ t: Math.max(Date.parse(d) + 1.5 * 864e5, Date.parse(visto) || 0), d, v })); let tm = 0; E.forEach((x, i) => { tm = x.t = Math.max(tm, x.t); x.s = i >= 4 ? E.slice(i - 4, i + 1).reduce((a, z) => a + z.v, 0) : null; });
+  const R = { etf: { e: 1, on: false, trocas: 0 }, filtro: { e: 1, on: false, trocas: 0 }, segurar: { e: 1, on: false, trocas: 0 } }; let k = -1, j = 0, f = false, n = 0, ant = 0;
+  for (const q of Q) {
+    if (q.t < desde) continue; n++;
+    while (k + 1 < E.length && E[k + 1].t <= q.t) k++;
+    const j0 = j; while (j < D.length && D[j].f < q.t) j++; if (j !== j0) f = filtroBTC(D.slice(Math.max(0, j - 400), j).map(x => x.c)).on;
+    for (const [r, on] of [[R.etf, k >= 0 && E[k].s > 0], [R.filtro, f], [R.segurar, true]]) { if (r.on && ant) r.e *= q.o / ant; if (on !== r.on) { r.e *= 1 - custo; r.on = on; r.trocas++; } if (on) r.e *= q.c / q.o; }
+    ant = q.c;
+  }
+  const u = E.at(-1); return { n, ...R, agora: u && u.s !== null ? { dia: u.d, soma: u.s, on: u.s > 0, vale: Math.ceil(u.t / 144e5) * 144e5 } : null };
+}
+
+// Arrancada do BTC, a regra da fase 17 como na fase 37. Liga com o BTC subindo mais de 5% em 3 dias e acima da média exponencial de 50 dias, desliga com 3 dias negativos ou abaixo da média.
+// Compra as 3 moedas mais fortes de 72 horas, refeitas a cada dia às 0h UTC, tamanho menor quando o mercado oscila mais. B velas de 4h do BTC, M { moeda: velas }, com 15 dias antes de desde.
+function arrancada(B, M, desde, custo = .0015) {
+  const n = B.length, nomes = Object.keys(M), b = B.map(x => x.c), ix = new Map(B.map((x, i) => [x.t, i])), A = 2 / 301, on = new Array(n).fill(false); let em = b[0], x = false;
+  for (let i = 1; i < n; i++) { em += A * (b[i] - em); const m = i >= 18 ? b[i] / b[i - 18] - 1 : 0; x = x ? !(m < 0) : m > .05; on[i] = x && b[i] > em; }
+  const O = nomes.map(k => { const v = new Array(n).fill(NaN); M[k].forEach(q => { const i = ix.get(q.t); if (i !== undefined) v[i] = q.o; }); return v; }), C = nomes.map(k => { const v = new Array(n).fill(NaN); M[k].forEach(q => { const i = ix.get(q.t); if (i !== undefined) v[i] = q.c; }); return v; });
+  const cesta = i => { let s = 0, q = 0; for (const o of O) { const r = o[i + 1] / o[i] - 1; if (Number.isFinite(r)) { s += r; q++; } } return q ? s / q : 0; };
+  const vol = i => { const r = []; for (let k = i - 60; k < i; k++) r.push(cesta(k)); const m = r.reduce((a, z) => a + z, 0) / 60; return Math.sqrt(r.reduce((a, z) => a + (z - m) ** 2, 0) / 60); };
+  let w = nomes.map(() => 0), e = 1, h = 1, trocas = 0, passos = 0; const i0 = B.findIndex(q => q.t >= desde), base = nomes.map((_, j) => i0 < 0 ? NaN : O[j][i0]);
+  if (i0 >= 0) for (let i = i0; i < n; i++) {
+    let z = w.slice(); const tem = w.some(v => v > 0), dia = B[i].t % 864e5 === 0; passos++;
+    if (!on[i - 1]) z = z.map(() => 0);
+    else if (!tem || dia) { const f = nomes.map((_, j) => { const r = C[j][i - 1] / C[j][i - 19] - 1; return O[j][i] > 0 && Number.isFinite(r) ? r : -9; }), T = f.map((v, j) => [v, j]).filter(v => v[0] > -9).sort((p, q) => q[0] - p[0]).slice(0, 3), t = Math.min(1, .006 * Math.SQRT2 / Math.max(vol(i - (B[i].t % 864e5) / 144e5), 1e-4)); z = z.map(() => 0); if (T.length === 3) T.forEach(v => { z[v[1]] = t / 3; }); }
+    if (tem !== z.some(v => v > 0)) trocas++;
+    e *= 1 - custo * z.reduce((a, v, j) => a + Math.abs(v - w[j]), 0);
+    const g = nomes.map((_, j) => { const r = (i + 1 < n && O[j][i + 1] > 0 ? O[j][i + 1] : C[j][i]) / O[j][i] - 1; return z[j] > 0 && Number.isFinite(r) ? r : 0; }), r = z.reduce((a, v, j) => a + v * g[j], 0); e *= 1 + r; w = z.map((v, j) => v * (1 + g[j]) / (1 + r));
+  }
+  const fim = nomes.map((_, j) => { for (let i = n - 1; i >= Math.max(i0, 0); i--) if (C[j][i] > 0) return C[j][i] / base[j]; return NaN; }).filter(Number.isFinite); if (passos && fim.length) h = (1 - custo) * fim.reduce((a, v) => a + v, 0) / fim.length;
+  let u = n - 1; while (u > 0 && B[u].f >= Date.now()) u--; return { n: passos, e, trocas, segurar: h, moedas: nomes.map((k, j) => [k, w[j]]).filter(v => v[1] > 0), sinal: on[u], tres: b[u] / b[u - 18] - 1, media: b.slice(0, u + 1).reduce((a, v) => a + A * (v - a), b[0]), preco: b[u] };
+}
+if (typeof module !== 'undefined') module.exports = { observa, arrancada, leitor, fase, ondas, oscilacao, filtroBTC, chance, sombra };
+
+</script><script>
+const $=i=>document.getElementById(i),DIA=864e5,OBS=Date.UTC(2026,11,26),H4=144e5,LANC=Date.UTC(2026,11,24),API='https://data-api.binance.vision/api/v3/',FUT='https://fapi.binance.com/';
+const mil=(p,c=1)=>(p/1000).toFixed(c).replace('.',',')+' mil',pc=(x,c=0)=>(100*x).toFixed(c).replace('.',',')+'%',dt=t=>new Date(t).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',timeZone:'UTC'}),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let D=[],Q=[],MO={},P=0,modo='s',E=null,fut={};
+const pega=async u=>{const r=await fetch(u,{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('HTTP '+r.status);return r.json()},linha=x=>({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[7],tb:+x[10],f:+x[6]});
+const junta=(A,B)=>{const m=new Map(A.map(x=>[x.t,x]));B.forEach(x=>m.set(x.t,x));return[...m.values()].sort((a,b)=>a.t-b.t)};
+async function velas(){if(!D.length){D=(await pega(API+'klines?symbol=BTCUSDT&interval=1d&limit=1000')).map(linha);let a=LANC-300*DIA;for(;;){const r=(await pega(API+`klines?symbol=BTCUSDT&interval=4h&startTime=${a}&limit=1000`)).map(linha);Q=junta(Q,r);if(r.length<1000)break;a=r.at(-1).t+1}}
+else{const falta=Math.min(1000,Math.ceil((Date.now()-Q.at(-1).t)/H4)+2),[d,q]=await Promise.all([pega(API+`klines?symbol=BTCUSDT&interval=1d&limit=${Math.min(1000,Math.ceil(falta/6)+2)}`),pega(API+`klines?symbol=BTCUSDT&interval=4h&limit=${falta}`)]);D=junta(D,d.map(linha));Q=junta(Q,q.map(linha))}P=Q.at(-1).c}
+const MOEDAS=['BTC','ETH','AVAX','UNI','AR','RENDER','POL','PENDLE','FET'];
+async function moedas(){await Promise.all(MOEDAS.slice(1).map(async m=>{try{let A=MO[m]||[],a=A.length?A.at(-1).t:OBS-15*DIA;for(;;){const r=(await pega(API+`klines?symbol=${m}USDT&interval=4h&startTime=${a}&limit=1000`)).map(linha);A=junta(A,r);if(r.length<1000)break;a=r.at(-1).t+1}MO[m]=A}catch(e){console.error(m,e)}}))}
+async function futuros(){const u=k=>FUT+`futures/data/${k}?symbol=BTCUSDT&period=1h&limit=25`,L=await Promise.allSettled([pega(u('openInterestHist')),pega(u('globalLongShortAccountRatio')),pega(u('topLongShortPositionRatio')),pega(u('takerlongshortRatio')),pega(FUT+'fapi/v1/premiumIndex?symbol=BTCUSDT')]),v=L.map(x=>x.status==='fulfilled'?x.value:null);fut={oi:v[0]&&v[0].at(-1).sumOpenInterest/v[0][0].sumOpenInterest-1,massa:v[1]&&+v[1].at(-1).longAccount,grandes:v[2]&&+v[2].at(-1).longAccount,agr:v[3]&&(b=>b/(b+v[3].reduce((s,x)=>s+ +x.sellVol,0)))(v[3].reduce((s,x)=>s+ +x.buyVol,0)),fund:v[4]&&+v[4].lastFundingRate}}
+
+const NOMES={n:['Spring','UT ou UTAD','SOS','SOW'],e:['UTAD','Spring','SOW','SOS']};
+function estado(d){ // d, dias fechados
+  const O=d.map(x=>x.o),H=d.map(x=>x.h),L=d.map(x=>x.l),C=d.map(x=>x.c),V=d.map(x=>x.v),lg=x=>x.map(Math.log),ng=x=>x.map(v=>-Math.log(v)),n=d.length-1,A={n:leitor(lg(H),lg(L),lg(C),V),e:leitor(ng(L),ng(H),ng(C),V)};
+  const a=['n','e'].filter(k=>A[k].M[n].e).sort((x,y)=>A[y].M[n].t0-A[x].M[n].t0)[0],u=['n','e'].map(k=>({k,v:A[k].ev.filter(x=>x.x>=2).at(-1)})).filter(x=>x.v&&n-x.v.i<=20).sort((x,y)=>y.v.i-x.v.i)[0],f=fase(O,H,L,C,V,5),r={n,A,wy:FASES[f.F[n]],smc:f.tr,top:f.top,fun:f.fun,ell:ONDAS[ondas(H,L,C,4)[n]],filtro:filtroBTC(C)};
+  if(a){const m=A[a].M[n],s=a==='n'?1:-1,x=Math.exp(s*m.hi),y=Math.exp(s*m.lo);Object.assign(r,{o:a,m,topo:Math.max(x,y),fundo:Math.min(x,y),A:Math.exp(m.a),fakes:A[a].ev.filter(z=>z.t0===m.t0&&z.x<2)})}else if(u)r.saiu={...u.v,nome:NOMES[u.k][u.v.x]};
+  return r}
+const fechados=()=>D.filter(x=>x.f<Date.now()),q4=t=>{let i=Q.length-1;while(i>=0&&Q[i].f>t)i--;return i};
+function textoFase(e){if(e.o){const q=e.o==='n'?'depois de queda':'depois de alta';if(e.m.e===1)return`Fase A, clímax ${q}, falta a reação`;if(e.m.e===2)return`Fase A, faixa se formando ${q}`;const f=e.fakes.at(-1);return f&&e.n-f.i<=10?`Possível fase C, ${NOMES[e.o][f.x]} em ${dt(E.d[f.i].t)}`:`Fase B, faixa ${q}`}return e.saiu?`Fase D, saiu da faixa com ${e.saiu.nome} em ${dt(E.d[e.saiu.i].t)}`:`Sem faixa agora, ${e.wy.toLowerCase()}`}
+const barra=c=>`<div class="barra" aria-hidden="true"><i style="flex:${c.sobe}"></i><i style="flex:${c.nenhum}"></i><i style="flex:${c.cai}"></i></div>`,PORQUE={cima:'O preço já passou do nível de cima, então não há chance para mostrar.',baixo:'O preço já passou do nível de baixo, então não há chance para mostrar.',longe:'Um dos níveis está longe demais para a tabela dos testes, então não há número confiável.',perto:'Um dos níveis está quase no preço de agora, então não há número confiável.'},cartao=(u,d,c)=>c.motivo?`<p class="s av">${PORQUE[c.motivo]}</p>`:barra(c)+`<div>${frase(u,d,c)}</div>${c.longe?'<div class="s av">Um dos níveis está longe. Nos testes, a chance errou até 16 pontos nesses casos. Use só como noção.</div>':''}`,frase=(u,d,c)=>`${mil(u)} primeiro <b>${pc(c.sobe)}</b>, ${mil(d)} primeiro <b>${pc(c.cai)}</b>, nenhum ${pc(c.nenhum)}`;
+
+function calcula(){const d=fechados(),i=q4(Date.now()),C4=Q.map(x=>x.c),s=oscilacao(C4,i),e=estado(d);E={d,s,e,C4,som:k=>sombra(T,P,s,k)};if(!e.o||e.m.e<3){const u=d.slice(-20);e.t20=Math.max(...u.map(x=>x.h));e.f20=Math.min(...u.map(x=>x.l))}E.up=e.o&&e.m.e===3?e.topo:e.t20;E.dn=e.o&&e.m.e===3?e.fundo:e.f20}
+
+function desenha(){const{d,e}=E,n0=e.o?Math.max(0,e.m.t0-12):d.length-45,V=d.slice(n0).concat(D.filter(x=>x.f>=Date.now())),nf=modo==='s'?8:14,w=(1060-70)/(V.length+nf),x=k=>8+(k+.5)*w,av=modo!=='s'&&e.o,R=av?e.topo-e.fundo:0;
+const F={a:[[.2,-.12,'Spring'],[.33,.35],[.42,.15],[.6,1.15,'SOS'],[.7,.92,'LPS'],[.85,1.5],[.92,1.35],[1,1.7]],r:[[.2,1.15,'UTAD'],[.33,.7],[.42,.92],[.6,.15],[.7,.4,'LPSY'],[.82,-.2,'SOW'],[.9,0],[1,-.45]]}[modo]||[],so=modo==='s'?[...Array(42)].map((_,k)=>E.som(k+1)):[],nv=[+$('nu').value,+$('nd').value].filter(v=>v>P*.6&&v<P*1.6);
+let lo=Math.min(...V.map(v=>v.l),...so.map(q=>q[0]),...nv,...F.map(q=>e.fundo+q[1]*R)),hi=Math.max(...V.map(v=>v.h),...so.map(q=>q[4]),...nv,...F.map(q=>e.fundo+q[1]*R));const m=(hi-lo)*.09;lo-=m;hi+=m;const y=p=>30+(hi-p)/(hi-lo)*300;let h='';const tx=(a,b,t,c='',an='middle')=>`<text x="${a.toFixed(1)}" y="${b.toFixed(1)}" text-anchor="${an}" class="${c}">${t}</text>`,ln=(p,c,o='')=>`<path d="M${p.map(q=>q.map(v=>v.toFixed(1)).join(' ')).join('L')}" fill="none" stroke="${c}" stroke-width="2" ${o}/>`;
+const passo=[500,1000,2000,2500,5000,10000,20000].find(p=>(hi-lo)/p<=7)||50000;for(let p=Math.ceil(lo/passo)*passo;p<hi;p+=passo)h+=`<path d="M8 ${y(p)}H996" stroke="var(--l)"/>`+tx(1002,y(p)+4,mil(p,passo<1000?1:passo%1000?1:0),'','start');
+if(e.o&&e.m.e===3){h+=`<rect x="${x(e.m.t0-n0)}" y="${y(e.topo)}" width="${996-x(e.m.t0-n0)}" height="${y(e.fundo)-y(e.topo)}" fill="var(--s)" opacity=".1"/>`;const a=[[e.m.t0,'Fase A'],[e.m.r3,'Fase B']];a.forEach(([k,t],j)=>{const xa=x(k-n0),xb=j?x(V.length-1):x(e.m.r3-n0);h+=`<path d="M${xa} 24V414" stroke="var(--s)" stroke-dasharray="2 4" opacity=".6"/>`;if(xb-xa>44)h+=tx((xa+xb)/2,16,t,'f')})}
+nv.forEach(v=>h+=`<path d="M8 ${y(v)}H996" stroke="var(--am)" stroke-dasharray="6 4"/>`+tx(12,y(v)-5,mil(v),'','start'));
+const vm=Math.max(...V.map(v=>v.v));V.forEach((v,k)=>{const c=v.c>=v.o?'var(--al)':'var(--ba)',b=Math.max(1.5,w*.62);h+=`<path d="M${x(k)} ${y(v.h)}V${y(v.l)}" stroke="${c}"/><rect x="${x(k)-b/2}" y="${y(Math.max(v.o,v.c))}" width="${b}" height="${Math.max(1,Math.abs(y(v.o)-y(v.c)))}" fill="${c}"/><rect x="${x(k)-b/2}" y="${410-v.v/vm*62}" width="${b}" height="${v.v/vm*62}" fill="var(--az)" opacity=".45"/>`});
+const xn=V.length-1,ev=(k,t,cima)=>{const v=d[k];if(k>=n0)h+=tx(x(k-n0),cima?y(v.h)-7:y(v.l)+15,t,'f')};
+if(e.o){const c=e.o==='e';ev(e.m.t0,c?'BC':'SC',c);if(e.m.e>=2)ev(e.m.iar,'AR',!c);if(e.m.e===3)ev(e.m.ist,'ST',c);e.fakes.forEach(f=>{const nm=NOMES[e.o][f.x];ev(f.i,nm==='UT ou UTAD'?'UT':nm,nm!=='Spring')})}
+if(so.length){const X=k=>x(xn)+(k+1)/6*w,ar=(a,b,o)=>`<path d="M${x(xn)} ${y(P)}L${so.map((q,k)=>X(k)+' '+y(q[b])).join('L')}L${so.map((q,k)=>X(k)+' '+y(q[a])).reverse().join('L')}Z" fill="var(--az)" opacity="${o}"/>`;h+=ar(0,4,.16)+ar(1,3,.24)}
+if(av){const X=u=>x(xn)+u*(990-x(xn));h+=ln([[x(xn),y(P)],...F.map(q=>[X(q[0]),y(e.fundo+q[1]*R)])],modo==='a'?'var(--al)':'var(--ba)','stroke-dasharray="7 5"');F.filter(q=>q[2]).forEach(q=>h+=tx(X(q[0]),y(e.fundo+q[1]*R)+(q[1]>.9&&q[2]!=='LPS'||q[2]==='LPSY'?-8:18),q[2]))}
+h+=`<circle cx="${x(xn)}" cy="${y(P)}" r="4.5" fill="var(--az)"/>`;const cada=Math.max(1,Math.ceil(V.length/9));V.forEach((v,k)=>{if((V.length-1-k)%cada===0)h+=tx(x(k),426,dt(v.t))});$('g').innerHTML=h;$('g').setAttribute('aria-label',`Velas diárias do BTC, preço ${mil(P)}. ${textoFase(e)}.`);
+$('leg').textContent=modo==='s'?'Azul mais forte, onde o preço ficou 5 em cada 10 vezes. Azul claro, 8 em cada 10. Não diz a direção.':'Tracejado é o desenho do livro para este cenário. Não é previsão de preço nem de data.'}
+
+function tela(){calcula();const{d,e,s}=E,i=q4(Date.now()),ha=Q[i-6]?.c;$('preco').textContent='US$ '+Math.round(P).toLocaleString('pt-BR');$('var').textContent=ha?`${P>=ha?'+':''}${pc(P/ha-1,1)} em 24h`:'';$('hora').textContent='Atualizado às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+', a cada minuto';document.title=mil(P)+' BTC';
+const L=E.lado=e.o==='e'?['Reacumulação','Distribuição']:['Acumulação','Redistribuição'],pronta=e.o&&e.m.e===3,[ba,br]=['a','r'].map(k=>document.querySelector(`[data-m=${k}]`));ba.textContent='Se for '+L[0].toLowerCase();br.textContent='Se for '+L[1].toLowerCase();[ba,br].forEach(b=>b.hidden=!pronta);if(!pronta)modo='s';
+$('fase').textContent=textoFase(e);const c=chance(T,P,E.up,E.dn,s),q=E.som(42),lado=c.motivo?'':Math.abs(c.sobe-c.cai)<.1?'Sem lado definido.':`O ${c.sobe>c.cai?'de cima':'de baixo'} é mais provável, principalmente por estar mais perto.`;$('resumo').innerHTML=(pronta?`Faixa de ${mil(e.fundo)} a ${mil(e.topo)}. Ainda pode ser <b>${L[0].toLowerCase()}</b> ou <b>${L[1].toLowerCase()}</b>. `:'')+`Em 7 dias, o normal é terminar entre <b>${mil(q[0])}</b> e <b>${mil(q[4])}</b>.`;
+$('niveis').innerHTML=cartao(E.up,E.dn,c)+`<div class="s">${pronta?'Topo e fundo da faixa.':'Topo e fundo dos últimos 20 dias.'} ${lado}</div>`;meu();
+const hm=mil(e.top),fm=mil(e.fun),lin=(a,b)=>`<tr><td>${a}</td><td>${b}</td></tr>`;$('muda').innerHTML='<table>'+(pronta?lin(`<b>${L[0]}</b> ganha força`,`fechar acima de ${mil(e.topo*e.A)}, ou 4 dias seguidos acima de ${mil(e.topo)} (SOS)`)+lin(`<b>${L[1]}</b> ganha força`,`fechar abaixo de ${mil(e.fundo/e.A)}, ou 4 dias seguidos abaixo de ${mil(e.fundo)} (SOW)`)+lin('Armadilha no topo',`passar de ${mil(e.topo)} e voltar em até 3 dias (UTAD)`)+lin('Armadilha no fundo',`perder ${mil(e.fundo)} e voltar em até 3 dias (Spring)`):'')+lin('Leitor de SMC vira para alta',`fechar acima do último topo confirmado, ${hm}`)+lin(e.smc>0?'Leitor de SMC vira para baixa':'SMC confirma nova queda (BOS)',`fechar abaixo de ${fm}`)+'</table>';
+const alta=[['Alta','Reacumulação','Acumulação'].includes(e.wy),e.smc>0,/^Onda [1-5]/.test(e.ell)],na=alta.filter(Boolean).length;$('escolas').innerHTML='<table>'+lin('Wyckoff',e.wy)+lin('SMC',e.smc>0?'Estrutura de alta':'Estrutura de baixa')+lin('Elliott',e.ell)+lin('Filtro de tendência do BTC',(e.filtro.on?'Tendência de alta':'Tendência de baixa')+`<div class="s">BTC ${pc(Math.abs(P/e.filtro.media-1))} ${P>e.filtro.media?'acima':'abaixo'} da média de 100 dias</div>`)+`</table><p class="s">${na===3?'As três leituras estão em alta. ':na===0?'As três leituras estão em baixa ou correção. ':'As escolas discordam entre si. '}Todas usam o mesmo preço, então concordar não é prova extra.</p>`;
+const v24=Q.slice(i-5,i+1),tb=v24.reduce((a,x)=>a+x.tb,0)/v24.reduce((a,x)=>a+x.v,0),nx=(v,f)=>v==null||Number.isNaN(v)?'sem dado':f(v),co=window.COLETA,velha=co&&Date.now()-Date.parse(co.hora)>3*36e5;$('dados').innerHTML='<table>'+lin('Oscilação diária',pc(s,1))+lin('Compra agressiva no spot, 24h',pc(tb,1))+lin('Compra agressiva nos futuros, 24h',nx(fut.agr,v=>pc(v,1)))+lin('Open interest em BTC, 24h',nx(fut.oi,v=>(v>0?'+':'')+pc(v,1)))+lin('Contas compradas, todos',nx(fut.massa,v=>pc(v)))+lin('Posição comprada, grandes',nx(fut.grandes,v=>pc(v)))+lin('Funding',nx(fut.fund,v=>pc(v,3)))+(co?.medo!=null?lin('Medo e ganância',co.medo+' de 100'):'')+macro(co?.macro)+`</table><p class="s${velha||!co?' av':''}">${co?`Última coleta ${new Date(co.hora).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}${velha?', está atrasada':''}`:'Nenhuma coleta salva ainda'}</p>`;ia();obs();placar();desenha()}
+function macro(M){if(!M)return'';const lin=(a,b,c)=>`<tr><td>${a}${c?`<div class="s">${c}</div>`:''}</td><td>${b}</td></tr>`,mi=v=>(v<0?'−':'+')+'US$ '+Math.abs(Math.round(v/1e6)).toLocaleString('pt-BR')+' mi',dia=d=>dt(Date.parse(d)),n=(v,c)=>v.toFixed(c).replace('.',','),E=M.etf||[],J=M.juros||[],U=M.dolar||[];let h='';
+if(E.length>4){const u=E.slice(-5);h+=lin('Dinheiro nos ETFs de BTC',mi(u[4][1]),'pregão de '+dia(u[4][0]))+lin('ETFs, últimos 5 pregões',mi(u.reduce((a,x)=>a+x[1],0)))}
+if(J.length>5){const a=J.at(-1),b=J.at(-6),v=a[2]-b[2];h+=lin('Juros dos EUA, 10 anos',n(a[2],2)+'%',`${dia(a[0])}, ${v<0?'−':'+'}${n(Math.abs(v),2)} ponto em 5 dias úteis`)+lin('Juros dos EUA, 2 anos',n(a[1],2)+'%')}
+if(U.length>5){const a=U.at(-1),v=a[1]/U.at(-6)[1]-1;h+=lin('Força do dólar (DXY calculado)',n(a[1],1),`${dia(a[0])}, ${v<0?'−':'+'}${pc(Math.abs(v),1)} em 5 dias úteis`)}return h}
+function obs(){const L=window.COLETA?.macro?.etf_regra||[],r=observa(L,Q,D,OBS),a=r.agora,ok=MOEDAS.slice(1).every(m=>MO[m]?.length),z=ok?arrancada(Q,{BTC:Q,...MO},OBS):null,v=x=>x==null?'sem dado':r.n?(x<1?'−':'+')+pc(Math.abs(x-1),1):'aguardando',hr=t=>new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),est=on=>r.n?(on?'Estaria comprada':'Estaria em caixa'):'Ainda não começou';
+const zt=!z?'Sem os preços de todas as moedas agora.':`${z.sinal?'Sinal ligado':'Sinal desligado'}. O BTC ${z.tres<0?'caiu':'subiu'} ${pc(Math.abs(z.tres),1)} em 3 dias e está ${pc(Math.abs(z.preco/z.media-1))} ${z.preco>z.media?'acima':'abaixo'} da média de 50 dias.${z.moedas.length?' Teria '+z.moedas.map(([m,w])=>`${m} ${pc(w)}`).join(', ')+'.':''}`;
+const et=!a?'Sem dados dos ETFs ainda.':`${a.on?'Sinal ligado':'Sinal desligado'}. ${a.soma>0?'Entraram':'Saíram'} US$ ${Math.round(Math.abs(a.soma)/1e6).toLocaleString('pt-BR')} milhões em 5 pregões, até ${dt(Date.parse(a.dia))}.${r.n&&a.on!==r.etf.on?` A troca vale a partir de ${hr(a.vale)}.`:''}${Date.now()-Date.parse(a.dia)>6*DIA?' <span class="av">O último pregão salvo é antigo. Confira se a coleta está rodando.</span>':''}`;
+const li=(n,d,e,x,t)=>`<tr><td>${n}<div class="s">${d}</div></td><td>${e}</td><td>${v(x)}</td><td>${t}</td></tr>`;
+$('obs').innerHTML=`<p>${r.n?'Conta desde':'A conta começa em'} ${hr(OBS)}, no horário do seu PC.</p><div class="rol"><table><tr><th>Regra</th><th>Agora</th><th>Resultado</th><th style="text-align:right">Trocas</th></tr>${li('<b>Arrancada do BTC</b>','Compra as 3 moedas mais fortes quando o BTC sobe mais de 5% em 3 dias e está acima da média de 50 dias. '+zt,est(z?.moedas.length),z?.e,z?z.trocas:'')}${li('<b>ETFs</b>','Compra BTC quando a soma de 5 pregões é positiva. '+et,est(r.etf.on),a?r.etf.e:null,r.etf.trocas)}${li('Filtro de tendência do BTC','Para comparar. BTC só acima da média de 100 dias.',est(r.filtro.on),r.filtro.e,r.filtro.trocas)}${li('Segurar BTC','Para comparar.',est(true),r.segurar.e,r.segurar.trocas)}${li('Segurar as 9 moedas','Para comparar. Partes iguais no começo.',est(true),z?.segurar,z?.n?1:0)}</table></div>`}
+function meu(){const u=+$('nu').value,d=+$('nd').value;if(!(u>P)||!(d<P)||!(d>0)){$('meu').innerHTML='<p class="s av">O nível de cima precisa estar acima do preço, e o de baixo, abaixo.</p>';return}$('meu').innerHTML=cartao(u,d,chance(T,P,u,d,E.s))}
+function ia(){const R=(window.LEITURAS||[]),r=R.at(-1);$('ia').innerHTML=r?`<p class="s">Leitura de ${new Date(r.hora).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}, com o BTC em ${mil(r.preco)}</p><pre>${esc(r.texto)}</pre>${r.licao?`<p><b>Autocrítica.</b> ${esc(r.licao)}</p>`:''}<pre class="s">${esc(window.PLACAR_IA||'Palpites ainda sem resultado para conferir.')}</pre>`:'<p>Ainda não há leitura.</p><p class="s">Abra uma IA com acesso a esta pasta e peça para seguir o INSTRUCOES.md.</p>'}
+// Refaz cada previsão desde o lançamento só com o que existia no fechamento do dia, e confere com o que veio depois.
+function placar(){const d=E.d,F={6:[0,0,0,0],18:[0,0,0,0],42:[0,0,0,0]},N=[];for(let i=0;i<d.length;i++){if(d[i].t<LANC)continue;const k=q4(d[i].f);if(k<540)continue;const s=oscilacao(E.C4,k),p=Q[k].c;for(const h in F)if(Q[k+ +h]&&Q[k+ +h].f<Date.now()){const b=sombra(T,p,s,+h),c=Q[k+ +h].c;F[h][1]++;F[h][0]+=c>=b[0]&&c<=b[4];F[h][2]+=c<b[0];F[h][3]+=c>b[4]}const e=estado(d.slice(0,i+1));if(e.o&&e.m.e===3&&p<e.topo&&p>e.fundo){const c=chance(T,p,e.topo,e.fundo,s);if(c.motivo)continue;let r=null;for(let j=k+1;j<Q.length&&j<=k+360;j++){if(Q[j].l<=e.fundo){r='fundo';break}if(Q[j].h>=e.topo){r='topo';break}}if(!r&&Q.length>k+361)r='nenhum';N.push({t:d[i].t,c,r})}}
+const f=N.filter(x=>x.r);$('placar').innerHTML=`<table><tr><th>Sombra de 80%</th><th>No teste de 07/2025 a 12/2026</th><th>Desde ${new Date(LANC).toLocaleDateString('pt-BR',{timeZone:'UTC'})}</th></tr>${[[6,1],[18,3],[42,7]].map(([h,q])=>`<tr><td>${q} dia${q>1?'s':''}</td><td>${pc(T.cobertura[q])}<div class="s">${pc(T.fora[q][0])} abaixo, ${pc(T.fora[q][1])} acima</div></td><td>${F[h][1]?`${F[h][0]} de ${F[h][1]}<div class="s">${F[h][2]} abaixo, ${F[h][3]} acima</div>`:'aguardando'}</td></tr>`).join('')}</table><p>${f.length?`Nível da faixa, ${f.length} previsões concluídas. O painel dava ${pc(f.reduce((a,x)=>a+x.c.sobe,0)/f.length)} para o topo, e o topo veio primeiro em ${pc(f.filter(x=>x.r==='topo').length/f.length)}.`:`Nível da faixa, ${N.length} ${N.length===1?'previsão':'previsões'} em aberto.`}</p><p class="s">O ideal é a sombra acertar perto de 80%, com 10% de erro para cada lado. No teste, em 7 dias, o preço furou muito mais para baixo, então o piso da sombra pode estar alto demais em mercado de queda. Com menos de 30 previsões, o número ainda não diz muito. Os dias em que o painel ficou fechado são refeitos só com os dados que existiam em cada dia.</p>`}
+async function roda(){try{await velas();if(!roda.f||Date.now()-roda.f>3e5){await Promise.all([futuros(),moedas()]);roda.f=Date.now()}if(!$('nu').value){let g={};try{g=JSON.parse(localStorage.niveis||'{}')}catch{}calcula();$('nu').value=g.u>P?g.u:Math.round((E.up>P*1.02&&!(E.e.o&&E.e.m.e===3)?E.up:P*1.2)/1000)*1000;$('nd').value=g.d<P&&g.d>0?g.d:Math.floor(Math.min(E.dn,P*.98)/100)*100}tela()}catch(e){console.error(e);$('hora').textContent='Sem conexão com a Binance. Tentando de novo em 1 minuto.'}}
+['nu','nd'].forEach(i=>$(i).addEventListener('input',()=>{if(!E)return;try{localStorage.niveis=JSON.stringify({u:+$('nu').value,d:+$('nd').value})}catch{}meu();desenha()}));
+$('bot').addEventListener('click',v=>{const b=v.target.closest('button');if(!b||!E)return;modo=b.dataset.m;document.querySelectorAll('[data-m]').forEach(z=>z.setAttribute('aria-pressed',z===b));desenha()});
+roda();setInterval(roda,6e4);setInterval(()=>['dados/ultima.js','leituras.js'].forEach(u=>{const s=document.createElement('script');s.src=u+'?'+Date.now();s.onload=s.onerror=()=>s.remove();document.head.append(s)}),3e5);
+</script></body></html>

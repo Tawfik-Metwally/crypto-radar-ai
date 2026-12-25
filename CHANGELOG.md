@@ -2,6 +2,9 @@
 
 ## Unreleased — evolução após os marcos 2.2
 
+- **Painel do BTC, 24/12/2026.** Faixa de preço de 1 a 7 dias, chance por nível, leitura de Wyckoff, SMC e Elliott, dados de mercado e conferência das próprias previsões. Abre no navegador, sem servidor nem chave, e tem [demonstração com dados inventados](painel/README.md).
+- Coletor local em Node para dados sem histórico, com ETFs, juros e dólar, e diário que confere os palpites da IA por prazo.
+- [Resumo dos estudos de estratégia](docs/pesquisa/ESTUDOS.md), com o que falhou, as pistas em observação e os erros corrigidos. Nenhuma estratégia aprovada.
 - Integrações de coleta incremental, qualidade, seleção e verificação de entregas privadas.
 - Extensões de microestrutura (Order Book, Volume Profile e Footprint), contexto e fundamentos selecionados, com cobertura e limites próprios.
 - Evolução da simulação: integridade de checkpoints e execução simulada de decisões e ordens limitadas.

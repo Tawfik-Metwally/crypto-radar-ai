@@ -10,7 +10,7 @@
 
 Integrates APIs, normalizes time series, computes indicators and generates reports with evidence, timestamps and explicit data gaps. Supports strategy research and paper trading, without real orders.
 
-**Python · SQLite · JSON Schema · unittest · GitHub Actions**
+**Python · JavaScript · SQLite · JSON Schema · unittest · GitHub Actions**
 
 | Assets | Spot markets | Timeframes | Reference CI |
 | :---: | :---: | :---: | :---: |
@@ -18,6 +18,25 @@ Integrates APIs, normalizes time series, computes indicators and generates repor
 | BTC, ETH, PENDLE, FET | Bitstamp and Binance | 5 min to 1 month | 434 passed, 3 opt-in skipped |
 
 45 expected market/timeframe combinations, subject to source availability. [Evidence and scope (Portuguese)](docs/guia/EVOLUCAO.md).
+
+## BTC dashboard
+
+A single page with no server and no API key. It shows the range where the price usually ends up, which level usually comes first and what would change the scenario. It then checks its own forecasts.
+
+[![BTC dashboard with made-up data](docs/imagens/painel-demo.png)](painel/README.md)
+
+*Image with a made-up market.* To try it offline, download the repository and open `painel/demo.html`. The interface is in Portuguese. [Usage, sources and limits (Portuguese)](painel/README.md).
+
+## What the research showed
+
+Between 19 and 24 December 2026 I tested trend rules, short-term moves, chart patterns and AI as an analyst. Almost every test had its pass criteria written before it ran. **No strategy was approved for trading.**
+
+- BTC direction over 1, 3 and 7 days was not predictable. Accuracy stayed between 48% and 52%.
+- The price range was. The target was to cover 80% of cases, and coverage was between 79% and 81% in the study.
+- AI making a decision every 2 hours lost more than random entries.
+- One trend rule remains the best lead and is being tracked on new data, with no money involved.
+
+[All studies, including the failed ones and the errors I corrected (Portuguese)](docs/pesquisa/ESTUDOS.md).
 
 ## Demo
 
@@ -73,7 +92,7 @@ Deterministic calculations with equivalent inputs, configuration and reference t
 
 ## AI-assisted engineering
 
-The engine does not call language models to compute indicators. AI supports development and evidence interpretation through specialized sessions, not an embedded multi-agent runtime.
+The engine and the dashboard do not call language models for calculations. AI supports development and evidence interpretation through specialized sessions, not an embedded multi-agent runtime.
 
 ```mermaid
 flowchart TD
@@ -95,16 +114,16 @@ As project author, I define objectives, challenge proposals, compare alternative
 
 | Level | Current scope |
 | --- | --- |
-| Implemented | Data engine, indicators, history, simulation and analytical extensions |
+| Implemented | Data engine, indicators, history, simulation, analytical extensions and BTC dashboard |
 | Technically validated | Calculation, integration, integrity and recovery in defined scopes |
 | Deployed | Public engine and selected private routines; coverage varies |
-| Scientifically validated | An economic edge for the strategy has not been established |
+| Scientifically validated | Dashboard price range checked on a separate period. No economic edge has been established for any strategy |
 
 The [Freqtrade walk-forward benchmark](experiments/open_source/README.md) illustrates temporal research; it does not validate the entire strategy. [Eight-phase roadmap and evidence](docs/guia/EVOLUCAO.md).
 
 ## Further reading
 
-Most detailed documentation is in Portuguese: [Beginner guide](docs/guia/COMO_FUNCIONA.md) · [Engineering method](docs/guia/METODO.md) · [Roadmap and evidence](docs/guia/EVOLUCAO.md) · [Technical guide](docs/guia/USO.md) · [Changelog](CHANGELOG.md).
+Most detailed documentation is in Portuguese: [BTC dashboard](painel/README.md) · [Studies](docs/pesquisa/ESTUDOS.md) · [Beginner guide](docs/guia/COMO_FUNCIONA.md) · [Engineering method](docs/guia/METODO.md) · [Roadmap and evidence](docs/guia/EVOLUCAO.md) · [Technical guide](docs/guia/USO.md) · [Changelog](CHANGELOG.md).
 
 [MIT license](LICENSE) · [Data sources](docs/DATA_SOURCES.md) · [Data permissions](docs/PERMISSOES_DADOS.md)
 

@@ -10,7 +10,7 @@
 
 Integra APIs, normaliza séries temporais, calcula indicadores e gera relatórios com evidências, horários e lacunas explícitas. Apoia a pesquisa de estratégias e a simulação de operações, sem dinheiro real.
 
-**Python · SQLite · JSON Schema · unittest · GitHub Actions**
+**Python · JavaScript · SQLite · JSON Schema · unittest · GitHub Actions**
 
 | Ativos | Mercados spot | Períodos | CI de referência |
 | :---: | :---: | :---: | :---: |
@@ -19,7 +19,26 @@ Integra APIs, normaliza séries temporais, calcula indicadores e gera relatório
 
 45 combinações de mercado e período esperadas; a disponibilidade depende da fonte. [Evidências e escopo](docs/guia/EVOLUCAO.md).
 
-## Demonstração
+## Painel do BTC
+
+Página única, sem servidor e sem chave. Mostra a faixa em que o preço costuma terminar, qual nível costuma vir primeiro e o que mudaria o cenário. Depois confere as próprias previsões.
+
+[![Painel do BTC com dados inventados](docs/imagens/painel-demo.png)](painel/README.md)
+
+*Imagem com mercado inventado.* Para ver funcionando sem internet, baixe o repositório e abra `painel/demo.html`. [Como usar, fontes e limites](painel/README.md).
+
+## O que a pesquisa mostrou
+
+Entre 19 e 24/12/2026 testei regras de tendência, movimentos curtos, padrões gráficos e IA como analista. Quase todos os testes tinham critério escrito antes de rodar. **Nenhuma estratégia foi aprovada para operar.**
+
+- A direção do BTC em 1, 3 e 7 dias não foi previsível. O acerto ficou entre 48% e 52%.
+- A faixa de preço foi. A meta era cobrir 80% dos casos, e a cobertura ficou entre 79% e 81% no estudo.
+- A IA decidindo a cada 2 horas perdeu mais que entradas sorteadas.
+- Uma regra de tendência ficou como a melhor pista e é acompanhada em dados novos, sem dinheiro.
+
+[Todos os estudos, inclusive os que falharam e os erros corrigidos](docs/pesquisa/ESTUDOS.md).
+
+## Demonstração do motor
 
 Markdown para leitura humana e JSON estruturado para análise por programas. O score é descritivo, não uma probabilidade de lucro.
 
@@ -73,7 +92,7 @@ Cálculos determinísticos sob entradas, configuração e corte equivalentes; ev
 
 ## Engenharia assistida por IA
 
-O motor não chama modelos de linguagem para calcular indicadores. A IA apoia o desenvolvimento e a interpretação de evidências em sessões especializadas, não em um orquestrador multiagente no software.
+O motor e o painel não chamam modelos de linguagem para fazer cálculos. A IA apoia o desenvolvimento e a interpretação de evidências em sessões especializadas, não em um orquestrador multiagente no software.
 
 ```mermaid
 flowchart TD
@@ -95,16 +114,16 @@ Como autor, defino objetivos, questiono propostas, comparo alternativas, reviso 
 
 | Nível | Situação |
 | --- | --- |
-| Implementado | Coleta, indicadores, histórico, simulação e extensões analíticas |
+| Implementado | Coleta, indicadores, histórico, simulação, extensões analíticas e painel do BTC |
 | Validado tecnicamente | Cálculos, integração, integridade e recuperação em escopos definidos |
 | Implantado | Motor público e rotinas privadas selecionadas; cobertura variável |
-| Validado cientificamente | Vantagem econômica da estratégia ainda não demonstrada |
+| Validado cientificamente | Faixa de preço do painel conferida em período separado. Vantagem econômica de estratégia não demonstrada |
 
 O [benchmark walk-forward com Freqtrade](experiments/open_source/README.md) exemplifica pesquisa temporal; não comprova a estratégia completa. [Oito fases e evidências](docs/guia/EVOLUCAO.md).
 
 ## Documentação
 
-[Para iniciantes](docs/guia/COMO_FUNCIONA.md) · [Método](docs/guia/METODO.md) · [Fases e validação](docs/guia/EVOLUCAO.md) · [Guia técnico](docs/guia/USO.md) · [Changelog](CHANGELOG.md)
+[Painel do BTC](painel/README.md) · [Estudos](docs/pesquisa/ESTUDOS.md) · [Para iniciantes](docs/guia/COMO_FUNCIONA.md) · [Método](docs/guia/METODO.md) · [Fases e validação](docs/guia/EVOLUCAO.md) · [Guia técnico](docs/guia/USO.md) · [Changelog](CHANGELOG.md)
 
 [Licença MIT](LICENSE) · [Fontes](docs/DATA_SOURCES.md) · [Permissões de dados](docs/PERMISSOES_DADOS.md)
 
